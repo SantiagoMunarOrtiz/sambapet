@@ -4,12 +4,30 @@ const whatsappDefaultText = encodeURIComponent(
   "Hola Quavite, me gustaría recibir asesoría sobre sus purificadores de agua de grifo y cartuchos Aragon.",
 );
 
+function resolveSiteUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`
+      : "") ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.trim()}` : "") ||
+    "http://localhost:3000"
+  ).replace(/\/$/, "");
+
+  const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    return new URL(withProto).origin;
+  } catch {
+    return "http://localhost:3000";
+  }
+}
+
 export const site = {
   name: "Quavite",
   shortName: "Quavite",
   description:
     "Quavite diseña y distribuye sistemas avanzados de filtración y purificación de agua con tecnología multietapa Geyser Aragon y acabados en cromo quirúrgico y titanio mate para el hogar y la industria.",
-  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/$/, ""),
+  url: resolveSiteUrl(),
   logo: "/brand/logo.png?v=quavite-real",
   ogImage: "/og-image.jpg",
   accountUrl: process.env.NEXT_PUBLIC_SHOPIFY_ACCOUNT_URL ?? "",

@@ -1,11 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  experimental: {
-    agentUpgrade: "security",
-  },
   turbopack: {
-    root: process.cwd(),
+    ...(process.env.VERCEL ? {} : { root: process.cwd() }),
     rules: {
       "**/globals.css": {
         loaders: ["@tailwindcss/turbopack"],
