@@ -1,26 +1,259 @@
 @import "tailwindcss";
 
+/* ------------------------------------------------------------------
+   Quavite — Hydro-Engineering & Water Purification Design System
+   Glacial crystalline light surfaces, studio obsidian dark surfaces,
+   and hydro-cyan / oceanic azure accents.
+------------------------------------------------------------------- */
+@theme {
+  --color-bone: #f4f8fb;
+  --color-bone-2: #e6eff6;
+  --color-ink: #0b1520;
+  --color-mute: #4e6375;
+  --color-char: #080d13;
+  --color-char-2: #101924;
+  --color-sage: #0ea5e9;
+  --color-sage-deep: #0284c7;
+  --color-sand: #38bdf8;
+  --color-line: rgb(11 21 32 / 0.10);
+  --color-line-dark: rgb(244 248 251 / 0.14);
+
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-inter-tight), var(--font-geist), ui-sans-serif, sans-serif;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --gutter: clamp(1rem, 4vw, 3.5rem);
+  --header-h: 64px;
+  color-scheme: light;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
+@media (min-width: 640px) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --header-h: 72px;
   }
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-bone);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+}
+
+::selection {
+  background: var(--color-sand);
+  color: var(--color-ink);
+}
+
+/* Visible, consistent keyboard focus */
+:focus-visible {
+  outline: 2px solid var(--color-sage);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* ---------------- Typography (Mobile-first fluid scale) ---------------- */
+@utility container-x {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+@utility display-xl {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(2.15rem, 6.8vw, 6.5rem);
+  line-height: 0.97;
+  letter-spacing: -0.042em;
+}
+
+@utility display-l {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.85rem, 4.8vw, 4.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.038em;
+}
+
+@utility display-m {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.45rem, 3.2vw, 2.85rem);
+  line-height: 1.08;
+  letter-spacing: -0.032em;
+}
+
+@utility display-s {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.125rem, 1.8vw, 1.55rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+@utility eyebrow {
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+@utility lede {
+  font-size: clamp(0.975rem, 1.25vw, 1.2rem);
+  line-height: 1.55;
+  max-width: 34rem;
+}
+
+/* ---------------- Buttons (CSS-only micro-interactions) ---------------- */
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 2.875rem;
+  padding: 0 1.35rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  transition:
+    background-color 0.25s var(--ease-out-quart),
+    color 0.25s var(--ease-out-quart),
+    border-color 0.25s var(--ease-out-quart),
+    transform 0.25s var(--ease-out-quart);
+  &:active {
+    transform: scale(0.98);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+@utility btn-primary {
+  background: var(--color-ink);
+  color: var(--color-bone);
+  &:hover {
+    background: var(--color-sage-deep);
+  }
+}
+
+@utility btn-light {
+  background: var(--color-bone);
+  color: var(--color-ink);
+  &:hover {
+    background: #fff;
+  }
+}
+
+@utility btn-ghost {
+  border: 1px solid currentColor;
+  &:hover {
+    background: rgb(23 24 22 / 0.06);
+  }
+}
+
+@utility btn-ghost-light {
+  border: 1px solid rgb(246 244 239 / 0.45);
+  color: var(--color-bone);
+  &:hover {
+    border-color: var(--color-bone);
+    background: rgb(246 244 239 / 0.08);
+  }
+}
+
+/* Arrow nudge on hover */
+.arrow-link svg {
+  transition: transform 0.28s var(--ease-out-expo);
+}
+.arrow-link:hover svg {
+  transform: translateX(4px);
+}
+
+/* Underline reveal for text links */
+@utility link-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-size: 0% 1px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  transition: background-size 0.3s var(--ease-out-expo);
+  &:hover {
+    background-size: 100% 1px;
+  }
+}
+
+/* ---------------- Form controls ---------------- */
+@utility field {
+  width: 100%;
+  min-height: 3.15rem;
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--color-line-dark);
+  background: rgb(246 244 239 / 0.05);
+  color: var(--color-bone);
+  font-size: 1rem;
+  transition:
+    border-color 0.25s ease,
+    background-color 0.25s ease;
+  &::placeholder {
+    color: rgb(246 244 239 / 0.4);
+  }
+  &:hover {
+    border-color: rgb(246 244 239 / 0.3);
+  }
+  &:focus {
+    outline: none;
+    border-color: var(--color-sage);
+    background: rgb(246 244 239 / 0.08);
+  }
+}
+
+/* ---------------- Motion bootstrapping ---------------- */
+.motion-ok [data-reveal] {
+  opacity: 0;
+}
+.motion-ok [data-hero-line],
+.motion-ok [data-hero-mask-line] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Thin grain overlay used on dark sections for photographic depth */
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* Hide scrollbar for horizontal rails while keeping them scrollable */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

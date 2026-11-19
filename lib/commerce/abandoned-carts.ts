@@ -1,0 +1,663 @@
+import crypto from "node:crypto";
+import { commerceDb } from "./db";
+import {
+  buildAbandonedCartRecoveryEmailTemplate,
+  sendTransactionalEmail,
+  signCartRecoveryToken,
+  verifyCartRecoveryTokenSignature,
+  verifyUnsubscribeToken,
+} from "./email";
+import type { CommerceDatabaseState } from "./seed";
+import type {
+  AbandonedCart,
+  AbandonedCartConfig,
+  AbandonedCartItem,
+  RecoveryEmailRecord,
+  RecoveryReminderStage,
+} from "./types";
+
+export interface AbandonedCartAnalytics {
+  totalTrackedCarts: number;
+  abandonedCartsDetected: number;
+  recoveryEmailsScheduled: number;
+  emailsSent: number;
+  emailsDelivered: number;
+  failedDeliveries: number;
+  cancelledReminders: number;
+  unsubscribesCount: number;
+  recoveredCartsCount: number;
+  recoveredOrdersCount: number;
+  recoveredRevenueCop: number;
+  recoveryRatePercent: number;
+}
+
+/**
+ * Persists or updates a customer or guest checkout cart in the database.
+ */
+export async function upsertPersistentCartSession(input: {
+  sessionId?: string;
+  customerId?: string | null;
+  customerEmail: string;
+  customerName?: string;
+  customerPhone?: string | null;
+  marketingConsent: boolean;
+  items: Array<{ variantId: string; quantity: number }>;
+  lastActivityAt?: string;
+}): Promise<AbandonedCart> {
+  return commerceDb.withTransaction((db) => {
+    const cleanEmail = input.customerEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      throw new Error("Se requiere un correo electrónico válido para persistir la sesión de carrito.");
+    }
+
+    const resolvedItems: AbandonedCartItem[] = [];
+    let subtotalCop = 0;
+    let totalQuantity = 0;
+
+    for (const line of input.items) {
+      if (line.quantity <= 0) continue;
+      const product = db.products.find((p) => p.variants.some((v) => v.id === line.variantId));
+      const variant = product?.variants.find((v) => v.id === line.variantId);
+      if (!product || !variant) continue;
+
+      const unitPriceCop = variant.promotionalPrice ?? variant.sellingPrice;
+      resolvedItems.push({
+        variantId: variant.id,
+        productId: product.id,
+        sku: variant.sku,
+        productTitle: product.title,
+        variantTitle: variant.title,
+        quantity: line.quantity,
+        unitPriceCop,
+        imageUrl: variant.imageUrl ?? product.images[0]?.url ?? null,
+      });
+      subtotalCop += unitPriceCop * line.quantity;
+      totalQuantity += line.quantity;
+    }
+
+    if (resolvedItems.length === 0) {
+      throw new Error("El carrito no contiene productos válidos para guardar.");
+    }
+
+    const nowIso = input.lastActivityAt ?? new Date().toISOString();
+    const isUnsubscribed = db.unsubscribedEmails.includes(cleanEmail);
+
+    const existing = db.abandonedCarts.find(
+      (c) =>
+        (c.customerEmail.toLowerCase() === cleanEmail ||
+          (input.sessionId && c.sessionId === input.sessionId)) &&
+        c.status !== "CONVERTED",
+    );
+
+    if (existing) {
+      existing.customerEmail = cleanEmail;
+      existing.customerName = input.customerName?.trim() || existing.customerName || "Cliente Quavite";
+      existing.customerPhone = input.customerPhone?.trim() ?? existing.customerPhone;
+      existing.marketingConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
+      existing.unsubscribed = isUnsubscribed || existing.unsubscribed;
+      existing.items = resolvedItems;
+      existing.subtotalCop = subtotalCop;
+      existing.totalQuantity = totalQuantity;
+      existing.lastActivityAt = nowIso;
+      existing.updatedAt = new Date().toISOString();
+      if (existing.unsubscribed) {
+        existing.status = "UNSUBSCRIBED";
+      }
+      return existing;
+    }
+
+    const cartId = `acart-${crypto.randomUUID().slice(0, 8)}`;
+    const sessionId = input.sessionId?.trim() || `sess-${crypto.randomUUID().slice(0, 10)}`;
+    const recoveryToken = signCartRecoveryToken(cartId, cleanEmail);
+
+    const created: AbandonedCart = {
+      id: cartId,
+      sessionId,
+      customerId: input.customerId ?? null,
+      customerEmail: cleanEmail,
+      customerName: input.customerName?.trim() || "Cliente Quavite",
+      customerPhone: input.customerPhone?.trim() ?? null,
+      marketingConsent: Boolean(input.marketingConsent) && !isUnsubscribed,
+      unsubscribed: isUnsubscribed,
+      status: isUnsubscribed ? "UNSUBSCRIBED" : "ACTIVE",
+      items: resolvedItems,
+      subtotalCop,
+      totalQuantity,
+      recoveryToken,
+      remindersSent: [],
+      scheduledEmails: [],
+      lastActivityAt: nowIso,
+      abandonedAt: null,
+      recoveredAt: null,
+      convertedOrderId: null,
+      convertedOrderNumber: null,
+      recoveredRevenueCop: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.abandonedCarts.unshift(created);
+    return created;
+  });
+}
+
+/**
+ * Called inside an active order/payment transaction to immediately cancel pending
+ * abandoned-cart reminders and credit recovered revenue if the cart had received reminders
+ * or was restored via recovery token.
+ */
+export function markAbandonedCartConvertedInTx(
+  db: CommerceDatabaseState,
+  input: {
+    customerEmail: string;
+    sessionId?: string | null;
+    orderId: string;
+    orderNumber: string;
+    orderTotalCop: number;
+  },
+): AbandonedCart | null {
+  const cleanEmail = input.customerEmail.trim().toLowerCase();
+  const cart = db.abandonedCarts.find(
+    (c) =>
+      c.status !== "CONVERTED" &&
+      (c.customerEmail.toLowerCase() === cleanEmail ||
+        (input.sessionId && c.sessionId === input.sessionId)),
+  );
+
+  if (!cart) return null;
+
+  const wasRecoveredOrReminded =
+    cart.status === "RECOVERED" ||
+    cart.recoveredAt !== null ||
+    cart.remindersSent.length > 0;
+
+  cart.status = "CONVERTED";
+  cart.convertedOrderId = input.orderId;
+  cart.convertedOrderNumber = input.orderNumber;
+  if (wasRecoveredOrReminded) {
+    cart.recoveredRevenueCop = input.orderTotalCop;
+    if (!cart.recoveredAt) {
+      cart.recoveredAt = new Date().toISOString();
+    }
+  }
+
+  // Immediately cancel all pending scheduled reminders
+  for (const job of cart.scheduledEmails) {
+    if (job.status === "SCHEDULED" || job.status === "FAILED") {
+      job.status = "CANCELLED";
+    }
+  }
+
+  cart.updatedAt = new Date().toISOString();
+  return cart;
+}
+
+/**
+ * Restores an abandoned cart using its cryptographic HMAC recovery token.
+ */
+export async function restoreAbandonedCartByToken(recoveryToken: string): Promise<{
+  ok: true;
+  cart: AbandonedCart;
+} | {
+  ok: false;
+  error: string;
+}> {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanToken = recoveryToken.trim();
+    if (!cleanToken) {
+      return { ok: false, error: "Token de recuperación vacío." };
+    }
+
+    const cart = db.abandonedCarts.find((c) => c.recoveryToken === cleanToken);
+    if (!cart) {
+      return {
+        ok: false,
+        error: "Enlace de recuperación inválido o expirado.",
+      };
+    }
+
+    const signatureValid = verifyCartRecoveryTokenSignature(
+      cleanToken,
+      cart.id,
+      cart.customerEmail,
+    );
+    if (!signatureValid) {
+      return {
+        ok: false,
+        error: "Firma criptográfica del token de recuperación inválida.",
+      };
+    }
+
+    if (cart.status === "CONVERTED") {
+      return {
+        ok: false,
+        error: `Este carrito ya fue completado en el pedido ${cart.convertedOrderNumber ?? ""}.`,
+      };
+    }
+
+    cart.status = "RECOVERED";
+    cart.recoveredAt = new Date().toISOString();
+    cart.updatedAt = cart.recoveredAt;
+
+    outbox.audit({
+      actorEmail: cart.customerEmail,
+      actorRole: "VIEWER",
+      action: "ABANDONED_CART_RECOVERED",
+      entityType: "AbandonedCart",
+      entityId: cart.id,
+      summary: `Carrito abandonado ${cart.id} ($${cart.subtotalCop.toLocaleString("es-CO")} COP) restaurado mediante enlace seguro.`,
+    });
+
+    return { ok: true, cart };
+  });
+}
+
+/**
+ * Processes an unsubscribe request from abandoned-cart recovery emails.
+ */
+export async function unsubscribeFromCartRecovery(input: {
+  email: string;
+  token?: string;
+  skipTokenCheckForAdmin?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const cleanEmail = input.email.trim().toLowerCase();
+  if (!cleanEmail) {
+    return { ok: false, error: "Correo electrónico requerido." };
+  }
+
+  if (!input.skipTokenCheckForAdmin) {
+    if (!input.token || !verifyUnsubscribeToken(cleanEmail, input.token)) {
+      return {
+        ok: false,
+        error: "Token de cancelación de suscripción inválido.",
+      };
+    }
+  }
+
+  await commerceDb.withTransaction((db, outbox) => {
+    if (!db.unsubscribedEmails.includes(cleanEmail)) {
+      db.unsubscribedEmails.push(cleanEmail);
+    }
+
+    for (const cart of db.abandonedCarts) {
+      if (cart.customerEmail.toLowerCase() === cleanEmail) {
+        cart.unsubscribed = true;
+        cart.marketingConsent = false;
+        if (cart.status !== "CONVERTED") {
+          cart.status = "UNSUBSCRIBED";
+        }
+        for (const emailJob of cart.scheduledEmails) {
+          if (emailJob.status === "SCHEDULED" || emailJob.status === "FAILED") {
+            emailJob.status = "CANCELLED";
+          }
+        }
+      }
+    }
+
+    const customer = db.customers.find((c) => c.email.toLowerCase() === cleanEmail);
+    if (customer) {
+      customer.marketingConsent = false;
+    }
+
+    outbox.audit({
+      actorEmail: cleanEmail,
+      actorRole: "VIEWER",
+      action: "CART_RECOVERY_UNSUBSCRIBED",
+      entityType: "AbandonedCart",
+      entityId: cleanEmail,
+      summary: `El destinatario ${cleanEmail} canceló la suscripción a recordatorios de carrito abandonado. Recordatorios pendientes cancelados.`,
+    });
+  });
+
+  return { ok: true };
+}
+
+/**
+ * Updates the configurable abandoned-cart intervals and retry rules.
+ */
+export async function updateAbandonedCartConfig(
+  partial: Partial<AbandonedCartConfig>,
+  actorEmail = "admin@quavite.co",
+): Promise<AbandonedCartConfig> {
+  return commerceDb.withTransaction((db, outbox) => {
+    db.abandonedCartConfig = {
+      inactivityThresholdMinutes: Math.max(
+        1,
+        partial.inactivityThresholdMinutes ?? db.abandonedCartConfig.inactivityThresholdMinutes,
+      ),
+      firstReminderHours: Math.max(
+        0.01,
+        partial.firstReminderHours ?? db.abandonedCartConfig.firstReminderHours,
+      ),
+      secondReminderHours: Math.max(
+        0.02,
+        partial.secondReminderHours ?? db.abandonedCartConfig.secondReminderHours,
+      ),
+      finalReminderHours: Math.max(
+        0.03,
+        partial.finalReminderHours ?? db.abandonedCartConfig.finalReminderHours,
+      ),
+      maxRetries: Math.max(1, partial.maxRetries ?? db.abandonedCartConfig.maxRetries),
+    };
+
+    outbox.audit({
+      actorEmail,
+      actorRole: "ADMIN",
+      action: "ABANDONED_CART_CONFIG_UPDATED",
+      entityType: "AbandonedCartConfig",
+      entityId: "config",
+      summary: `Configuración de recuperación actualizada: Inactividad=${db.abandonedCartConfig.inactivityThresholdMinutes}m, Secuencia=${db.abandonedCartConfig.firstReminderHours}h/${db.abandonedCartConfig.secondReminderHours}h/${db.abandonedCartConfig.finalReminderHours}h.`,
+    });
+
+    return db.abandonedCartConfig;
+  });
+}
+
+/**
+ * Evaluates all active/abandoned carts, detects newly abandoned carts after the
+ * configured inactivity period, schedules the 3-stage recovery sequence (1h, 24h, 72h),
+ * and dispatches due recovery emails with idempotency and retry handling.
+ */
+export async function evaluateAndProcessAbandonedCarts(options?: {
+  nowMs?: number;
+  simulateEmailFailure?: boolean;
+  siteBaseUrl?: string;
+}): Promise<{
+  newlyDetectedCount: number;
+  emailsScheduledCount: number;
+  emailsSentCount: number;
+  emailsFailedCount: number;
+  cancelledCount: number;
+}> {
+  const nowMs = options?.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  let newlyDetectedCount = 0;
+  let emailsScheduledCount = 0;
+  let cancelledCount = 0;
+
+  // Step 1: Detect abandoned carts and schedule recovery jobs in an ACID transaction
+  const dueJobsToSend = await commerceDb.withTransaction((db) => {
+    const cfg = db.abandonedCartConfig;
+    const inactivityMs = cfg.inactivityThresholdMinutes * 60 * 1000;
+    const dueList: Array<{
+      cartId: string;
+      jobId: string;
+      stage: RecoveryReminderStage;
+      customerName: string;
+      customerEmail: string;
+      items: AbandonedCartItem[];
+      subtotalCop: number;
+      recoveryToken: string;
+      idempotencyKey: string;
+    }> = [];
+
+    for (const cart of db.abandonedCarts) {
+      const cleanEmail = cart.customerEmail.toLowerCase();
+
+      // Exclude carts if customer already completed an order after cart creation
+      const completedOrder = db.orders.find(
+        (o) =>
+          o.customerEmail.toLowerCase() === cleanEmail &&
+          (o.paymentStatus === "paid" || o.paymentLifecycleStatus === "APPROVED") &&
+          Date.parse(o.createdAt) >= Date.parse(cart.createdAt),
+      );
+      if (completedOrder && cart.status !== "CONVERTED") {
+        markAbandonedCartConvertedInTx(db, {
+          customerEmail: cleanEmail,
+          sessionId: cart.sessionId,
+          orderId: completedOrder.id,
+          orderNumber: completedOrder.orderNumber,
+          orderTotalCop: completedOrder.total,
+        });
+        cancelledCount += 1;
+        continue;
+      }
+
+      if (cart.status === "CONVERTED" || cart.status === "EXPIRED") {
+        continue;
+      }
+
+      // Check unsubscribe state
+      if (cart.unsubscribed || db.unsubscribedEmails.includes(cleanEmail)) {
+        cart.unsubscribed = true;
+        cart.status = "UNSUBSCRIBED";
+        for (const job of cart.scheduledEmails) {
+          if (job.status === "SCHEDULED" || job.status === "FAILED") {
+            job.status = "CANCELLED";
+            cancelledCount += 1;
+          }
+        }
+        continue;
+      }
+
+      const lastActiveMs = Date.parse(cart.lastActivityAt);
+      const elapsedMs = nowMs - lastActiveMs;
+
+      // Detect abandonment after inactivity threshold
+      if (cart.status === "ACTIVE" && elapsedMs >= inactivityMs) {
+        cart.status = "ABANDONED";
+        cart.abandonedAt = nowIso;
+        cart.updatedAt = nowIso;
+        newlyDetectedCount += 1;
+      }
+
+      // Schedule the 3-stage reminder sequence if abandoned & marketing consent granted
+      if (
+        (cart.status === "ABANDONED" || cart.status === "RECOVERED") &&
+        cart.marketingConsent &&
+        !cart.unsubscribed
+      ) {
+        const stages: Array<{ stage: RecoveryReminderStage; offsetHours: number }> = [
+          { stage: 1, offsetHours: cfg.firstReminderHours },
+          { stage: 2, offsetHours: cfg.secondReminderHours },
+          { stage: 3, offsetHours: cfg.finalReminderHours },
+        ];
+
+        for (const s of stages) {
+          const idempotencyKey = `cart-rec-${cart.id}-stage-${s.stage}`;
+          const alreadyScheduled = cart.scheduledEmails.some(
+            (e) => e.stage === s.stage || e.idempotencyKey === idempotencyKey,
+          );
+          if (!alreadyScheduled) {
+            const scheduledFor = new Date(
+              lastActiveMs + s.offsetHours * 3600 * 1000,
+            ).toISOString();
+            const tpl = buildAbandonedCartRecoveryEmailTemplate({
+              customerName: cart.customerName,
+              customerEmail: cart.customerEmail,
+              stage: s.stage,
+              items: cart.items,
+              subtotalCop: cart.subtotalCop,
+              recoveryToken: cart.recoveryToken,
+              siteBaseUrl: options?.siteBaseUrl,
+            });
+            const record: RecoveryEmailRecord = {
+              id: `rem-${crypto.randomUUID().slice(0, 8)}`,
+              cartId: cart.id,
+              stage: s.stage,
+              recipientEmail: cart.customerEmail,
+              subject: tpl.subject,
+              status: "SCHEDULED",
+              scheduledFor,
+              sentAt: null,
+              deliveredAt: null,
+              failureReason: null,
+              retryCount: 0,
+              messageId: null,
+              idempotencyKey,
+            };
+            cart.scheduledEmails.push(record);
+            emailsScheduledCount += 1;
+          }
+        }
+
+        // Collect due jobs that haven't been sent yet
+        for (const job of cart.scheduledEmails) {
+          if (cart.remindersSent.includes(job.stage)) continue;
+          const isDue = Date.parse(job.scheduledFor) <= nowMs;
+          const canSend =
+            job.status === "SCHEDULED" ||
+            (job.status === "FAILED" && job.retryCount < cfg.maxRetries);
+
+          if (isDue && canSend) {
+            dueList.push({
+              cartId: cart.id,
+              jobId: job.id,
+              stage: job.stage,
+              customerName: cart.customerName,
+              customerEmail: cart.customerEmail,
+              items: cart.items,
+              subtotalCop: cart.subtotalCop,
+              recoveryToken: cart.recoveryToken,
+              idempotencyKey: job.idempotencyKey,
+            });
+          }
+        }
+      }
+    }
+
+    return dueList;
+  });
+
+  // Step 2: Dispatch due emails and record delivery / retry state
+  let emailsSentCount = 0;
+  let emailsFailedCount = 0;
+
+  for (const due of dueJobsToSend) {
+    const tpl = buildAbandonedCartRecoveryEmailTemplate({
+      customerName: due.customerName,
+      customerEmail: due.customerEmail,
+      stage: due.stage,
+      items: due.items,
+      subtotalCop: due.subtotalCop,
+      recoveryToken: due.recoveryToken,
+      siteBaseUrl: options?.siteBaseUrl,
+    });
+
+    const delivery = await sendTransactionalEmail({
+      to: due.customerEmail,
+      subject: tpl.subject,
+      html: tpl.html,
+      text: tpl.text,
+      idempotencyKey: due.idempotencyKey,
+      category: "ABANDONED_CART_RECOVERY",
+      simulateFailure: options?.simulateEmailFailure,
+    });
+
+    await commerceDb.withTransaction((db, outbox) => {
+      const cart = db.abandonedCarts.find((c) => c.id === due.cartId);
+      if (!cart || cart.status === "CONVERTED" || cart.unsubscribed) return;
+
+      const job = cart.scheduledEmails.find((j) => j.id === due.jobId);
+      if (!job || job.status === "SENT" || job.status === "DELIVERED") return;
+
+      if (delivery.ok) {
+        job.status = "DELIVERED";
+        job.sentAt = nowIso;
+        job.deliveredAt = delivery.deliveredAt ?? nowIso;
+        job.messageId = delivery.messageId;
+        job.failureReason = null;
+        if (!cart.remindersSent.includes(due.stage)) {
+          cart.remindersSent.push(due.stage);
+        }
+        emailsSentCount += 1;
+
+        outbox.notify({
+          idempotencyKey: due.idempotencyKey,
+          channel: "EMAIL",
+          recipient: due.customerEmail,
+          eventTrigger: "order.created",
+          title: tpl.subject,
+          body: `Recordatorio #${due.stage} enviado a ${due.customerEmail} (Subtotal: $${due.subtotalCop.toLocaleString("es-CO")} COP). Link: ${tpl.recoveryUrl}`,
+        });
+      } else {
+        job.status = "FAILED";
+        job.retryCount += 1;
+        job.failureReason = delivery.error ?? "Error enviando correo de recuperación.";
+        emailsFailedCount += 1;
+      }
+      cart.updatedAt = nowIso;
+    });
+  }
+
+  return {
+    newlyDetectedCount,
+    emailsScheduledCount,
+    emailsSentCount,
+    emailsFailedCount,
+    cancelledCount,
+  };
+}
+
+/**
+ * Computes real-time Abandoned Cart & Recovery Email analytics from the database.
+ */
+export function computeAbandonedCartAnalytics(
+  db: CommerceDatabaseState,
+): AbandonedCartAnalytics {
+  const carts = db.abandonedCarts ?? [];
+  const abandonedCartsDetected = carts.filter(
+    (c) =>
+      c.abandonedAt !== null ||
+      c.status === "ABANDONED" ||
+      c.status === "RECOVERED" ||
+      (c.status === "CONVERTED" && c.recoveredRevenueCop > 0),
+  ).length;
+
+  let recoveryEmailsScheduled = 0;
+  let emailsSent = 0;
+  let emailsDelivered = 0;
+  let failedDeliveries = 0;
+  let cancelledReminders = 0;
+
+  for (const cart of carts) {
+    for (const job of cart.scheduledEmails) {
+      recoveryEmailsScheduled += 1;
+      if (job.status === "SENT" || job.status === "DELIVERED") {
+        emailsSent += 1;
+      }
+      if (job.status === "DELIVERED") {
+        emailsDelivered += 1;
+      }
+      if (job.status === "FAILED") {
+        failedDeliveries += 1;
+      }
+      if (job.status === "CANCELLED") {
+        cancelledReminders += 1;
+      }
+    }
+  }
+
+  const recoveredCartsCount = carts.filter(
+    (c) => c.status === "RECOVERED" || (c.status === "CONVERTED" && c.recoveredRevenueCop > 0),
+  ).length;
+  const recoveredOrdersCount = carts.filter(
+    (c) => c.status === "CONVERTED" && c.recoveredRevenueCop > 0,
+  ).length;
+  const recoveredRevenueCop = carts.reduce((sum, c) => sum + (c.recoveredRevenueCop || 0), 0);
+  const unsubscribesCount = new Set([
+    ...(db.unsubscribedEmails ?? []),
+    ...carts.filter((c) => c.unsubscribed).map((c) => c.customerEmail.toLowerCase()),
+  ]).size;
+
+  const recoveryRatePercent =
+    abandonedCartsDetected > 0
+      ? Number(((recoveredCartsCount / abandonedCartsDetected) * 100).toFixed(1))
+      : 0;
+
+  return {
+    totalTrackedCarts: carts.length,
+    abandonedCartsDetected,
+    recoveryEmailsScheduled,
+    emailsSent,
+    emailsDelivered,
+    failedDeliveries,
+    cancelledReminders,
+    unsubscribesCount,
+    recoveredCartsCount,
+    recoveredOrdersCount,
+    recoveredRevenueCop,
+    recoveryRatePercent,
+  };
+}

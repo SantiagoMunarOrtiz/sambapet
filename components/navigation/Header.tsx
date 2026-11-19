@@ -1,0 +1,237 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useCart } from "@/components/cart/CartProvider";
+import {
+  ArrowRight,
+  BagIcon,
+  CloseIcon,
+  MenuIcon,
+  SearchIcon,
+  UserIcon,
+} from "@/components/ui/Icons";
+import { site } from "@/lib/utils/site";
+import { cn } from "@/lib/utils";
+
+export function Header() {
+  const pathname = usePathname();
+  const { cart, open } = useCart();
+  const [scrolled, setScrolled] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const overHero = pathname === "/";
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 20);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.style.overflow = menuOpen ? "hidden" : "";
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
+  const solid = scrolled || !overHero || menuOpen;
+
+  return (
+    <>
+      <a
+        href="#main"
+        className="fixed left-4 top-3 z-[80] -translate-y-20 rounded-full bg-ink px-4 py-2 text-sm text-bone focus:translate-y-0"
+      >
+        Saltar al contenido
+      </a>
+      <header
+        className={cn(
+          "fixed inset-x-0 top-0 z-50 transition-[background-color,color,box-shadow,backdrop-filter] duration-500",
+          solid
+            ? "bg-bone/90 text-ink shadow-[0_1px_0_var(--color-line)] backdrop-blur-xl backdrop-saturate-150"
+            : "border-b border-white/10 bg-char/55 text-bone backdrop-blur-md md:bg-transparent md:backdrop-blur-none",
+        )}
+      >
+        <div className="container-x flex h-[var(--header-h)] items-center gap-3 sm:gap-5">
+          <Link
+            href="/"
+            onClick={() => setMenuOpen(false)}
+            className="flex shrink-0 items-center gap-2 sm:gap-2.5"
+            aria-label="Quavite — inicio"
+          >
+            <Image src={site.logo} alt="" width={44} height={44} priority className="size-9 sm:size-11" />
+            <span className="font-[family-name:var(--font-display)] text-[0.98rem] font-semibold tracking-[-0.02em] sm:text-[1.05rem]">
+              Quavite
+            </span>
+          </Link>
+
+          {/* Navegación principal visible desde Tablet (md >= 768px) y Escritorio */}
+          <nav aria-label="Principal" className="mx-auto hidden md:block">
+            <ul className="flex items-center gap-5 text-[0.85rem] lg:gap-8 lg:text-[0.9rem]">
+              {site.nav.map((item) => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    className={cn(
+                      "link-underline py-1 transition-colors",
+                      solid
+                        ? pathname === item.href
+                          ? "font-medium text-ink"
+                          : "text-ink/75 hover:text-ink"
+                        : "text-bone/80 hover:text-bone",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-1 md:ml-0">
+            <Link
+              href="/search"
+              onClick={() => setMenuOpen(false)}
+              className={cn(
+                "grid size-10 place-items-center rounded-full transition-colors",
+                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+              )}
+              aria-label="Buscar productos"
+            >
+              <SearchIcon />
+            </Link>
+            <Link
+              href="/account"
+              onClick={() => setMenuOpen(false)}
+              className={cn(
+                "hidden size-10 place-items-center rounded-full transition-colors sm:grid",
+                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+              )}
+              aria-label="Cuenta de cliente"
+            >
+              <UserIcon />
+            </Link>
+            <button
+              id="header-cart"
+              suppressHydrationWarning
+              onClick={() => {
+                setMenuOpen(false);
+                open();
+              }}
+              className={cn(
+                "relative grid size-10 place-items-center rounded-full transition-colors",
+                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+              )}
+              aria-label={`Abrir carrito, ${cart.totalQuantity} artículos`}
+            >
+              <BagIcon />
+              <span
+                suppressHydrationWarning
+                className={cn(
+                  "absolute right-0.5 top-0.5 grid min-w-[18px] place-items-center rounded-full bg-sage-deep px-1 text-[10px] font-semibold leading-[18px] text-white transition-transform duration-300",
+                  cart.totalQuantity > 0 ? "scale-100" : "scale-0",
+                )}
+                aria-hidden
+              >
+                {cart.totalQuantity}
+              </span>
+            </button>
+            <Link
+              href="/products"
+              className={cn(
+                "btn ml-2 hidden min-h-10 px-4 text-[0.82rem] lg:inline-flex lg:px-5 lg:text-[0.85rem]",
+                solid ? "btn-primary" : "btn-light",
+              )}
+            >
+              Ver Purificadores
+            </Link>
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              className={cn(
+                "ml-0.5 grid size-10 place-items-center rounded-full transition-colors md:hidden",
+                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+              )}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-menu"
+              aria-label={menuOpen ? "Cerrar menú" : "Abrir menú"}
+            >
+              {menuOpen ? <CloseIcon /> : <MenuIcon />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Menú Móvil (< 768px) */}
+      <div
+        id="mobile-menu"
+        inert={!menuOpen}
+        className={cn(
+          "fixed inset-0 z-40 bg-bone pt-[var(--header-h)] transition-[opacity,visibility] duration-500 md:hidden",
+          menuOpen ? "visible opacity-100" : "invisible opacity-0",
+        )}
+      >
+        <nav
+          aria-label="Menú móvil"
+          className="container-x flex h-full flex-col justify-between overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))] pt-5"
+        >
+          <ul className="divide-y divide-line border-y border-line">
+            {site.nav.map((item, i) => (
+              <li
+                key={item.href}
+                style={{ transitionDelay: menuOpen ? `${60 + i * 40}ms` : "0ms" }}
+                className={cn(
+                  "transition-[opacity,transform] duration-500 ease-[var(--ease-out-expo)]",
+                  menuOpen ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
+                )}
+              >
+                <Link
+                  href={item.href}
+                  onClick={() => setMenuOpen(false)}
+                  className="flex items-center justify-between py-3.5"
+                >
+                  <div className="flex items-baseline gap-3">
+                    <span className="font-mono text-xs text-sage-deep">0{i + 1}</span>
+                    <span className="display-m text-ink">{item.label}</span>
+                  </div>
+                  <ArrowRight size={18} className="text-mute" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-6 space-y-3">
+            <div className="rounded-2xl border border-line bg-bone-2 p-4">
+              <p className="eyebrow text-sage-deep">Quavite · Ingeniería del Agua</p>
+              <p className="mt-1 text-xs text-mute">
+                Sistemas de filtración multietapa, purificadores de grifo y cartuchos certificados Aragon.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Link href="/products" onClick={() => setMenuOpen(false)} className="btn btn-primary w-full">
+                Tienda
+              </Link>
+              <Link href="/#reviews" onClick={() => setMenuOpen(false)} className="btn btn-ghost w-full">
+                Reseñas ★ 4.9
+              </Link>
+            </div>
+            <div className="flex items-center justify-between pt-2 text-xs text-mute">
+              <Link href="/account" onClick={() => setMenuOpen(false)} className="hover:text-ink">
+                Mi Cuenta
+              </Link>
+              <Link href="/search" onClick={() => setMenuOpen(false)} className="hover:text-ink">
+                Buscar en el catálogo
+              </Link>
+              <Link href="/cart" onClick={() => setMenuOpen(false)} className="hover:text-ink">
+                Carrito ({cart.totalQuantity})
+              </Link>
+            </div>
+          </div>
+        </nav>
+      </div>
+    </>
+  );
+}

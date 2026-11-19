@@ -1,0 +1,42 @@
+import { cookies } from "next/headers";
+import { NextResponse, type NextRequest } from "next/server";
+import { restoreAbandonedCartByToken } from "@/lib/commerce/abandoned-carts";
+
+const DEV_CART_COOKIE = "quavite_dev_cart";
+
+/**
+ * Restores an abandoned cart using its cryptographic recovery token (`GET /api/v1/cart/recover?token=...`).
+ * Sets the restored items into the active `quavite_dev_cart` httpOnly cookie and either returns JSON
+ * or redirects to `/checkout`.
+ */
+export async function GET(req: NextRequest) {
+  const token = req.nextUrl.searchParams.get("token")?.trim() ?? "";
+  const result = await restoreAbandonedCartByToken(token);
+
+  if (!result.ok) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
+  }
+
+  const devLines = result.cart.items.map((item) => ({
+    m: item.variantId,
+    q: item.quantity,
+  }));
+
+  const store = await cookies();
+  store.set(DEV_CART_COOKIE, JSON.stringify(devLines), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 14,
+  });
+
+  if (req.headers.get("accept")?.includes("application/json")) {
+    return NextResponse.json({
+      ok: true,
+      cart: result.cart,
+    });
+  }
+
+  return NextResponse.redirect(new URL("/checkout", req.url));
+}

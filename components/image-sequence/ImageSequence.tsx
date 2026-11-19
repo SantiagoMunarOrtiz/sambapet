@@ -1,0 +1,540 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import {
+  drawCover,
+  focalAt,
+  paddedFrames,
+  refinementOrder,
+  shouldUseLiteSequence,
+  type FrameSource,
+} from "./frames";
+import { ArrowRight } from "@/components/ui/Icons";
+import { EASE, gsap, useGSAP } from "@/lib/animation/gsap";
+import { cn } from "@/lib/utils";
+
+type StoryBeat = {
+  index: string;
+  label: string;
+  headline: string;
+  body: string;
+  /** Scroll progress window [start, end] within 0..1 */
+  range: [number, number];
+  /** Responsive positioning: centered bottom card on mobile, corner placement on desktop */
+  positionClass: string;
+};
+
+const STORY_BEATS: StoryBeat[] = [
+  {
+    index: "01",
+    label: "ACERO Y CROMO QUIRÚRGICO",
+    headline: "Cuerpo blindado de alta precisión.",
+    body: "Aleación cromada anticorrosiva con válvula selectora de flujo dual para alternar entre agua corriente y agua purificada.",
+    range: [0.16, 0.35],
+    positionClass: "inset-x-4 bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
+  },
+  {
+    index: "02",
+    label: "NÚCLEO ARAGON PATENTADO",
+    headline: "4 tecnologías en un solo cartucho.",
+    body: "Microfiltración mecánica, intercambio iónico, carbón activado de coco y plata activa que eliminan cloro, plomo y pesticidas.",
+    range: [0.38, 0.57],
+    positionClass: "inset-x-4 bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
+  },
+  {
+    index: "03",
+    label: "EFECTO CUASI-ABLANDADOR",
+    headline: "Calcio biodisponible sin sarro.",
+    body: "Transforma las sales de dureza en cristales de aragonita, protegiendo tus electrodomésticos y conservando electrolitos esenciales.",
+    range: [0.6, 0.78],
+    positionClass: "inset-x-4 bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:right-[var(--gutter)]",
+  },
+  {
+    index: "04",
+    label: "AGUA VIVA AL INSTANTE",
+    headline: "3.000 litros de pureza sin botellones.",
+    body: "Flujo laminar de 2 litros por minuto con sistema Anti-Descarga y acople hermético universal en menos de 3 minutos.",
+    range: [0.81, 0.99],
+    positionClass: "inset-x-4 bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:left-[var(--gutter)]",
+  },
+];
+
+/**
+ * Horizontal focal points across the 195-frame progression so narrow mobile viewports
+ * keep the chrome faucet filter, exploded Aragon cartridge, and diverter valve centered.
+ */
+const FOCAL_POINTS: Array<[number, number]> = [
+  [0.0, 0.56],
+  [0.25, 0.54],
+  [0.5, 0.48],
+  [0.75, 0.5],
+  [1.0, 0.54],
+];
+
+const DESKTOP_SOURCE = paddedFrames("/sequence/desktop", 240);
+const MOBILE_SOURCE = paddedFrames("/sequence/mobile", 120);
+
+/**
+ * Secuencia Inicial Animada 3D + Hero de Quavite.
+ * Muestra el despiece ingenieril del purificador Quavite Chrome Pro y su núcleo Aragon.
+ */
+export function ImageSequence() {
+  const sectionRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const heroOverlayRef = useRef<HTMLDivElement>(null);
+  const topWashRef = useRef<HTMLDivElement>(null);
+  const progressFillRef = useRef<HTMLSpanElement>(null);
+  const frameReadoutRef = useRef<HTMLSpanElement>(null);
+  const exitVeilRef = useRef<HTMLDivElement>(null);
+  const beatRefs = useRef<Array<HTMLDivElement | null>>([]);
+
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  useGSAP(
+    () => {
+      const section = sectionRef.current;
+      const stage = stageRef.current;
+      const canvasWrap = canvasWrapRef.current;
+      const canvas = canvasRef.current;
+      if (!section || !stage || !canvasWrap || !canvas) return;
+
+      const ctx2d = canvas.getContext("2d", { alpha: false });
+      if (!ctx2d) return;
+
+      const isLite = shouldUseLiteSequence();
+      const source: FrameSource = isLite ? MOBILE_SOURCE : DESKTOP_SOURCE;
+      const images: Array<HTMLImageElement | null> = new Array(source.count).fill(null);
+      const loading = new Uint8Array(source.count);
+
+      // Loop de introducción cuando la página carga en el tope (scroll == 0)
+      const introMaxFrame = Math.min(source.count - 1, isLite ? 32 : 64);
+      let introFrameFloat = 0;
+      let lastTickTime = performance.now();
+      let isAtTop = window.scrollY <= 6;
+
+      let progress = 0;
+      let lastDrawnIndex = -1;
+      let lastDrawnW = 0;
+      let lastDrawnH = 0;
+      let rafId = 0;
+      let introTickerId = 0;
+      let disposed = false;
+
+      const findNearestLoaded = (target: number): HTMLImageElement | null => {
+        if (images[target]) return images[target];
+        for (let delta = 1; delta < source.count; delta++) {
+          const prev = target - delta;
+          if (prev >= 0 && images[prev]) return images[prev];
+          const next = target + delta;
+          if (next < source.count && images[next]) return images[next];
+        }
+        return null;
+      };
+
+      const syncCanvasSize = () => {
+        const dprCap = isLite ? 1.5 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+        const rect = stage.getBoundingClientRect();
+        const maxW = isLite ? 1080 : 1920;
+        const targetW = Math.min(maxW, Math.max(1, Math.round(rect.width * dpr)));
+        const targetH = Math.max(1, Math.round(rect.height * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+          lastDrawnIndex = -1;
+        }
+      };
+
+      const renderFrame = () => {
+        rafId = 0;
+        if (disposed) return;
+
+        syncCanvasSize();
+
+        const activeFrameIndex =
+          isAtTop && progress < 0.005 && !reducedMotion
+            ? Math.min(introMaxFrame, Math.floor(introFrameFloat))
+            : Math.min(
+                source.count - 1,
+                Math.max(0, Math.round(progress * (source.count - 1))),
+              );
+
+        const img = findNearestLoaded(activeFrameIndex);
+
+        if (
+          img &&
+          (activeFrameIndex !== lastDrawnIndex ||
+            canvas.width !== lastDrawnW ||
+            canvas.height !== lastDrawnH)
+        ) {
+          const focalProgress = activeFrameIndex / Math.max(1, source.count - 1);
+          drawCover(ctx2d, img, canvas.width, canvas.height, focalAt(FOCAL_POINTS, focalProgress));
+          lastDrawnIndex = activeFrameIndex;
+          lastDrawnW = canvas.width;
+          lastDrawnH = canvas.height;
+        }
+
+        // Actualiza la superposición del Hero en el primer 13% del scroll
+        if (heroOverlayRef.current) {
+          const heroAlpha = Math.max(0, Math.min(1, 1 - progress / 0.13));
+          const heroY = -progress * 380;
+          heroOverlayRef.current.style.opacity = heroAlpha.toFixed(3);
+          heroOverlayRef.current.style.transform = `translate3d(0, ${heroY.toFixed(1)}px, 0)`;
+          heroOverlayRef.current.style.pointerEvents = heroAlpha > 0.25 ? "auto" : "none";
+        }
+
+        if (topWashRef.current) {
+          const washAlpha = Math.max(0.22, Math.min(1, 1 - progress / 0.22));
+          topWashRef.current.style.opacity = washAlpha.toFixed(3);
+        }
+
+        // Barra de progreso inferior y contador de fotogramas
+        if (progressFillRef.current) {
+          progressFillRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+        }
+        if (frameReadoutRef.current) {
+          const displayFrame = Math.min(
+            240,
+            Math.max(1, Math.round((activeFrameIndex / Math.max(1, source.count - 1)) * 239) + 1),
+          );
+          frameReadoutRef.current.textContent = `${String(displayFrame).padStart(3, "0")} / 240`;
+        }
+
+        // Actualiza los 4 capítulos narrativos (01 -> 04)
+        for (let i = 0; i < STORY_BEATS.length; i++) {
+          const el = beatRefs.current[i];
+          if (!el) continue;
+          const [start, end] = STORY_BEATS[i].range;
+          const fadeWindow = 0.04;
+          let alpha = 0;
+          let yOffset = 16;
+
+          if (progress >= start && progress <= end) {
+            if (progress < start + fadeWindow) {
+              const t = (progress - start) / fadeWindow;
+              alpha = t;
+              yOffset = (1 - t) * 16;
+            } else if (progress > end - fadeWindow) {
+              const t = (end - progress) / fadeWindow;
+              alpha = t;
+              yOffset = -(1 - t) * 12;
+            } else {
+              alpha = 1;
+              yOffset = 0;
+            }
+          }
+
+          const clampedAlpha = Math.max(0, Math.min(1, alpha));
+          el.style.opacity = clampedAlpha.toFixed(3);
+          el.style.transform = `translate3d(0, ${yOffset.toFixed(1)}px, 0)`;
+          if (!isLite) {
+            const blurPx = ((1 - clampedAlpha) * 4).toFixed(1);
+            el.style.filter = clampedAlpha > 0.98 ? "none" : `blur(${blurPx}px)`;
+          }
+          el.style.pointerEvents = clampedAlpha > 0.5 ? "auto" : "none";
+        }
+      };
+
+      const scheduleRender = () => {
+        if (!rafId && !disposed) {
+          rafId = window.requestAnimationFrame(renderFrame);
+        }
+      };
+
+      const loadFrame = (index: number): Promise<void> =>
+        new Promise((resolve) => {
+          if (disposed || images[index] || loading[index]) {
+            resolve();
+            return;
+          }
+          loading[index] = 1;
+          const img = new window.Image();
+          img.decoding = "async";
+          img.src = source.url(index);
+          img.onload = () => {
+            if (!disposed) {
+              images[index] = img;
+              scheduleRender();
+            }
+            resolve();
+          };
+          img.onerror = () => resolve();
+        });
+
+      const startPreloading = async () => {
+        await loadFrame(0);
+        const openingCount = Math.min(source.count, introMaxFrame + 1);
+        const fullOrder = [
+          ...Array.from({ length: openingCount }, (_, i) => i),
+          ...refinementOrder(source.count, 0),
+        ];
+        const seen = new Uint8Array(source.count);
+        const queue: number[] = [];
+        for (const idx of fullOrder) {
+          if (!seen[idx]) {
+            seen[idx] = 1;
+            queue.push(idx);
+          }
+        }
+
+        let cursor = 0;
+        const worker = async () => {
+          while (!disposed && cursor < queue.length) {
+            const idx = queue[cursor++];
+            await loadFrame(idx);
+          }
+        };
+        const concurrency = isLite ? 3 : 4;
+        for (let w = 0; w < concurrency; w++) {
+          void worker();
+        }
+      };
+
+      void startPreloading();
+
+      const tickIntro = (now: number) => {
+        if (disposed) return;
+        const dt = Math.min(0.1, (now - lastTickTime) / 1000);
+        lastTickTime = now;
+
+        isAtTop = window.scrollY <= 6 && progress < 0.005;
+        if (isAtTop && !reducedMotion) {
+          const fps = isLite ? 14 : 24;
+          const nextFrame = (introFrameFloat + dt * fps) % (introMaxFrame + 1);
+          if (images[Math.floor(nextFrame)] || images[0]) {
+            introFrameFloat = nextFrame;
+            renderFrame();
+          }
+        }
+        introTickerId = window.requestAnimationFrame(tickIntro);
+      };
+
+      if (!reducedMotion) {
+        introTickerId = window.requestAnimationFrame(tickIntro);
+      }
+
+      const q = gsap.utils.selector(section);
+      if (!reducedMotion) {
+        const entranceTl = gsap.timeline({ defaults: { ease: EASE.expo } });
+        entranceTl
+          .fromTo(
+            q("[data-hero-mask-line]"),
+            { yPercent: 110, opacity: 0 },
+            { yPercent: 0, opacity: 1, duration: 1.0, stagger: 0.1 },
+            0.1,
+          )
+          .fromTo(
+            q("[data-hero-line]"),
+            { opacity: 0, y: 20 },
+            { opacity: 1, y: 0, duration: 0.85, ease: EASE.out, stagger: 0.08 },
+            0.25,
+          );
+      } else {
+        gsap.set(q("[data-hero-mask-line], [data-hero-line]"), {
+          opacity: 1,
+          y: 0,
+          yPercent: 0,
+        });
+      }
+
+      const onResize = () => scheduleRender();
+      window.addEventListener("resize", onResize, { passive: true });
+
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          isDesktop: "(min-width: 1024px)",
+          isTablet: "(min-width: 768px) and (max-width: 1023px)",
+          isMobile: "(max-width: 767px)",
+        },
+        (context) => {
+          const { isDesktop, isTablet } = context.conditions as {
+            isDesktop: boolean;
+            isTablet: boolean;
+            isMobile: boolean;
+          };
+
+          const pinDistance = isDesktop ? "+=340%" : isTablet ? "+=240%" : "+=175%";
+          const scrubAmount = isDesktop ? 0.35 : isTablet ? 0.25 : 0.18;
+
+          const tl = gsap.timeline({
+            scrollTrigger: {
+              trigger: section,
+              start: "top top",
+              end: pinDistance,
+              pin: stage,
+              scrub: scrubAmount,
+              anticipatePin: 1,
+              onUpdate: (self) => {
+                progress = self.progress;
+                isAtTop = window.scrollY <= 6 && progress < 0.005;
+                scheduleRender();
+              },
+            },
+          });
+
+          tl.to({}, { duration: 0.88 }, 0)
+            .to(
+              canvasWrap,
+              {
+                scale: isDesktop ? 1.035 : 1.015,
+                ease: "none",
+                duration: 0.12,
+              },
+              0.88,
+            )
+            .to(
+              exitVeilRef.current,
+              {
+                opacity: 0.55,
+                ease: "none",
+                duration: 0.12,
+              },
+              0.88,
+            );
+        },
+      );
+
+      scheduleRender();
+
+      return () => {
+        disposed = true;
+        if (rafId) window.cancelAnimationFrame(rafId);
+        if (introTickerId) window.cancelAnimationFrame(introTickerId);
+        window.removeEventListener("resize", onResize);
+        mm.revert();
+      };
+    },
+    { scope: sectionRef, dependencies: [reducedMotion] },
+  );
+
+  return (
+    <section
+      ref={sectionRef}
+      id="story-sequence"
+      aria-labelledby="hero-title"
+      className="relative bg-char text-bone"
+    >
+      <div ref={stageRef} className="relative h-[100svh] min-h-[580px] w-full overflow-hidden bg-char">
+        <div
+          ref={canvasWrapRef}
+          className="relative h-full w-full overflow-hidden will-change-transform"
+        >
+          <canvas
+            ref={canvasRef}
+            aria-label="Secuencia 3D del purificador de agua Quavite Chrome Pro mostrando su núcleo microporoso Aragon"
+            role="img"
+            className="block h-full w-full"
+          />
+
+          {/* Degradado superior en obsidiana de estudio para máxima legibilidad y contraste del cromo */}
+          <div
+            ref={topWashRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(8_13_19/0.92)_0%,rgb(8_13_19/0.55)_65%,transparent_100%)]"
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-char/90 via-char/35 to-transparent"
+          />
+          <div
+            ref={exitVeilRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-char opacity-0"
+          />
+        </div>
+
+        {/* Titular Principal y CTAs sobre la animación */}
+        <div
+          ref={heroOverlayRef}
+          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4.5vh,3.75rem))] text-center will-change-[opacity,transform]"
+        >
+          <p data-hero-line className="eyebrow text-sand">
+            Quavite · Ingeniería de Purificación Hidráulica
+          </p>
+          <h1 id="hero-title" className="display-xl mt-3 max-w-[15ch] text-bone sm:mt-4">
+            <span className="block overflow-hidden pb-1">
+              <span data-hero-mask-line className="block will-change-transform">
+                Pureza Molecular
+              </span>
+            </span>
+            <span className="block overflow-hidden pb-1.5">
+              <span data-hero-mask-line className="block will-change-transform">
+                En Cada Gota.
+              </span>
+            </span>
+          </h1>
+          <p data-hero-line className="lede mt-3 max-w-[36rem] px-2 text-bone/80 sm:mt-4 sm:px-0">
+            Filtración multietapa con polímero Aragon, cuerpo en cromo quirúrgico y retención del 99.9% de cloro, metales pesados y microplásticos directamente en tu grifo.
+          </p>
+          <div data-hero-line className="mt-6 flex w-full max-w-xs flex-col gap-2.5 sm:mt-7 sm:w-auto sm:max-w-none sm:flex-row sm:gap-3">
+            <Link id="hero-cta-products" href="/products" className="btn btn-light arrow-link w-full sm:w-auto">
+              Explorar Purificadores <ArrowRight />
+            </Link>
+            <Link
+              id="hero-cta-process"
+              href="/#manufacturing"
+              className="btn btn-ghost-light w-full bg-char/50 backdrop-blur-md sm:w-auto"
+            >
+              Ver Ingeniería 3D
+            </Link>
+          </div>
+        </div>
+
+        {/* Capítulos de la secuencia (01 ACERO Y CROMO -> 04 AGUA VIVA AL INSTANTE) */}
+        <div className="pointer-events-none absolute inset-0 z-10">
+          {STORY_BEATS.map((beat, idx) => (
+            <div
+              key={beat.index}
+              ref={(el) => {
+                beatRefs.current[idx] = el;
+              }}
+              style={{ opacity: 0 }}
+              className={cn(
+                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/15 bg-char/80 p-4 text-bone shadow-[0_0_50px_-15px_rgba(14,165,233,0.28)] backdrop-blur-md will-change-[opacity,transform,filter] sm:max-w-[25rem] sm:p-6 md:mx-0",
+                beat.positionClass,
+              )}
+            >
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <span className="font-mono text-xs tracking-widest text-sand">{beat.index}</span>
+                <span className="h-px w-6 bg-bone/25" aria-hidden />
+                <span className="eyebrow text-sand">{beat.label}</span>
+              </div>
+              <p className="display-s mt-2 text-bone sm:mt-2.5">{beat.headline}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-bone/80 sm:mt-2 sm:text-[0.95rem]">
+                &ldquo;{beat.body}&rdquo;
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Barra de progreso inferior */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 sm:bottom-5">
+          <div className="container-x flex items-center justify-between gap-4 text-xs text-bone/80 sm:gap-6">
+            <span className="eyebrow hidden sm:inline">Despiece 3D · Quavite Chrome Pro</span>
+            <div className="relative h-px flex-1 overflow-hidden bg-bone/25 sm:max-w-xs">
+              <span
+                ref={progressFillRef}
+                className="block h-full w-full origin-left scale-x-0 bg-sand transition-none will-change-transform"
+              />
+            </div>
+            <span ref={frameReadoutRef} className="font-mono text-[11px] tracking-widest tabular-nums">
+              001 / 240
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

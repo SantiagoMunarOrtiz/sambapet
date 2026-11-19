@@ -1,0 +1,374 @@
+"use client";
+
+import { useRef, useState } from "react";
+import {
+  submitB2BInquiryAction,
+  type B2BActionResult,
+  type B2BFormPayload,
+} from "@/app/actions/contact";
+import { ArrowRight } from "@/components/ui/Icons";
+import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
+
+const INITIAL_FORM: B2BFormPayload = {
+  name: "",
+  company: "",
+  email: "",
+  country: "",
+  productType: "",
+  volume: "",
+  message: "",
+};
+
+const PRODUCT_TYPES = [
+  "Purificadores de Grifo Quavite Chrome Pro / Titanium Matte (Mayorista)",
+  "Suministro Corporativo de Cartuchos Aragon 5 Etapas",
+  "Soluciones para Restaurantes, Cafés y Hoteles (HORECA)",
+  "Dotación para Proyectos Inmobiliarios y Constructoras",
+  "Distribución Autorizada / Alianza Comercial",
+];
+
+const VOLUME_OPTIONS = [
+  "Dotación de Oficina / Piloto (10 – 25 Unidades)",
+  "25 – 100 Sistemas o Cartuchos / Mes",
+  "100 – 500 Unidades / Mes",
+  "500+ Unidades / Proyecto Institucional",
+  "Requerimiento Corporativo a Medida",
+];
+
+/**
+ * Sección 06 — Proyectos B2B, HORECA y Distribuidores Mayoristas de Quavite.
+ */
+export function B2BSection() {
+  const sectionRef = useRef<HTMLElement>(null);
+  const formInputRef = useRef<HTMLInputElement>(null);
+
+  const [values, setValues] = useState<B2BFormPayload>(INITIAL_FORM);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<B2BActionResult | null>(null);
+
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      const q = gsap.utils.selector(sectionRef);
+
+      gsap.fromTo(
+        q("[data-b2b-heading]"),
+        { yPercent: 108, opacity: 0 },
+        {
+          yPercent: 0,
+          opacity: 1,
+          duration: 0.95,
+          stagger: 0.09,
+          ease: EASE.expo,
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: "top 78%",
+            once: true,
+          },
+        },
+      );
+
+      gsap.fromTo(
+        q("[data-b2b-reveal]"),
+        { opacity: 0, y: 28 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.85,
+          stagger: 0.1,
+          ease: EASE.out,
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: "top 72%",
+            once: true,
+          },
+        },
+      );
+    },
+    { scope: sectionRef },
+  );
+
+  const updateField = <K extends keyof B2BFormPayload>(key: K, val: B2BFormPayload[K]) => {
+    setValues((prev) => ({ ...prev, [key]: val }));
+    if (result?.fieldErrors?.[key]) {
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              fieldErrors: { ...prev.fieldErrors, [key]: undefined },
+            }
+          : null,
+      );
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setResult(null);
+    try {
+      const res = await submitB2BInquiryAction(values);
+      setResult(res);
+      if (res.ok) {
+        setValues(INITIAL_FORM);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section
+      ref={sectionRef}
+      id="contact"
+      aria-labelledby="b2b-heading"
+      className="grain relative overflow-hidden bg-char py-16 text-bone sm:py-24 md:py-32"
+    >
+      <div className="container-x relative z-10">
+        <div className="grid items-start gap-10 sm:gap-14 lg:grid-cols-12 lg:gap-16">
+          <div className="lg:sticky lg:top-28 lg:col-span-5">
+            <p data-b2b-reveal className="eyebrow text-sand">
+              04 · Proyectos B2B, HORECA y Distribuidores
+            </p>
+            <h2 id="b2b-heading" className="display-l mt-3 text-bone sm:mt-4">
+              <span className="block overflow-hidden pb-1">
+                <span data-b2b-heading className="block">
+                  LLEVA AGUA PURIFICADA
+                </span>
+              </span>
+              <span className="block overflow-hidden pb-1">
+                <span data-b2b-heading className="block">
+                  A TU EMPRESA O NEGOCIO.
+                </span>
+              </span>
+            </h2>
+            <p data-b2b-reveal className="lede mt-4 text-bone/75 sm:mt-5">
+              Equipamos oficinas, cafés de especialidad, restaurantes, proyectos inmobiliarios y distribuidores autorizados con sistemas de filtración Quavite y suministro programado de cartuchos Aragon.
+            </p>
+
+            <div data-b2b-reveal className="mt-6 sm:mt-7">
+              <button
+                type="button"
+                onClick={() => formInputRef.current?.focus()}
+                className="btn btn-light arrow-link w-full sm:w-auto"
+              >
+                Hablar Con Ingeniería Comercial <ArrowRight />
+              </button>
+            </div>
+          </div>
+
+          <div data-b2b-reveal className="lg:col-span-7">
+            <div className="rounded-2xl border border-line-dark bg-char-2/90 p-5 shadow-2xl sm:rounded-3xl sm:p-10">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-dark pb-5 sm:pb-6">
+                <div>
+                  <h3 className="display-s text-bone">Solicitud Corporativa y de Distribución</h3>
+                  <p className="mt-1 text-xs text-bone/60 sm:text-sm">
+                    Cuéntanos tus requerimientos de dotación empresarial, HORECA o compra mayorista.
+                  </p>
+                </div>
+                <span className="eyebrow text-sand">Atención Directa</span>
+              </div>
+
+              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4 sm:mt-8 sm:space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                  <div>
+                    <label htmlFor="b2b-name" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      Nombre *
+                    </label>
+                    <input
+                      ref={formInputRef}
+                      id="b2b-name"
+                      name="name"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      placeholder="Tu nombre completo"
+                      value={values.name}
+                      onChange={(e) => updateField("name", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.name)}
+                      className="field"
+                    />
+                    {result?.fieldErrors?.name && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.name}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="b2b-company" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      Empresa / Proyecto *
+                    </label>
+                    <input
+                      id="b2b-company"
+                      name="company"
+                      type="text"
+                      required
+                      autoComplete="organization"
+                      placeholder="Nombre de tu empresa, constructora o comercio"
+                      value={values.company}
+                      onChange={(e) => updateField("company", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.company)}
+                      className="field"
+                    />
+                    {result?.fieldErrors?.company && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.company}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                  <div>
+                    <label htmlFor="b2b-email" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      Correo Corporativo *
+                    </label>
+                    <input
+                      id="b2b-email"
+                      name="email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      placeholder="nombre@empresa.com"
+                      value={values.email}
+                      onChange={(e) => updateField("email", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.email)}
+                      className="field"
+                    />
+                    {result?.fieldErrors?.email && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.email}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="b2b-country" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      País / Ciudad *
+                    </label>
+                    <input
+                      id="b2b-country"
+                      name="country"
+                      type="text"
+                      required
+                      autoComplete="country-name"
+                      placeholder="Ej. Colombia · Bogotá"
+                      value={values.country}
+                      onChange={(e) => updateField("country", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.country)}
+                      className="field"
+                    />
+                    {result?.fieldErrors?.country && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.country}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                  <div>
+                    <label htmlFor="b2b-product-type" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      Línea de Interés *
+                    </label>
+                    <select
+                      id="b2b-product-type"
+                      name="productType"
+                      required
+                      value={values.productType}
+                      onChange={(e) => updateField("productType", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.productType)}
+                      className="field"
+                    >
+                      <option value="" className="text-ink">
+                        Selecciona una categoría
+                      </option>
+                      {PRODUCT_TYPES.map((pt) => (
+                        <option key={pt} value={pt} className="text-ink">
+                          {pt}
+                        </option>
+                      ))}
+                    </select>
+                    {result?.fieldErrors?.productType && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.productType}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="b2b-volume" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                      Volumen Aproximado *
+                    </label>
+                    <select
+                      id="b2b-volume"
+                      name="volume"
+                      required
+                      value={values.volume}
+                      onChange={(e) => updateField("volume", e.target.value)}
+                      aria-invalid={Boolean(result?.fieldErrors?.volume)}
+                      className="field"
+                    >
+                      <option value="" className="text-ink">
+                        Selecciona el volumen estimado
+                      </option>
+                      {VOLUME_OPTIONS.map((vol) => (
+                        <option key={vol} value={vol} className="text-ink">
+                          {vol}
+                        </option>
+                      ))}
+                    </select>
+                    {result?.fieldErrors?.volume && (
+                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.volume}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="b2b-message" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
+                    Mensaje *
+                  </label>
+                  <textarea
+                    id="b2b-message"
+                    name="message"
+                    rows={4}
+                    required
+                    placeholder="Cuéntanos el número de puntos de hidratación, acabado preferido (Chrome / Titanium) o alcance de distribución…"
+                    value={values.message}
+                    onChange={(e) => updateField("message", e.target.value)}
+                    aria-invalid={Boolean(result?.fieldErrors?.message)}
+                    className="field min-h-28 resize-y"
+                  />
+                  {result?.fieldErrors?.message && (
+                    <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.message}</p>
+                  )}
+                </div>
+
+                {result && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`rounded-xl border px-4 py-3 text-sm ${
+                      result.ok
+                        ? "border-sage/40 bg-sage/15 text-bone"
+                        : "border-sand/40 bg-sand/10 text-sand"
+                    }`}
+                  >
+                    {result.message}
+                  </div>
+                )}
+
+                <div className="flex flex-col items-start justify-between gap-4 pt-2 sm:flex-row sm:items-center">
+                  <p className="text-xs text-bone/50">
+                    Todas las solicitudes son atendidas directamente por el equipo de ingeniería comercial de Quavite.
+                  </p>
+                  <button
+                    id="b2b-submit"
+                    type="submit"
+                    disabled={submitting}
+                    className="btn btn-light arrow-link w-full sm:w-auto"
+                  >
+                    <span>{submitting ? "Enviando Solicitud…" : "Enviar Solicitud"}</span>
+                    <ArrowRight />
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

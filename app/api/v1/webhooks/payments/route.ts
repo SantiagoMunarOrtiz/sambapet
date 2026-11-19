@@ -1,0 +1,332 @@
+import crypto from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import {
+  processAuthoritativePaymentTransition,
+  recordWebhookEventLog,
+  verifyAndSyncTransactionFromMercadoPagoApi,
+} from "@/lib/commerce/engine";
+import {
+  verifyWompiWebhookSignature,
+  type WompiOfficialEventPayload,
+} from "@/lib/commerce/payments";
+
+function verifyMercadoPagoSignature(input: {
+  dataId: string;
+  xSignature: string | null;
+  xRequestId: string | null;
+  webhookSecret?: string;
+}): { valid: boolean; reason?: string } {
+  const secret = input.webhookSecret?.trim();
+  if (!secret) {
+    // When MERCADOPAGO_WEBHOOK_SECRET is not set, authenticity is verified by
+    // querying GET https://api.mercadopago.com/v1/payments/{dataId} with MERCADOPAGO_ACCESS_TOKEN
+    return { valid: true };
+  }
+  if (!input.xSignature) {
+    return { valid: false, reason: "Falta cabecera x-signature de Mercado Pago." };
+  }
+
+  const parts = Object.fromEntries(
+    input.xSignature.split(",").map((p) => {
+      const [k, v] = p.trim().split("=");
+      return [k, v ?? ""];
+    }),
+  );
+  const ts = parts.ts ?? "";
+  const v1 = (parts.v1 ?? "").toLowerCase();
+  if (!ts || !v1) {
+    return { valid: false, reason: "Formato de cabecera x-signature de Mercado Pago inválido." };
+  }
+
+  const manifest = `id:${input.dataId};request-id:${input.xRequestId ?? ""};ts:${ts};`;
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(manifest, "utf8")
+    .digest("hex")
+    .toLowerCase();
+
+  if (
+    expected.length !== v1.length ||
+    !crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(v1, "utf8"))
+  ) {
+    return { valid: false, reason: "Firma HMAC-SHA256 (x-signature) de Mercado Pago inválida." };
+  }
+  return { valid: true };
+}
+
+/**
+ * Hardened Wompi & Mercado Pago Webhook Endpoint (/api/v1/webhooks/payments)
+ * - Enforces cryptographic signature verification (official Wompi SHA-256 event checksum
+ *   using signature.properties + timestamp + WOMPI_EVENTS_SECRET, or signed HMAC/Integrity).
+ * - Validates authoritative server-side order amountInCents, currency (COP), and reference.
+ * - Enforces strict idempotency so duplicate webhook deliveries never double-deduct stock.
+ * - Logs every webhook event (valid or invalid) in `webhookEvents` for security auditing.
+ */
+export async function POST(req: NextRequest) {
+  let rawBody = "";
+  let parsed: Record<string, unknown> = {};
+  try {
+    rawBody = await req.text();
+    parsed = JSON.parse(rawBody) as Record<string, unknown>;
+  } catch {
+    await recordWebhookEventLog({
+      eventId: `err-${crypto.randomUUID().slice(0, 8)}`,
+      provider: "WOMPI",
+      eventType: "malformed_json",
+      reference: null,
+      externalTransactionId: null,
+      statusReceived: null,
+      amountInCents: null,
+      currency: null,
+      signatureValid: false,
+      processed: false,
+      duplicateIgnored: false,
+      errorMessage: "Cuerpo JSON de webhook malformado.",
+    });
+    return NextResponse.json(
+      { ok: false, error: "Cuerpo JSON de webhook inválido." },
+      { status: 400 },
+    );
+  }
+
+  const headerChecksum = req.headers.get("x-event-checksum");
+
+  // 1. Detect Official Mercado Pago Webhook / IPN Notification:
+  //    { type: "payment", action: "payment.created" | "payment.updated", data: { id: "189479415637" } }
+  //    or query params ?type=payment&data.id=189479415637 / ?topic=payment&id=189479415637
+  const mpTopic =
+    (typeof parsed.type === "string" ? parsed.type : null) ??
+    (typeof parsed.topic === "string" ? parsed.topic : null) ??
+    req.nextUrl.searchParams.get("type") ??
+    req.nextUrl.searchParams.get("topic");
+  const mpDataObj =
+    parsed.data && typeof parsed.data === "object"
+      ? (parsed.data as Record<string, unknown>)
+      : null;
+  const mpDataId =
+    (mpDataObj && (typeof mpDataObj.id === "string" || typeof mpDataObj.id === "number")
+      ? String(mpDataObj.id)
+      : null) ??
+    req.nextUrl.searchParams.get("data.id") ??
+    req.nextUrl.searchParams.get("id");
+
+  if (mpTopic === "payment" && mpDataId) {
+    const sigCheck = verifyMercadoPagoSignature({
+      dataId: mpDataId,
+      xSignature: req.headers.get("x-signature"),
+      xRequestId: req.headers.get("x-request-id"),
+      webhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET,
+    });
+
+    if (!sigCheck.valid) {
+      await recordWebhookEventLog({
+        eventId: `mp-invalid-${mpDataId}`,
+        provider: "MERCADO_PAGO",
+        eventType: typeof parsed.action === "string" ? parsed.action : "payment",
+        reference: null,
+        externalTransactionId: mpDataId,
+        statusReceived: null,
+        amountInCents: null,
+        currency: "COP",
+        signatureValid: false,
+        processed: false,
+        duplicateIgnored: false,
+        errorMessage: sigCheck.reason ?? "Firma x-signature de Mercado Pago inválida.",
+      });
+      return NextResponse.json({ ok: false, error: sigCheck.reason }, { status: 401 });
+    }
+
+    const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+      mpPaymentId: mpDataId,
+    });
+
+    await recordWebhookEventLog({
+      eventId: `mp-${mpDataId}`,
+      provider: "MERCADO_PAGO",
+      eventType: typeof parsed.action === "string" ? parsed.action : "payment.webhook",
+      reference: syncRes.ok ? syncRes.order.paymentTransactionRef : null,
+      externalTransactionId: mpDataId,
+      statusReceived: syncRes.ok ? syncRes.paymentLifecycleStatus : "UNRESOLVED",
+      amountInCents: syncRes.ok ? Math.round(syncRes.order.total * 100) : null,
+      currency: "COP",
+      signatureValid: true,
+      processed: syncRes.ok,
+      duplicateIgnored: false,
+      errorMessage: syncRes.ok ? null : syncRes.error,
+    });
+
+    // Always respond 200 OK to Mercado Pago webhook notifications so MP does not retry indefinitely
+    return NextResponse.json({
+      ok: syncRes.ok,
+      provider: "MERCADO_PAGO",
+      mpPaymentId: mpDataId,
+      orderNumber: syncRes.ok ? syncRes.order.orderNumber : null,
+      paymentStatus: syncRes.ok ? syncRes.order.paymentStatus : null,
+    });
+  }
+
+  // 2. Detect official Wompi `transaction.updated` event structure vs direct signed structure
+  const isOfficialWompiEvent =
+    typeof parsed.event === "string" &&
+    parsed.data &&
+    typeof parsed.data === "object" &&
+    "transaction" in (parsed.data as Record<string, unknown>);
+
+  let provider: "WOMPI" | "MERCADO_PAGO" = "WOMPI";
+  let eventType = "transaction.updated";
+  let reference: string | null = null;
+  let orderId: string | undefined;
+  let externalTransactionId: string | null = null;
+  let rawStatus: string | null = null;
+  let amountInCents: number | null = null;
+  let currency: string | null = null;
+  let paymentMethodType: string | undefined;
+
+  if (isOfficialWompiEvent) {
+    const wompiEvt = parsed as unknown as WompiOfficialEventPayload;
+    eventType = wompiEvt.event;
+    const tx = wompiEvt.data.transaction;
+    externalTransactionId = tx.id ?? null;
+    reference = tx.reference ?? null;
+    rawStatus = tx.status ?? null;
+    amountInCents = typeof tx.amount_in_cents === "number" ? tx.amount_in_cents : null;
+    currency = tx.currency ?? null;
+    paymentMethodType = tx.payment_method_type;
+  } else {
+    provider = parsed.provider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI";
+    eventType = typeof parsed.event === "string" ? parsed.event : "payment.webhook";
+    orderId = typeof parsed.orderId === "string" ? parsed.orderId : undefined;
+    reference =
+      typeof parsed.reference === "string"
+        ? parsed.reference
+        : typeof parsed.idempotencyKey === "string"
+          ? parsed.idempotencyKey
+          : null;
+    externalTransactionId =
+      typeof parsed.externalProviderRef === "string"
+        ? parsed.externalProviderRef
+        : typeof parsed.transactionId === "string"
+          ? parsed.transactionId
+          : reference;
+    rawStatus = typeof parsed.status === "string" ? parsed.status : "APPROVED";
+    amountInCents =
+      typeof parsed.amountInCents === "number" ? parsed.amountInCents : null;
+    currency = typeof parsed.currency === "string" ? parsed.currency : null;
+  }
+
+  // Always verify cryptographic signature
+  const sigVerification = verifyWompiWebhookSignature({
+    rawBody,
+    parsedPayload: parsed,
+    headerChecksum,
+  });
+
+  if (!sigVerification.valid) {
+    await recordWebhookEventLog({
+      eventId: externalTransactionId ?? `invalid-${crypto.randomUUID().slice(0, 8)}`,
+      provider,
+      eventType,
+      reference,
+      externalTransactionId,
+      statusReceived: rawStatus,
+      amountInCents,
+      currency,
+      signatureValid: false,
+      processed: false,
+      duplicateIgnored: false,
+      errorMessage: sigVerification.reason ?? "Firma criptográfica de webhook inválida.",
+    });
+
+    return NextResponse.json(
+      {
+        ok: false,
+        error: sigVerification.reason ?? "Firma criptográfica de webhook Wompi inválida.",
+      },
+      { status: 401 },
+    );
+  }
+
+  const idempotencyKey =
+    (typeof parsed.idempotencyKey === "string" && parsed.idempotencyKey) ||
+    (externalTransactionId && rawStatus ? `${externalTransactionId}:${rawStatus}` : null) ||
+    reference;
+
+  if (!idempotencyKey || (!orderId && !reference)) {
+    await recordWebhookEventLog({
+      eventId: externalTransactionId ?? `missing-${crypto.randomUUID().slice(0, 8)}`,
+      provider,
+      eventType,
+      reference,
+      externalTransactionId,
+      statusReceived: rawStatus,
+      amountInCents,
+      currency,
+      signatureValid: true,
+      processed: false,
+      duplicateIgnored: false,
+      errorMessage: "Faltan parámetros obligatorios (reference/orderId o idempotencyKey).",
+    });
+
+    return NextResponse.json(
+      { ok: false, error: "Faltan parámetros obligatorios (reference/orderId, idempotencyKey)." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const result = await processAuthoritativePaymentTransition({
+      orderId,
+      reference: reference ?? undefined,
+      idempotencyKey,
+      externalTransactionId: externalTransactionId ?? undefined,
+      rawStatus: rawStatus ?? "PENDING",
+      amountInCents,
+      currency,
+      paymentMethodType,
+      provider,
+      actor: `Webhook ${provider}`,
+    });
+
+    await recordWebhookEventLog({
+      eventId: idempotencyKey,
+      provider,
+      eventType,
+      reference: result.order.paymentTransactionRef,
+      externalTransactionId,
+      statusReceived: rawStatus,
+      amountInCents: amountInCents ?? Math.round(result.order.total * 100),
+      currency: currency ?? result.order.currencyCode,
+      signatureValid: true,
+      processed: true,
+      duplicateIgnored: result.duplicateIgnored,
+      errorMessage: null,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      duplicateIgnored: result.duplicateIgnored,
+      orderNumber: result.order.orderNumber,
+      status: result.order.status,
+      paymentStatus: result.order.paymentStatus,
+      paymentLifecycleStatus: result.paymentLifecycleStatus,
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : "Error procesando webhook de pago.";
+    await recordWebhookEventLog({
+      eventId: idempotencyKey,
+      provider,
+      eventType,
+      reference,
+      externalTransactionId,
+      statusReceived: rawStatus,
+      amountInCents,
+      currency,
+      signatureValid: true,
+      processed: false,
+      duplicateIgnored: false,
+      errorMessage: errMsg,
+    });
+
+    return NextResponse.json({ ok: false, error: errMsg }, { status: 400 });
+  }
+}

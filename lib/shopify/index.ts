@@ -1,0 +1,119 @@
+import "server-only";
+import { flattenConnection } from "@shopify/hydrogen-react";
+import { commerceDb } from "@/lib/commerce/db";
+import {
+  mapEnterpriseProductToStorefrontProduct,
+  STOREFRONT_COLLECTIONS,
+} from "@/lib/commerce/engine";
+import { isShopifyConfigured, storefrontFetch } from "./client";
+import {
+  COLLECTION_PRODUCTS_QUERY,
+  COLLECTIONS_QUERY,
+  PRODUCT_QUERY,
+  PRODUCTS_QUERY,
+} from "./queries";
+import type { Collection, Metafield, Product, ProductVariant, ShopImage } from "./types";
+
+/** Cache tags revalidated by the webhook route (/api/revalidate). */
+export const TAGS = { products: "products", collections: "collections" } as const;
+
+/* ---------------- Raw Storefront shapes ---------------- */
+type Nodes<T> = { nodes: T[] };
+type RawProduct = Omit<Product, "images" | "variants" | "options" | "ingredients" | "feedingGuide" | "additionalInfo"> & {
+  images: Nodes<ShopImage>;
+  variants: Nodes<ProductVariant>;
+  options: Array<{ name: string; optionValues: Array<{ name: string }> }>;
+  ingredients: Metafield;
+  feedingGuide: Metafield;
+  additionalInfo: Metafield;
+};
+type RawCollection = Collection & { products?: Nodes<RawProduct> };
+
+function normalizeProduct(raw: RawProduct): Product {
+  return {
+    ...raw,
+    images: flattenConnection(raw.images),
+    variants: flattenConnection(raw.variants),
+    options: raw.options.map((o) => ({ name: o.name, values: o.optionValues.map((v) => v.name) })),
+    ingredients: raw.ingredients?.value ?? null,
+    feedingGuide: raw.feedingGuide?.value ?? null,
+    additionalInfo: raw.additionalInfo?.value ?? null,
+  };
+}
+
+/* ---------------- Catalog reads (backed by Quavite Enterprise Commerce DB) ---------------- */
+
+export async function getProducts(opts: { first?: number; query?: string } = {}): Promise<Product[]> {
+  const first = opts.first ?? 24;
+  if (!isShopifyConfigured) {
+    return commerceDb.read((db) => {
+      const activeProducts = db.products
+        .filter((p) => p.status === "ACTIVE")
+        .map((p) => mapEnterpriseProductToStorefrontProduct(db, p));
+      const q = opts.query?.toLowerCase().trim();
+      const filtered = q
+        ? activeProducts.filter((p) =>
+            `${p.title} ${p.productType} ${p.description} ${p.tags.join(" ")}`
+              .toLowerCase()
+              .includes(q),
+          )
+        : activeProducts;
+      return filtered.slice(0, first);
+    });
+  }
+
+  const data = await storefrontFetch<{ products: Nodes<RawProduct> }>(PRODUCTS_QUERY, {
+    first,
+    query: opts.query ?? null,
+    sortKey: opts.query ? "RELEVANCE" : "BEST_SELLING",
+  });
+  return data.products.nodes.map(normalizeProduct);
+}
+
+export async function getProduct(handle: string): Promise<Product | null> {
+  if (!isShopifyConfigured) {
+    return commerceDb.read((db) => {
+      const ep = db.products.find((p) => p.handle === handle && p.status !== "ARCHIVED");
+      return ep ? mapEnterpriseProductToStorefrontProduct(db, ep) : null;
+    });
+  }
+
+  const data = await storefrontFetch<{ product: RawProduct | null }>(PRODUCT_QUERY, { handle });
+  return data.product ? normalizeProduct(data.product) : null;
+}
+
+export async function getCollections(): Promise<Collection[]> {
+  if (!isShopifyConfigured) return STOREFRONT_COLLECTIONS;
+
+  const data = await storefrontFetch<{ collections: Nodes<Collection> }>(COLLECTIONS_QUERY, { first: 20 });
+  return data.collections.nodes.filter((c) => c.handle !== "frontpage");
+}
+
+export async function getCollectionWithProducts(
+  handle: string,
+): Promise<{ collection: Collection; products: Product[] } | null> {
+  if (!isShopifyConfigured) {
+    const collection = STOREFRONT_COLLECTIONS.find((c) => c.handle === handle);
+    if (!collection) return null;
+    const products = commerceDb.read((db) =>
+      db.products
+        .filter(
+          (p) =>
+            p.status === "ACTIVE" &&
+            (p.collections.includes(handle) || p.category === collection.title),
+        )
+        .map((p) => mapEnterpriseProductToStorefrontProduct(db, p)),
+    );
+    return { collection, products };
+  }
+
+  const data = await storefrontFetch<{ collection: RawCollection | null }>(COLLECTION_PRODUCTS_QUERY, {
+    handle,
+    first: 48,
+  });
+  if (!data.collection) return null;
+  const { products, ...collection } = data.collection;
+  return { collection, products: (products?.nodes ?? []).map(normalizeProduct) };
+}
+
+export { isShopifyConfigured };

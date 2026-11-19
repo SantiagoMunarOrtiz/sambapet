@@ -1,0 +1,1365 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { cookies, headers } from "next/headers";
+import {
+  evaluateAndProcessAbandonedCarts,
+  restoreAbandonedCartByToken,
+  updateAbandonedCartConfig,
+  upsertPersistentCartSession,
+} from "@/lib/commerce/abandoned-carts";
+import {
+  assertPermission,
+  checkLoginRateLimit,
+  isAdminHostAllowed,
+  recordLoginAttempt,
+  revokeSessionToken,
+  signSessionToken,
+  verifyAdminLoginCredentials,
+  verifySessionToken,
+  type AdminSession,
+} from "@/lib/commerce/auth";
+import {
+  DEFAULT_AUTOMATION_RULES,
+  runAutomationWorkflows,
+  runFullEndToEndAutomationPipeline,
+} from "@/lib/commerce/automation";
+import { quoteColombianShipping } from "@/lib/commerce/carriers";
+import { commerceDb } from "@/lib/commerce/db";
+import {
+  adjustInventoryStock,
+  cancelOrderAndReleaseStock,
+  clearOperationalData,
+  computeEnterpriseAnalytics,
+  confirmOrderPayment,
+  createAndDispatchTransfer,
+  createCatalogProduct,
+  createCheckoutOrder,
+  createOrUpdateCustomerRecord,
+  createPurchaseOrder,
+  createReturnRequest,
+  createShipmentForOrder,
+  createSupplierRecord,
+  createWarehouseRecord,
+  deleteCatalogProduct,
+  deleteCustomerRecord,
+  deleteDiscountRecord,
+  deleteOrderRecord,
+  deleteSupplierRecord,
+  deleteWarehouseRecord,
+  evaluateDiscountCode,
+  lookupPublicOrderTracking,
+  markPaymentDisbursedToBank,
+  processAuthoritativePaymentTransition,
+  processReturnInspection,
+  receivePurchaseOrderStock,
+  receiveStockTransfer,
+  recordWebhookEventLog,
+  registerShipmentTrackingEvent,
+  setMerchantLivePaymentsAuthorization,
+  syncPendingMercadoPagoOrdersFromApi,
+  updateCatalogProductAndVariant,
+  updateOrderFulfillmentLifecycle,
+  verifyAndSyncTransactionFromMercadoPagoApi,
+  verifyAndSyncTransactionFromWompiApi,
+} from "@/lib/commerce/engine";
+import {
+  buildSignedWompiEventPayload,
+  createPaymentGatewaySession,
+  fetchWompiMerchantAccount,
+  inspectWompiConfiguration,
+  verifyWompiWebhookSignature,
+} from "@/lib/commerce/payments";
+import type {
+  AbandonedCartConfig,
+  OrderFulfillmentLifecycleStatus,
+  ShipmentStatus,
+  UserRole,
+} from "@/lib/commerce/types";
+import { site } from "@/lib/utils/site";
+import { clearCartAction } from "./cart";
+
+const ADMIN_SESSION_COOKIE = "quavite_admin_session";
+
+async function getClientIpAndHost() {
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const host = h.get("x-forwarded-host")?.split(",")[0]?.trim() ?? h.get("host") ?? "localhost:3000";
+  const proto =
+    h.get("x-forwarded-proto")?.split(",")[0]?.trim() ??
+    (host.includes("localhost") || /^\d+\.\d+\.\d+\.\d+/.test(host) ? "http" : "https");
+  const origin = h.get("origin");
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost !== host.toLowerCase()) {
+        throw new Error("Solicitud bloqueada por política CSRF: Origin no coincide con Host.");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("CSRF")) {
+        throw err;
+      }
+    }
+  }
+  const baseUrl = origin?.trim() || `${proto}://${host}`;
+  return { ip, host, baseUrl };
+}
+
+export async function getAdminSessionAction(): Promise<AdminSession | null> {
+  const { host } = await getClientIpAndHost();
+  const hostCheck = isAdminHostAllowed(host);
+  if (!hostCheck.allowed) return null;
+
+  const store = await cookies();
+  const raw = store.get(ADMIN_SESSION_COOKIE)?.value;
+  return verifySessionToken(raw);
+}
+
+export async function loginAdminAction(input: {
+  email: string;
+  password: string;
+  securityPin: string;
+}): Promise<{ ok: true; session: AdminSession } | { ok: false; error: string }> {
+  const { ip, host } = await getClientIpAndHost();
+  const hostCheck = isAdminHostAllowed(host);
+  if (!hostCheck.allowed) {
+    return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
+  }
+
+  const rateCheck = checkLoginRateLimit(ip);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false,
+      error: `Demasiados intentos fallidos desde tu IP (${ip}). Acceso bloqueado temporalmente por ${Math.ceil(rateCheck.remainingSeconds / 60)} minutos.`,
+    };
+  }
+
+  const session = verifyAdminLoginCredentials(input);
+  if (!session) {
+    recordLoginAttempt(ip, false);
+    await commerceDb.withTransaction((_db, outbox) => {
+      outbox.audit({
+        actorEmail: input.email.trim() || "desconocido",
+        actorRole: "VIEWER",
+        action: "ADMIN_LOGIN_FAILED",
+        entityType: "SecuritySession",
+        entityId: ip,
+        summary: `Intento fallido de inicio de sesión administrativo desde IP ${ip} (${host}).`,
+      });
+    });
+    return {
+      ok: false,
+      error: "Credenciales o PIN de seguridad inválidos. Este intento ha sido registrado en el Audit Log.",
+    };
+  }
+
+  recordLoginAttempt(ip, true);
+  const store = await cookies();
+  store.set(ADMIN_SESSION_COOKIE, signSessionToken(session), {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 8, // 8 hours
+  });
+
+  await commerceDb.withTransaction((_db, outbox) => {
+    outbox.audit({
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "ADMIN_LOGIN_SUCCESS",
+      entityType: "SecuritySession",
+      entityId: session.userId,
+      summary: `Inicio de sesión administrativo autenticado con éxito desde IP ${ip} (${host}).`,
+    });
+  });
+
+  revalidatePath("/admin");
+  return { ok: true, session };
+}
+
+export async function logoutAdminAction(): Promise<void> {
+  const session = await getAdminSessionAction();
+  if (session?.jti) {
+    revokeSessionToken(session.jti);
+  }
+  const store = await cookies();
+  store.delete(ADMIN_SESSION_COOKIE);
+
+  if (session) {
+    await commerceDb.withTransaction((_db, outbox) => {
+      outbox.audit({
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "ADMIN_LOGOUT",
+        entityType: "SecuritySession",
+        entityId: session.userId,
+        summary: `Sesión administrativa cerrada de forma segura por ${session.email}.`,
+      });
+    });
+  }
+
+  revalidatePath("/admin");
+}
+
+export async function switchAdminRoleAction(role: UserRole): Promise<AdminSession> {
+  const currentSession = await getAdminSessionAction();
+  if (!currentSession) {
+    throw new Error("Debes iniciar sesión antes de cambiar el rol de simulación RBAC.");
+  }
+
+  const baseRole = currentSession.baseRole ?? currentSession.role;
+  if (baseRole !== "SUPER_ADMIN") {
+    throw new Error(
+      `Acceso denegado: Solo una sesión autenticada originalmente como SUPER_ADMIN puede simular otros roles RBAC.`,
+    );
+  }
+
+  const roleNames: Record<UserRole, { name: string; email: string }> = {
+    SUPER_ADMIN: { name: "Santiago Munar (Super Admin)", email: "admin@quavite.co" },
+    ADMIN: { name: "Laura Gómez (Administradora)", email: "gerencia@quavite.co" },
+    SALES_MANAGER: { name: "Andrés Pineda (Gerente Comercial)", email: "ventas@quavite.co" },
+    INVENTORY_MANAGER: { name: "Carlos Ruiz (Jefe de Inventario)", email: "inventario@quavite.co" },
+    WAREHOUSE_OPERATOR: { name: "Julián Mora (Operador Bodega BOG-01)", email: "bodega@quavite.co" },
+    SUPPORT: { name: "Diana Torres (Soporte & SAC)", email: "soporte@quavite.co" },
+    VIEWER: { name: "Auditor Externo (Solo Lectura)", email: "auditoria@quavite.co" },
+  };
+
+  const info = roleNames[role];
+  const session: AdminSession = {
+    userId: `usr-${role.toLowerCase()}`,
+    email: info.email,
+    name: info.name,
+    role,
+    baseRole: "SUPER_ADMIN",
+    assignedWarehouseId: role === "WAREHOUSE_OPERATOR" ? "wh-bog-01" : null,
+  };
+
+  const store = await cookies();
+  store.set(ADMIN_SESSION_COOKIE, signSessionToken(session), {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 8,
+  });
+
+  revalidatePath("/admin");
+  return session;
+}
+
+export async function getAdminPortalStateAction() {
+  const { host } = await getClientIpAndHost();
+  const hostCheck = isAdminHostAllowed(host);
+  if (!hostCheck.allowed) {
+    return {
+      hostAllowed: false as const,
+      hostBlockedReason: hostCheck.reason ?? "Acceso bloqueado en este dominio.",
+      authenticated: false as const,
+      snapshot: null,
+    };
+  }
+
+  const session = await getAdminSessionAction();
+  if (!session) {
+    return {
+      hostAllowed: true as const,
+      hostBlockedReason: null,
+      authenticated: false as const,
+      snapshot: null,
+    };
+  }
+
+  const snapshot = await getAdminDashboardSnapshotAction();
+  return {
+    hostAllowed: true as const,
+    hostBlockedReason: null,
+    authenticated: true as const,
+    snapshot,
+  };
+}
+
+/**
+ * Snapshot of the entire Enterprise Admin state + computed real-time BI analytics.
+ */
+export async function getAdminDashboardSnapshotAction() {
+  const session = assertPermission(await getAdminSessionAction(), "products:read");
+  await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
+
+  return commerceDb.read((db) => ({
+    session,
+    wompiConfig: inspectWompiConfiguration({
+      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+    }),
+    wompiRuntimeAuth: db.wompiRuntimeAuth ?? {
+      livePaymentsExplicitlyAuthorized:
+        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
+      authorizedByEmail: null,
+      authorizedAt: null,
+    },
+    analytics: computeEnterpriseAnalytics(db),
+    warehouses: db.warehouses,
+    suppliers: db.suppliers,
+    products: db.products,
+    inventoryLevels: db.inventoryLevels,
+    inventoryMovements: db.inventoryMovements.slice(0, 60),
+    stockTransfers: db.stockTransfers,
+    purchaseOrders: db.purchaseOrders,
+    customers: db.customers,
+    orders: db.orders,
+    payments: db.payments ?? [],
+    webhookEvents: (db.webhookEvents ?? []).slice(0, 60),
+    abandonedCarts: db.abandonedCarts ?? [],
+    abandonedCartConfig: db.abandonedCartConfig,
+    shipments: db.shipments,
+    returns: db.returns,
+    discounts: db.discounts,
+    notifications: db.notifications.slice(0, 30),
+    auditLogs: db.auditLogs.slice(0, 40),
+    automationRules: DEFAULT_AUTOMATION_RULES,
+  }));
+}
+
+/**
+ * Public Checkout helper: quotes shipping carriers and validates discount codes.
+ */
+export async function calculateCheckoutPreviewAction(input: {
+  destinationCity: string;
+  destinationDepartment: string;
+  discountCode?: string;
+  subtotalCop: number;
+  totalQuantity: number;
+  weightGrams: number;
+  isWholesale?: boolean;
+}) {
+  const quotes = quoteColombianShipping({
+    originCity: "Bogotá D.C.",
+    destinationCity: input.destinationCity || "Bogotá D.C.",
+    destinationDepartment: input.destinationDepartment || "Cundinamarca",
+    weightGrams: Math.max(450, input.weightGrams),
+    declaredValueCop: input.subtotalCop,
+  });
+
+  const discountCheck = commerceDb.read((db) =>
+    evaluateDiscountCode(
+      db,
+      input.discountCode,
+      input.subtotalCop,
+      input.totalQuantity,
+      input.isWholesale ?? false,
+    ),
+  );
+
+  return {
+    quotes,
+    discountAmountCop: discountCheck.discountAmountCop,
+    discountTitle: discountCheck.discount?.title ?? null,
+    discountError: discountCheck.error,
+  };
+}
+
+/**
+ * Submits native Colombian Checkout, creates atomic inventory reservation,
+ * processes payment confirmation (Wompi / Mercado Pago / Transferencia), and clears cart.
+ */
+export async function submitCheckoutOrderAction(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  documentType: "CC" | "NIT" | "CE" | "Pasaporte";
+  documentNumber: string;
+  companyName?: string;
+  addressLine1: string;
+  neighborhood?: string;
+  city: string;
+  department: string;
+  notes?: string;
+  items: Array<{ variantId: string; quantity: number }>;
+  discountCode?: string;
+  carrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO";
+  shippingCostCop: number;
+  paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
+  paymentMethodLabel: string;
+  marketingConsent?: boolean;
+}) {
+  // Never trust client-side payment approval flags: payments always start as PENDING
+  // and only transition to APPROVED after authoritative server-side verification.
+  const order = await createCheckoutOrder({
+    customer: {
+      firstName: input.firstName,
+      lastName: input.lastName,
+      email: input.email,
+      phone: input.phone,
+      documentType: input.documentType,
+      documentNumber: input.documentNumber,
+      companyName: input.companyName,
+      addressLine1: input.addressLine1,
+      neighborhood: input.neighborhood,
+      city: input.city,
+      department: input.department,
+      notes: input.notes,
+    },
+    items: input.items,
+    discountCode: input.discountCode,
+    carrierCode: input.carrierCode,
+    shippingCostCop: input.shippingCostCop,
+    paymentProvider: input.paymentProvider,
+    paymentMethodLabel: input.paymentMethodLabel,
+    autoConfirmPayment: false,
+  });
+
+  await clearCartAction();
+
+  // For Cash on Delivery (Pago Contra Entrega), no external payment gateway redirect is needed:
+  // the order is immediately confirmed and committed for warehouse dispatch.
+  if (order.paymentProvider === "CASH_ON_DELIVERY") {
+    revalidatePath("/");
+    revalidatePath("/products");
+    revalidatePath("/admin");
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      trackingToken: order.trackingToken,
+      totalCop: order.total,
+      paymentStatus: order.paymentStatus,
+      paymentProvider: order.paymentProvider,
+      gatewayUrl: null,
+      gatewayMode: "CASH_ON_DELIVERY" as const,
+      paymentReference: order.paymentTransactionRef,
+      integritySignature: "",
+      trackingPath: `/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`,
+    };
+  }
+
+  const runtimeLiveAuthorized = commerceDb.read(
+    (db) => db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized ?? false,
+  );
+  const { baseUrl } = await getClientIpAndHost();
+  const effectiveBaseUrl =
+    baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
+  const gatewaySession = await createPaymentGatewaySession(order, effectiveBaseUrl, {
+    runtimeLiveAuthorized,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    trackingToken: order.trackingToken,
+    totalCop: order.total,
+    paymentStatus: order.paymentStatus,
+    paymentProvider: order.paymentProvider,
+    gatewayUrl: gatewaySession.redirectUrl,
+    gatewayMode: gatewaySession.mode,
+    paymentReference: gatewaySession.reference,
+    integritySignature: gatewaySession.integritySignature,
+    trackingPath: `/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`,
+  };
+}
+
+/**
+ * Persists a guest or customer checkout cart session for abandoned-cart recovery.
+ */
+export async function saveCheckoutCartSessionAction(input: {
+  customerEmail: string;
+  customerName?: string;
+  customerPhone?: string;
+  marketingConsent: boolean;
+  items: Array<{ variantId: string; quantity: number }>;
+}) {
+  if (!input.customerEmail.includes("@") || input.items.length === 0) {
+    return null;
+  }
+  return upsertPersistentCartSession(input);
+}
+
+/**
+ * Restores an abandoned cart into the active shopping cart cookie from a recovery token.
+ */
+export async function restoreAbandonedCartAction(recoveryToken: string) {
+  const res = await restoreAbandonedCartByToken(recoveryToken);
+  if (!res.ok) return res;
+
+  const store = await cookies();
+  const devLines = res.cart.items.map((item) => ({
+    m: item.variantId,
+    q: item.quantity,
+  }));
+  store.set("quavite_dev_cart", JSON.stringify(devLines), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 14,
+  });
+
+  revalidatePath("/cart");
+  revalidatePath("/checkout");
+  return res;
+}
+
+/**
+ * Executes an authoritative, cryptographically signed Wompi Sandbox payment event
+ * from the `/checkout/pasarela` sandbox gateway.
+ */
+export async function executeSandboxWompiTransactionAction(input: {
+  orderId: string;
+  reference: string;
+  method: string;
+  status: "APPROVED" | "DECLINED" | "EXPIRED";
+}) {
+  const cfg = inspectWompiConfiguration();
+  if (cfg.environment === "PRODUCTION") {
+    return {
+      ok: false as const,
+      error:
+        "Seguridad Wompi Producción: Las transacciones simuladas están estrictamente deshabilitadas en el entorno de PRODUCCIÓN.",
+    };
+  }
+
+  const order = commerceDb.read((db) =>
+    db.orders.find((o) => o.id === input.orderId && o.paymentTransactionRef === input.reference),
+  );
+  if (!order) {
+    return { ok: false as const, error: "Pedido o referencia de transacción no encontrada." };
+  }
+
+  const amountInCents = Math.round(order.total * 100);
+  const signedPayload = buildSignedWompiEventPayload({
+    reference: order.paymentTransactionRef,
+    amountInCents,
+    currency: "COP",
+    status: input.status,
+    paymentMethodType: input.method,
+    customerEmail: order.customerEmail,
+  });
+
+  const rawBody = JSON.stringify(signedPayload);
+  const sigCheck = verifyWompiWebhookSignature({
+    rawBody,
+    parsedPayload: signedPayload as unknown as Record<string, unknown>,
+    headerChecksum: signedPayload.signature.checksum,
+  });
+
+  if (!sigCheck.valid) {
+    return { ok: false as const, error: sigCheck.reason ?? "Firma de evento inválida." };
+  }
+
+  const txId = signedPayload.data.transaction.id;
+  const idempotencyKey = `${txId}:${input.status}`;
+
+  const result = await processAuthoritativePaymentTransition({
+    orderId: order.id,
+    reference: order.paymentTransactionRef,
+    idempotencyKey,
+    externalTransactionId: txId,
+    rawStatus: input.status,
+    amountInCents,
+    currency: "COP",
+    paymentMethodType: input.method,
+    provider: order.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI",
+    actor: `Pasarela Sandbox (${input.method})`,
+  });
+
+  await recordWebhookEventLog({
+    eventId: idempotencyKey,
+    provider: order.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI",
+    eventType: "transaction.updated",
+    reference: order.paymentTransactionRef,
+    externalTransactionId: txId,
+    statusReceived: input.status,
+    amountInCents,
+    currency: "COP",
+    signatureValid: true,
+    processed: true,
+    duplicateIgnored: result.duplicateIgnored,
+    errorMessage: null,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+
+  return {
+    ok: true as const,
+    orderNumber: result.order.orderNumber,
+    paymentStatus: result.order.paymentStatus,
+    paymentLifecycleStatus: result.paymentLifecycleStatus,
+  };
+}
+
+/**
+ * Public Order Tracking Action (/rastrear)
+ * If Wompi redirected back with `?id=<wompiTransactionId>`, authoritatively verifies
+ * the transaction against Wompi's REST API (`/v1/transactions/{id}`) before returning tracking.
+ */
+export async function searchPublicOrderTrackingAction(input: {
+  orderNumberOrGuide: string;
+  verification?: string;
+  token?: string;
+  wompiTransactionId?: string;
+  mpPaymentId?: string;
+}) {
+  await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
+  if (input.wompiTransactionId && input.wompiTransactionId.trim()) {
+    await verifyAndSyncTransactionFromWompiApi({
+      wompiTransactionId: input.wompiTransactionId.trim(),
+      actor: "Retorno Web Checkout Wompi (/rastrear)",
+    }).catch(() => undefined);
+  }
+  if (input.mpPaymentId && input.mpPaymentId.trim()) {
+    await verifyAndSyncTransactionFromMercadoPagoApi({
+      mpPaymentId: input.mpPaymentId.trim(),
+      orderNumber: input.orderNumberOrGuide.trim(),
+    }).catch(() => undefined);
+  }
+  return lookupPublicOrderTracking(input);
+}
+
+/**
+ * Admin Action: Adjust Inventory Level
+ */
+export async function adminAdjustInventoryAction(input: {
+  variantId: string;
+  warehouseId: string;
+  operation:
+    | "ADD_AVAILABLE"
+    | "SUBTRACT_AVAILABLE"
+    | "SET_AVAILABLE"
+    | "MARK_DAMAGED"
+    | "MOVE_TO_QC"
+    | "RELEASE_FROM_QC"
+    | "SET_SAFETY_STOCK"
+    | "CYCLE_COUNT";
+  quantity: number;
+  reason: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+
+  const res = await adjustInventoryStock({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Create Product
+ */
+export async function adminCreateProductAction(input: {
+  prefix: "FIL" | "CAR" | "KIT";
+  title: string;
+  description: string;
+  category: string;
+  sku: string;
+  barcode?: string;
+  purchaseCost: number;
+  sellingPrice: number;
+  compareAtPrice?: number | null;
+  initialWarehouseId: string;
+  initialStock: number;
+  reorderPoint?: number;
+  technicalSpecs?: string;
+  installationGuide?: string;
+  capacityInfo?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "products:write");
+
+  const product = await createCatalogProduct({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return product;
+}
+
+/**
+ * Admin Action: Create & Dispatch Warehouse Transfer
+ */
+export async function adminCreateTransferAction(input: {
+  sourceWarehouseId: string;
+  destinationWarehouseId: string;
+  variantId: string;
+  quantity: number;
+  notes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+
+  const transfer = await createAndDispatchTransfer({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/admin");
+  return transfer;
+}
+
+/**
+ * Admin Action: Receive Warehouse Transfer
+ */
+export async function adminReceiveTransferAction(input: {
+  transferId: string;
+  quantityGood: number;
+  quantityDamaged?: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+
+  const transfer = await receiveStockTransfer({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return transfer;
+}
+
+/**
+ * Admin Action: Create Purchase Order
+ */
+export async function adminCreatePurchaseOrderAction(input: {
+  supplierId: string;
+  warehouseId: string;
+  variantId: string;
+  quantityOrdered: number;
+  unitCost: number;
+  expectedDeliveryDate: string;
+  notes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+
+  const po = await createPurchaseOrder({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/admin");
+  return po;
+}
+
+/**
+ * Admin Action: Receive Purchase Order Stock
+ */
+export async function adminReceivePurchaseOrderAction(input: {
+  purchaseOrderId: string;
+  quantityGood: number;
+  quantityDamaged?: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+
+  const res = await receivePurchaseOrderStock({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Confirm Payment or Cancel Order
+ */
+export async function adminUpdateOrderStatusAction(input: {
+  orderId: string;
+  action: "CONFIRM_PAYMENT" | "CANCEL_ORDER";
+  reason?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+
+  if (input.action === "CONFIRM_PAYMENT") {
+    const res = await confirmOrderPayment({
+      orderId: input.orderId,
+      idempotencyKey: `ADMIN-CONF-${input.orderId}`,
+      actor: session.email,
+    });
+    revalidatePath("/admin");
+    return res.order;
+  }
+
+  const ord = await cancelOrderAndReleaseStock({
+    orderId: input.orderId,
+    reason: input.reason ?? "Cancelado desde Panel Administrativo",
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return ord;
+}
+
+/**
+ * Admin Action: Create Shipment & Dispatch Order
+ */
+export async function adminCreateShipmentAction(input: {
+  orderId: string;
+  warehouseId?: string;
+  carrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+  carrierService?: string;
+  trackingNumber?: string;
+  estimatedDeliveryAt?: string;
+  shippingCostCop?: number;
+  internalNotes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "shipping:write");
+
+  const shipment = await createShipmentForOrder({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return shipment;
+}
+
+/**
+ * Admin Action: Append Tracking Event to Shipment
+ */
+export async function adminAppendTrackingEventAction(input: {
+  shipmentId: string;
+  normalizedStatus: ShipmentStatus;
+  title: string;
+  description: string;
+  locationCity?: string;
+  trackingNumber?: string;
+  estimatedDeliveryAt?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "shipping:write");
+
+  const res = await registerShipmentTrackingEvent({
+    shipmentId: input.shipmentId,
+    rawCarrierStatus: input.normalizedStatus,
+    normalizedStatus: input.normalizedStatus,
+    title: input.title,
+    description: input.description,
+    locationCity: input.locationCity,
+    trackingNumber: input.trackingNumber,
+    estimatedDeliveryAt: input.estimatedDeliveryAt,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return res;
+}
+
+/**
+ * Admin Action: Create or Inspect Return Request (RMA)
+ */
+export async function adminCreateReturnAction(input: {
+  orderId: string;
+  orderItemId: string;
+  quantityRequested: number;
+  reason: string;
+  customerComments?: string;
+  resolutionType: "REFUND" | "PARTIAL_REFUND" | "EXCHANGE";
+}) {
+  assertPermission(await getAdminSessionAction(), "returns:write");
+
+  const rma = await createReturnRequest(input);
+  revalidatePath("/admin");
+  return rma;
+}
+
+export async function adminInspectReturnAction(input: {
+  returnId: string;
+  decision: "APPROVE_AND_COMPLETE" | "REJECT";
+  condition: "SEALED_NEW" | "OPEN_BOX" | "DAMAGED" | "USED_CARTRIDGE";
+  restockDecision: "RESTOCK_AVAILABLE" | "QUARANTINE_DAMAGED" | "DO_NOT_RESTOCK";
+  warehouseId?: string;
+  refundAmountCop?: number;
+  inspectionNotes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "returns:write");
+
+  const rma = await processReturnInspection({
+    ...input,
+    actorEmail: session.email,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return rma;
+}
+
+/**
+ * Admin Action: Create Discount Code
+ */
+export async function adminCreateDiscountAction(input: {
+  code: string;
+  title: string;
+  description: string;
+  type: "PERCENTAGE" | "FIXED_AMOUNT" | "WHOLESALE";
+  value: number;
+  minPurchaseAmountCop: number;
+  minQuantity?: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "discounts:write");
+
+  const created = await commerceDb.withTransaction((db, outbox) => {
+    const cleanCode = input.code.trim().toUpperCase();
+    if (!cleanCode) throw new Error("El código promocional es obligatorio.");
+    if (db.discounts.some((d) => d.code.toUpperCase() === cleanCode)) {
+      throw new Error(`El código de descuento '${cleanCode}' ya existe.`);
+    }
+
+    const disc = {
+      id: `disc-${Date.now()}`,
+      code: cleanCode,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      type: input.type,
+      value: input.value,
+      minPurchaseAmountCop: input.minPurchaseAmountCop,
+      minQuantity: input.minQuantity ?? 1,
+      appliesToProductIds: [],
+      appliesToCollections: [],
+      customerEligibility: input.type === "WHOLESALE" ? ("WHOLESALE_ONLY" as const) : ("ALL" as const),
+      allowStacking: false,
+      usageLimit: 500,
+      usageCount: 0,
+      startsAt: new Date().toISOString(),
+      expiresAt: null,
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    db.discounts.unshift(disc);
+    outbox.audit({
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "DISCOUNT_CREATED",
+      entityType: "Discount",
+      entityId: disc.id,
+      summary: `Código de descuento ${cleanCode} creado (${input.title}).`,
+    });
+    return disc;
+  });
+
+  revalidatePath("/admin");
+  return created;
+}
+
+/**
+ * Additional Full CRUD Actions with Audit Logging
+ */
+export async function adminUpdateProductAction(input: {
+  productId: string;
+  variantId?: string;
+  title?: string;
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  sellingPrice?: number;
+  purchaseCost?: number;
+  compareAtPrice?: number | null;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "products:write");
+  const updated = await updateCatalogProductAndVariant({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return updated;
+}
+
+export async function adminDeleteProductAction(productId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "products:write");
+  const res = await deleteCatalogProduct({
+    productId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminCreateWarehouseAction(input: {
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  department: string;
+  priority: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  const wh = await createWarehouseRecord({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return wh;
+}
+
+export async function adminDeleteWarehouseAction(warehouseId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  const res = await deleteWarehouseRecord({
+    warehouseId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminCreateSupplierAction(input: {
+  code: string;
+  companyName: string;
+  contactPerson: string;
+  email: string;
+  telephone: string;
+  city: string;
+  country: string;
+  leadTimeDays: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  const sup = await createSupplierRecord({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return sup;
+}
+
+export async function adminDeleteSupplierAction(supplierId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  const res = await deleteSupplierRecord({
+    supplierId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminUpsertCustomerAction(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  documentType: "CC" | "NIT" | "CE" | "Pasaporte";
+  documentNumber: string;
+  companyName?: string;
+  city: string;
+  department: string;
+  addressLine1: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const cust = await createOrUpdateCustomerRecord({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return cust;
+}
+
+export async function adminDeleteCustomerAction(customerId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const res = await deleteCustomerRecord({
+    customerId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminDeleteOrderAction(orderId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const res = await deleteOrderRecord({
+    orderId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminDeleteDiscountAction(discountId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "discounts:write");
+  const res = await deleteDiscountRecord({
+    discountId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+export async function adminClearOperationalDataAction() {
+  const session = assertPermission(await getAdminSessionAction(), "settings:read");
+  await clearOperationalData({
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
+export async function adminRunAutomationRulesAction() {
+  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+  const report = await runAutomationWorkflows({
+    advanceShipments: true,
+    autoReceivePendingPOs: true,
+    actorEmail: session.email,
+  });
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return report;
+}
+
+export async function adminRunFullE2EAutomationAction() {
+  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+  const report = await runFullEndToEndAutomationPipeline(session.email);
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return report;
+}
+
+/**
+ * Admin Action: Update Order Fulfillment Lifecycle
+ * (UNFULFILLED -> PROCESSING -> PACKED -> SHIPPED -> DELIVERED -> CANCELLED | RETURNED)
+ */
+export async function adminUpdateOrderFulfillmentAction(input: {
+  orderId: string;
+  fulfillmentLifecycleStatus: OrderFulfillmentLifecycleStatus;
+  trackingNumber?: string;
+  carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+  notes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const order = await updateOrderFulfillmentLifecycle({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return order;
+}
+
+/**
+ * Admin Action: Reconcile Interrupted or Delayed Payment Transaction
+ */
+export async function adminReconcilePaymentAction(input: {
+  orderId: string;
+  reference: string;
+  resolvedStatus: "APPROVED" | "DECLINED" | "EXPIRED" | "PENDING";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const order = commerceDb.read((db) => db.orders.find((o) => o.id === input.orderId));
+  if (!order) throw new Error("Pedido no encontrado para conciliación.");
+
+  const res = await processAuthoritativePaymentTransition({
+    orderId: order.id,
+    reference: input.reference,
+    idempotencyKey: `RECON-${input.reference}-${input.resolvedStatus}-${Date.now()}`,
+    externalTransactionId: `WMP-RECON-${Date.now()}`,
+    rawStatus: input.resolvedStatus,
+    amountInCents: Math.round(order.total * 100),
+    currency: "COP",
+    actor: `Conciliación Admin (${session.email})`,
+    isReconciliation: true,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return res;
+}
+
+/**
+ * Admin Action: Run Abandoned Cart Detection & Email Recovery Sequence
+ */
+export async function adminProcessAbandonedCartsAction() {
+  assertPermission(await getAdminSessionAction(), "orders:write");
+  const report = await evaluateAndProcessAbandonedCarts();
+  revalidatePath("/admin");
+  return report;
+}
+
+/**
+ * Admin Action: Update Abandoned Cart Recovery Configuration
+ */
+export async function adminUpdateAbandonedCartConfigAction(
+  partial: Partial<AbandonedCartConfig>,
+) {
+  const session = assertPermission(await getAdminSessionAction(), "settings:read");
+  const cfg = await updateAbandonedCartConfig(partial, session.email);
+  revalidatePath("/admin");
+  return cfg;
+}
+
+/**
+ * Admin Action: Explicitly Authorize or Revoke Live Wompi Production Payments
+ */
+export async function adminSetWompiLiveAuthorizationAction(authorized: boolean) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  if ((session.baseRole ?? session.role) !== "SUPER_ADMIN") {
+    throw new Error("Solo el propietario del comercio (SUPER_ADMIN) puede autorizar pagos reales en vivo con Wompi.");
+  }
+  const state = await setMerchantLivePaymentsAuthorization({
+    authorized,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  return state;
+}
+
+/**
+ * Admin Action: Verify Merchant Account Directly Against Official Wompi API (`/v1/merchants/{publicKey}`)
+ */
+export async function adminVerifyWompiMerchantAccountAction() {
+  assertPermission(await getAdminSessionAction(), "orders:read");
+  return fetchWompiMerchantAccount();
+}
+
+/**
+ * Admin Action: Reconcile Transaction Against Live Wompi REST API (`/v1/transactions/{id}` or `?reference=`)
+ */
+export async function adminSyncTransactionWithWompiApiAction(input: {
+  orderId: string;
+  reference: string;
+  externalTransactionId?: string | null;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const res = await verifyAndSyncTransactionFromWompiApi({
+    orderId: input.orderId,
+    reference: input.reference,
+    wompiTransactionId: input.externalTransactionId ?? undefined,
+    actor: `Conciliación API Oficial Wompi (${session.email})`,
+  });
+  revalidatePath("/");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return res;
+}
+
+/**
+ * Admin Action: Confirm Wompi Settlement / Bank Disbursement for an Approved Transaction
+ */
+export async function adminMarkPaymentSettledInBankAction(input: {
+  paymentId: string;
+  disbursementReference: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const tx = await markPaymentDisbursedToBank({
+    paymentId: input.paymentId,
+    disbursementReference: input.disbursementReference,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  return tx;
+}
+
+/**
+ * Admin Action: Save Wompi API Keys & Secrets directly from the Admin Panel into process.env and .env.local
+ */
+export async function adminSaveWompiCredentialsAction(input: {
+  publicKey: string;
+  privateKey: string;
+  integritySecret: string;
+  eventsSecret: string;
+  mercadoPagoAccessToken?: string;
+  environment: "production" | "sandbox";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  if ((session.baseRole ?? session.role) !== "SUPER_ADMIN") {
+    throw new Error("Solo el SUPER_ADMIN puede actualizar las llaves secretas de Wompi.");
+  }
+
+  const pub = input.publicKey.trim();
+  const prv = input.privateKey.trim();
+  const integ = input.integritySecret.trim();
+  const evts = input.eventsSecret.trim();
+  const mpToken = (input.mercadoPagoAccessToken ?? "").trim();
+  const envMode = input.environment;
+
+  // Update active runtime process.env immediately
+  process.env.WOMPI_ENVIRONMENT = envMode;
+  if (pub) {
+    process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = pub;
+    process.env.WOMPI_PUBLIC_KEY = pub;
+  }
+  if (prv) process.env.WOMPI_PRIVATE_KEY = prv;
+  if (integ) process.env.WOMPI_INTEGRITY_SECRET = integ;
+  if (evts) process.env.WOMPI_EVENTS_SECRET = evts;
+  if (mpToken) process.env.MERCADOPAGO_ACCESS_TOKEN = mpToken;
+  process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED = "true";
+
+  // Persist into .env.local if writable
+  try {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const envPath = path.join(process.cwd(), ".env.local");
+    let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+    const upsertVar = (key: string, val: string) => {
+      if (!val) return;
+      const re = new RegExp(`^${key}=.*$`, "m");
+      if (re.test(content)) {
+        content = content.replace(re, `${key}=${val}`);
+      } else {
+        content += `\n${key}=${val}`;
+      }
+    };
+    upsertVar("WOMPI_ENVIRONMENT", envMode);
+    upsertVar("WOMPI_LIVE_PAYMENTS_AUTHORIZED", "true");
+    if (pub) {
+      upsertVar("NEXT_PUBLIC_WOMPI_PUBLIC_KEY", pub);
+      upsertVar("WOMPI_PUBLIC_KEY", pub);
+    }
+    if (prv) upsertVar("WOMPI_PRIVATE_KEY", prv);
+    if (integ) upsertVar("WOMPI_INTEGRITY_SECRET", integ);
+    if (evts) upsertVar("WOMPI_EVENTS_SECRET", evts);
+    if (mpToken) upsertVar("MERCADOPAGO_ACCESS_TOKEN", mpToken);
+    fs.writeFileSync(envPath, content, "utf8");
+  } catch {
+    // Ignore if read-only filesystem
+  }
+
+  await setMerchantLivePaymentsAuthorization({
+    authorized: true,
+    actorEmail: session.email,
+  });
+
+  const merchantCheck = await fetchWompiMerchantAccount();
+  revalidatePath("/admin");
+  revalidatePath("/checkout");
+  return {
+    ok: true,
+    merchantCheck,
+  };
+}
+
+

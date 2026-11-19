@@ -1,0 +1,3778 @@
+import crypto from "node:crypto";
+import {
+  computeAbandonedCartAnalytics,
+  markAbandonedCartConvertedInTx,
+} from "./abandoned-carts";
+import { signTrackingToken, verifyTrackingToken } from "./auth";
+import { COLOMBIAN_CARRIERS, normalizeCarrierStatus } from "./carriers";
+import { commerceDb, nextCatalogRef, nextSequenceRef } from "./db";
+import {
+  computeWompiIntegritySignature,
+  fetchMercadoPagoPaymentById,
+  fetchWompiTransactionById,
+  fetchWompiTransactionsByReference,
+  generateUnpredictablePaymentReference,
+  inspectWompiConfiguration,
+  normalizeWompiStatus,
+  validateAuthoritativeOrderPayment,
+} from "./payments";
+import { sendOrderConfirmationEmail } from "./email";
+import type { CommerceDatabaseState } from "./seed";
+import type {
+  CustomerAddress,
+  Discount,
+  EnterpriseProduct,
+  EnterpriseVariant,
+  FulfillmentStatus,
+  InventoryLevel,
+  InventoryMovement,
+  MovementCategory,
+  Order,
+  OrderFulfillmentLifecycleStatus,
+  OrderItem,
+  PaymentLifecycleStatus,
+  PaymentTransaction,
+  PurchaseOrder,
+  RealtimeEventName,
+  ReturnRequest,
+  Shipment,
+  ShipmentStatus,
+  StockTransfer,
+  UserRole,
+  WebhookEventLog,
+} from "./types";
+import type { Collection as StorefrontCollection, Product as StorefrontProduct } from "../shopify/types";
+
+/**
+ * Enforces the fundamental Shopify-level inventory accounting equation:
+ *   onHand = available + committed + unavailable
+ *   unavailable = reserved + damaged + qualityControl + safetyStock
+ */
+export function recomputeAndValidateInventoryLevel(
+  level: InventoryLevel,
+  allowBackorder = false,
+): InventoryLevel {
+  if (
+    level.committed < 0 ||
+    level.reserved < 0 ||
+    level.damaged < 0 ||
+    level.qualityControl < 0 ||
+    level.safetyStock < 0 ||
+    level.incoming < 0
+  ) {
+    throw new Error(`Cantidad negativa inválida en estado de inventario para SKU ${level.sku}.`);
+  }
+
+  level.unavailable =
+    level.reserved + level.damaged + level.qualityControl + level.safetyStock;
+
+  if (!allowBackorder && level.available < 0) {
+    throw new Error(
+      `Stock insuficiente para el SKU ${level.sku} en la bodega ${level.warehouseId}. No se permite inventario negativo.`,
+    );
+  }
+
+  level.onHand = level.available + level.committed + level.unavailable;
+  if (!allowBackorder && level.onHand < 0) {
+    throw new Error(`El stock físico (En Mano) no puede ser negativo para el SKU ${level.sku}.`);
+  }
+
+  level.updatedAt = new Date().toISOString();
+  return level;
+}
+
+/**
+ * Expands a variant (either a direct physical SKU or a BOM Bundle/Kit) into its
+ * underlying physical component variants and quantities required.
+ */
+export function expandVariantToPhysicalComponents(
+  db: CommerceDatabaseState,
+  variantId: string,
+  quantity = 1,
+): Array<{ variantId: string; sku: string; productId: string; quantityRequired: number }> {
+  for (const product of db.products) {
+    const variant = product.variants.find((v) => v.id === variantId);
+    if (!variant) continue;
+
+    const bomItems = product.bundleComponents.filter(
+      (b) => b.bundleVariantId === variantId,
+    );
+
+    if (bomItems.length > 0) {
+      return bomItems.map((b) => {
+        const compProd = db.products.find((p) =>
+          p.variants.some((v) => v.id === b.componentVariantId),
+        );
+        return {
+          variantId: b.componentVariantId,
+          sku: b.componentSku,
+          productId: compProd?.id ?? product.id,
+          quantityRequired: b.quantityRequired * quantity,
+        };
+      });
+    }
+
+    return [
+      {
+        variantId: variant.id,
+        sku: variant.sku,
+        productId: product.id,
+        quantityRequired: quantity,
+      },
+    ];
+  }
+
+  throw new Error(`Variante ${variantId} no encontrada en el catálogo.`);
+}
+
+/**
+ * Calculates real-time available stock for a variant (including dynamic BOM bundle calculation).
+ */
+export function getVariantAvailableStock(
+  db: CommerceDatabaseState,
+  variantId: string,
+  warehouseId?: string,
+): number {
+  const components = expandVariantToPhysicalComponents(db, variantId, 1);
+
+  const componentAvailabilities = components.map((comp) => {
+    const levels = db.inventoryLevels.filter(
+      (l) =>
+        l.variantId === comp.variantId &&
+        (!warehouseId || l.warehouseId === warehouseId),
+    );
+    const totalCompAvailable = levels.reduce((sum, l) => sum + l.available, 0);
+    return Math.floor(totalCompAvailable / comp.quantityRequired);
+  });
+
+  return componentAvailabilities.length > 0
+    ? Math.max(0, Math.min(...componentAvailabilities))
+    : 0;
+}
+
+/**
+ * Maps internal EnterpriseProduct (COP) into the normalized StorefrontProduct shape
+ * so all existing Storefront components, CartProvider, and JSON-LD work seamlessly.
+ */
+export function mapEnterpriseProductToStorefrontProduct(
+  db: CommerceDatabaseState,
+  ep: EnterpriseProduct,
+): StorefrontProduct {
+  const mappedVariants = ep.variants.map((v) => {
+    const availableQty = ep.trackInventory
+      ? getVariantAvailableStock(db, v.id)
+      : 999;
+    const effectivePrice = v.promotionalPrice ?? v.sellingPrice;
+    const imgObj =
+      ep.images.find((img) => img.url === v.imageUrl) ?? ep.images[0] ?? null;
+
+    return {
+      id: v.id,
+      title: v.title,
+      availableForSale:
+        ep.status === "ACTIVE" &&
+        v.availableForSale &&
+        (availableQty > 0 || ep.allowBackorder),
+      price: { amount: String(effectivePrice), currencyCode: "COP" },
+      compareAtPrice: v.compareAtPrice
+        ? { amount: String(v.compareAtPrice), currencyCode: "COP" }
+        : null,
+      selectedOptions: v.selectedOptions,
+      image: imgObj,
+    };
+  });
+
+  const prices = mappedVariants.map((v) => Number(v.price.amount));
+  const minPrice = prices.length ? Math.min(...prices) : 0;
+  const maxPrice = prices.length ? Math.max(...prices) : 0;
+
+  return {
+    id: ep.id,
+    handle: ep.handle,
+    title: ep.title,
+    productType: ep.category,
+    description: ep.description,
+    descriptionHtml: ep.descriptionHtml,
+    vendor: ep.brand,
+    tags: ep.tags,
+    availableForSale: mappedVariants.some((v) => v.availableForSale),
+    featuredImage: ep.images[0] ?? null,
+    images: ep.images,
+    options: ep.options,
+    variants: mappedVariants,
+    priceRange: {
+      minVariantPrice: { amount: String(minPrice), currencyCode: "COP" },
+      maxVariantPrice: { amount: String(maxPrice), currencyCode: "COP" },
+    },
+    seo: { title: ep.seoTitle, description: ep.seoDescription },
+    ingredients: ep.technicalSpecs,
+    feedingGuide: ep.installationGuide,
+    additionalInfo: ep.capacityInfo,
+    updatedAt: ep.updatedAt,
+  };
+}
+
+export const STOREFRONT_COLLECTIONS: StorefrontCollection[] = [
+  {
+    id: "col-faucet-systems",
+    handle: "faucet-systems",
+    title: "Sistemas de Grifo",
+    description:
+      "Purificadores de grifo Quavite en cromo quirúrgico y titanio mate con tecnología Geyser Aragon.",
+    image: null,
+    updatedAt: "2026-11-10T00:00:00.000Z",
+  },
+  {
+    id: "col-replacement-cartridges",
+    handle: "replacement-cartridges",
+    title: "Cartuchos y Recambios",
+    description:
+      "Cartuchos originales Aragon de 5 etapas con capacidad de 3.000 litros y efecto cuasi-ablandador.",
+    image: null,
+    updatedAt: "2026-11-10T00:00:00.000Z",
+  },
+  {
+    id: "col-family-packs",
+    handle: "family-packs",
+    title: "Kits de Purificación",
+    description:
+      "Packs familiares y anuales de purificación continua para eliminar hasta 450 botellones plásticos.",
+    image: null,
+    updatedAt: "2026-11-10T00:00:00.000Z",
+  },
+];
+
+/**
+ * Helper to record an immutable InventoryMovement inside an active transaction.
+ */
+function appendInventoryMovement(
+  db: CommerceDatabaseState,
+  input: {
+    productId: string;
+    variantId: string;
+    sku: string;
+    warehouseId: string;
+    previousOnHand: number;
+    newOnHand: number;
+    previousAvailable: number;
+    newAvailable: number;
+    quantityDelta: number;
+    category: MovementCategory;
+    reason: string;
+    relatedDocumentId?: string | null;
+    relatedDocumentRef?: string | null;
+    userResponsible: string;
+    correlationId?: string;
+    transactionReference?: string;
+  },
+): InventoryMovement {
+  const mov: InventoryMovement = {
+    id: `mov-${crypto.randomUUID().slice(0, 8)}`,
+    reference: nextSequenceRef(db, "MOV"),
+    productId: input.productId,
+    variantId: input.variantId,
+    sku: input.sku,
+    warehouseId: input.warehouseId,
+    previousOnHand: input.previousOnHand,
+    newOnHand: input.newOnHand,
+    previousAvailable: input.previousAvailable,
+    newAvailable: input.newAvailable,
+    quantityDelta: input.quantityDelta,
+    category: input.category,
+    reason: input.reason,
+    relatedDocumentId: input.relatedDocumentId ?? null,
+    relatedDocumentRef: input.relatedDocumentRef ?? null,
+    userResponsible: input.userResponsible,
+    timestamp: new Date().toISOString(),
+    correlationId: input.correlationId ?? `corr-${crypto.randomUUID().slice(0, 8)}`,
+    transactionReference:
+      input.transactionReference ?? `TX-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+  };
+  db.inventoryMovements.unshift(mov);
+  return mov;
+}
+
+/**
+ * 1. INVENTORY ADJUSTMENT & LEDGER OPERATION
+ */
+export async function adjustInventoryStock(input: {
+  variantId: string;
+  warehouseId: string;
+  operation:
+    | "ADD_AVAILABLE"
+    | "SUBTRACT_AVAILABLE"
+    | "SET_AVAILABLE"
+    | "MARK_DAMAGED"
+    | "MOVE_TO_QC"
+    | "RELEASE_FROM_QC"
+    | "SET_SAFETY_STOCK"
+    | "CYCLE_COUNT";
+  quantity: number;
+  reason: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const level = db.inventoryLevels.find(
+      (l) => l.variantId === input.variantId && l.warehouseId === input.warehouseId,
+    );
+    if (!level) {
+      throw new Error(
+        `No existe registro de inventario para la variante ${input.variantId} en la bodega ${input.warehouseId}.`,
+      );
+    }
+
+    const product = db.products.find((p) => p.id === level.productId);
+    const allowBackorder = product?.allowBackorder ?? false;
+
+    const prevOnHand = level.onHand;
+    const prevAvailable = level.available;
+    let category: MovementCategory = "MANUAL_ADJUSTMENT";
+    let delta = 0;
+
+    switch (input.operation) {
+      case "ADD_AVAILABLE":
+        if (input.quantity <= 0) throw new Error("La cantidad a incrementar debe ser mayor a 0.");
+        level.available += input.quantity;
+        delta = input.quantity;
+        category = "MANUAL_ADJUSTMENT";
+        break;
+
+      case "SUBTRACT_AVAILABLE":
+        if (input.quantity <= 0) throw new Error("La cantidad a descontar debe ser mayor a 0.");
+        level.available -= input.quantity;
+        delta = -input.quantity;
+        category = "MANUAL_ADJUSTMENT";
+        break;
+
+      case "SET_AVAILABLE":
+        delta = input.quantity - level.available;
+        level.available = input.quantity;
+        category = "MANUAL_ADJUSTMENT";
+        break;
+
+      case "CYCLE_COUNT":
+        delta = input.quantity - level.onHand;
+        level.available += delta;
+        category = "CYCLE_COUNT_RECONCILIATION";
+        break;
+
+      case "MARK_DAMAGED":
+        if (input.quantity <= 0 || input.quantity > level.available) {
+          throw new Error("Cantidad inválida para clasificar como avería/dañado.");
+        }
+        level.available -= input.quantity;
+        level.damaged += input.quantity;
+        delta = -input.quantity;
+        category = "DAMAGE_CLASSIFICATION";
+        break;
+
+      case "MOVE_TO_QC":
+        if (input.quantity <= 0 || input.quantity > level.available) {
+          throw new Error("Cantidad inválida para enviar a Control de Calidad.");
+        }
+        level.available -= input.quantity;
+        level.qualityControl += input.quantity;
+        delta = -input.quantity;
+        category = "QUALITY_CONTROL_HOLD";
+        break;
+
+      case "RELEASE_FROM_QC":
+        if (input.quantity <= 0 || input.quantity > level.qualityControl) {
+          throw new Error("Cantidad inválida para liberar de Control de Calidad.");
+        }
+        level.qualityControl -= input.quantity;
+        level.available += input.quantity;
+        delta = input.quantity;
+        category = "QUALITY_CONTROL_RELEASE";
+        break;
+
+      case "SET_SAFETY_STOCK": {
+        if (input.quantity < 0) throw new Error("El stock de seguridad no puede ser negativo.");
+        const diffSafety = input.quantity - level.safetyStock;
+        if (level.available - diffSafety < 0 && !allowBackorder) {
+          throw new Error("No hay suficiente stock disponible para cubrir ese nivel de stock de seguridad.");
+        }
+        level.available -= diffSafety;
+        level.safetyStock = input.quantity;
+        delta = -diffSafety;
+        category = "SAFETY_STOCK_ALLOCATION";
+        break;
+      }
+    }
+
+    recomputeAndValidateInventoryLevel(level, allowBackorder);
+
+    const movement = appendInventoryMovement(db, {
+      productId: level.productId,
+      variantId: level.variantId,
+      sku: level.sku,
+      warehouseId: level.warehouseId,
+      previousOnHand: prevOnHand,
+      newOnHand: level.onHand,
+      previousAvailable: prevAvailable,
+      newAvailable: level.available,
+      quantityDelta: delta,
+      category,
+      reason: input.reason || "Ajuste operativo de inventario",
+      userResponsible: input.actorEmail ?? "admin@quavite.co",
+    });
+
+    outbox.emit("inventory.updated", {
+      sku: level.sku,
+      variantId: level.variantId,
+      warehouseId: level.warehouseId,
+      onHand: level.onHand,
+      available: level.available,
+      movementRef: movement.reference,
+    });
+
+    if (level.available === 0) {
+      outbox.emit("inventory.out_of_stock", {
+        sku: level.sku,
+        warehouseId: level.warehouseId,
+      });
+      outbox.notify({
+        idempotencyKey: `oos-${level.sku}-${level.warehouseId}-${Date.now()}`,
+        recipient: "inventario@quavite.co",
+        eventTrigger: "inventory.out_of_stock",
+        title: `Agotado (${level.sku}) en ${level.warehouseId}`,
+        body: `El SKU ${level.sku} ha quedado con 0 unidades disponibles para la venta.`,
+      });
+    } else if (level.available <= level.reorderPoint) {
+      outbox.emit("inventory.low_stock", {
+        sku: level.sku,
+        warehouseId: level.warehouseId,
+        available: level.available,
+        reorderPoint: level.reorderPoint,
+      });
+      outbox.notify({
+        idempotencyKey: `low-${level.sku}-${level.warehouseId}-${level.available}`,
+        recipient: "inventario@quavite.co",
+        eventTrigger: "inventory.low_stock",
+        title: `Alerta de Stock Bajo: ${level.sku}`,
+        body: `Quedan ${level.available} unidades disponibles (Punto de reorden: ${level.reorderPoint}).`,
+      });
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail ?? "admin@quavite.co",
+      actorRole: "INVENTORY_MANAGER",
+      action: `INVENTORY_${input.operation}`,
+      entityType: "InventoryLevel",
+      entityId: level.id,
+      summary: `${movement.reference}: SKU ${level.sku} en ${level.warehouseId} ajustado (${prevAvailable} -> ${level.available} disp, ${prevOnHand} -> ${level.onHand} en mano). Motivo: ${input.reason}`,
+    });
+
+    return { level, movement };
+  });
+}
+
+/**
+ * 2. WAREHOUSE TRANSFERS (CREATE, DISPATCH, RECEIVE WITH PARTIAL/DAMAGED SUPPORT)
+ */
+export async function createAndDispatchTransfer(input: {
+  sourceWarehouseId: string;
+  destinationWarehouseId: string;
+  variantId: string;
+  quantity: number;
+  notes?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (input.sourceWarehouseId === input.destinationWarehouseId) {
+      throw new Error("La bodega de origen y destino deben ser diferentes.");
+    }
+    if (input.quantity <= 0) {
+      throw new Error("La cantidad a transferir debe ser mayor a cero.");
+    }
+
+    const sourceLevel = db.inventoryLevels.find(
+      (l) => l.variantId === input.variantId && l.warehouseId === input.sourceWarehouseId,
+    );
+    if (!sourceLevel || sourceLevel.available < input.quantity) {
+      throw new Error("Stock disponible insuficiente en la bodega de origen para realizar la transferencia.");
+    }
+
+    let destLevel = db.inventoryLevels.find(
+      (l) => l.variantId === input.variantId && l.warehouseId === input.destinationWarehouseId,
+    );
+    if (!destLevel) {
+      destLevel = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        variantId: sourceLevel.variantId,
+        productId: sourceLevel.productId,
+        sku: sourceLevel.sku,
+        warehouseId: input.destinationWarehouseId,
+        locationCode: "A-01-01",
+        onHand: 0,
+        available: 0,
+        committed: 0,
+        unavailable: 0,
+        reserved: 0,
+        damaged: 0,
+        qualityControl: 0,
+        safetyStock: 0,
+        incoming: 0,
+        reorderPoint: 10,
+        reorderQuantity: 25,
+        unitCost: sourceLevel.unitCost,
+        updatedAt: new Date().toISOString(),
+      };
+      db.inventoryLevels.push(destLevel);
+    }
+
+    const product = db.products.find((p) => p.id === sourceLevel.productId);
+    const variant = product?.variants.find((v) => v.id === input.variantId);
+
+    const prevSourceOnHand = sourceLevel.onHand;
+    const prevSourceAvail = sourceLevel.available;
+    sourceLevel.available -= input.quantity;
+    recomputeAndValidateInventoryLevel(sourceLevel);
+
+    destLevel.incoming += input.quantity;
+    recomputeAndValidateInventoryLevel(destLevel);
+
+    const ref = nextSequenceRef(db, "TRF");
+    const transfer: StockTransfer = {
+      id: `trf-${crypto.randomUUID().slice(0, 8)}`,
+      reference: ref,
+      sourceWarehouseId: input.sourceWarehouseId,
+      destinationWarehouseId: input.destinationWarehouseId,
+      status: "in_transit",
+      notes: input.notes ?? null,
+      createdBy: input.actorEmail ?? "inventario@quavite.co",
+      approvedBy: input.actorEmail ?? "admin@quavite.co",
+      lines: [
+        {
+          id: `trfl-${crypto.randomUUID().slice(0, 6)}`,
+          variantId: input.variantId,
+          sku: sourceLevel.sku,
+          productTitle: product?.title ?? sourceLevel.sku,
+          variantTitle: variant?.title ?? "Estándar",
+          quantityRequested: input.quantity,
+          quantityShipped: input.quantity,
+          quantityReceived: 0,
+          quantityDamaged: 0,
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.stockTransfers.unshift(transfer);
+
+    appendInventoryMovement(db, {
+      productId: sourceLevel.productId,
+      variantId: sourceLevel.variantId,
+      sku: sourceLevel.sku,
+      warehouseId: input.sourceWarehouseId,
+      previousOnHand: prevSourceOnHand,
+      newOnHand: sourceLevel.onHand,
+      previousAvailable: prevSourceAvail,
+      newAvailable: sourceLevel.available,
+      quantityDelta: -input.quantity,
+      category: "TRANSFER_OUT",
+      reason: `Salida por transferencia entre bodegas ${ref} hacia ${input.destinationWarehouseId}`,
+      relatedDocumentId: transfer.id,
+      relatedDocumentRef: ref,
+      userResponsible: input.actorEmail ?? "inventario@quavite.co",
+    });
+
+    outbox.emit("inventory.updated", { transferRef: ref, status: "in_transit" });
+    outbox.audit({
+      actorEmail: input.actorEmail ?? "inventario@quavite.co",
+      actorRole: "INVENTORY_MANAGER",
+      action: "TRANSFER_DISPATCHED",
+      entityType: "StockTransfer",
+      entityId: transfer.id,
+      summary: `Transferencia ${ref} despachada (${input.quantity}x ${sourceLevel.sku}) desde ${input.sourceWarehouseId} hacia ${input.destinationWarehouseId}.`,
+    });
+    return transfer;
+  });
+}
+
+export async function receiveStockTransfer(input: {
+  transferId: string;
+  quantityGood: number;
+  quantityDamaged?: number;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const transfer = db.stockTransfers.find((t) => t.id === input.transferId);
+    if (!transfer) throw new Error("Transferencia no encontrada.");
+    if (transfer.status === "received" || transfer.status === "cancelled") {
+      throw new Error(`La transferencia ${transfer.reference} ya fue procesada.`);
+    }
+
+    const line = transfer.lines[0];
+    if (!line) throw new Error("Línea de transferencia vacía.");
+
+    const dmg = input.quantityDamaged ?? 0;
+    const totalReceivingNow = input.quantityGood + dmg;
+    const remaining = line.quantityShipped - line.quantityReceived - line.quantityDamaged;
+
+    if (totalReceivingNow <= 0 || totalReceivingNow > remaining) {
+      throw new Error(`Cantidad a recibir inválida. Pendiente por recibir: ${remaining} unidades.`);
+    }
+
+    const destLevel = db.inventoryLevels.find(
+      (l) => l.variantId === line.variantId && l.warehouseId === transfer.destinationWarehouseId,
+    );
+    if (!destLevel) throw new Error("Nivel de inventario destino no encontrado.");
+
+    const prevOnHand = destLevel.onHand;
+    const prevAvail = destLevel.available;
+
+    destLevel.incoming = Math.max(0, destLevel.incoming - totalReceivingNow);
+    destLevel.available += input.quantityGood;
+    destLevel.damaged += dmg;
+    recomputeAndValidateInventoryLevel(destLevel);
+
+    line.quantityReceived += input.quantityGood;
+    line.quantityDamaged += dmg;
+
+    const fullyProcessed =
+      line.quantityReceived + line.quantityDamaged >= line.quantityShipped;
+    transfer.status = fullyProcessed ? "received" : "partially_received";
+    transfer.updatedAt = new Date().toISOString();
+
+    appendInventoryMovement(db, {
+      productId: destLevel.productId,
+      variantId: destLevel.variantId,
+      sku: destLevel.sku,
+      warehouseId: transfer.destinationWarehouseId,
+      previousOnHand: prevOnHand,
+      newOnHand: destLevel.onHand,
+      previousAvailable: prevAvail,
+      newAvailable: destLevel.available,
+      quantityDelta: totalReceivingNow,
+      category: "TRANSFER_IN",
+      reason: `Recepción transferencia ${transfer.reference} (${input.quantityGood} conformes, ${dmg} averiadas)`,
+      relatedDocumentId: transfer.id,
+      relatedDocumentRef: transfer.reference,
+      userResponsible: input.actorEmail ?? "bodega@quavite.co",
+    });
+
+    outbox.emit("inventory.updated", {
+      transferRef: transfer.reference,
+      status: transfer.status,
+    });
+
+    return transfer;
+  });
+}
+
+/**
+ * 3. PURCHASE ORDERS (CREATE & RECEIVE STOCK INTO WAREHOUSE)
+ */
+export async function createPurchaseOrder(input: {
+  supplierId: string;
+  warehouseId: string;
+  variantId: string;
+  quantityOrdered: number;
+  unitCost: number;
+  expectedDeliveryDate: string;
+  notes?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (input.quantityOrdered <= 0) throw new Error("La cantidad a ordenar debe ser mayor a 0.");
+
+    const supplier = db.suppliers.find((s) => s.id === input.supplierId);
+    if (!supplier) throw new Error("Proveedor no encontrado.");
+
+    const product = db.products.find((p) => p.variants.some((v) => v.id === input.variantId));
+    const variant = product?.variants.find((v) => v.id === input.variantId);
+    if (!product || !variant) throw new Error("Variante no encontrada.");
+
+    const ref = nextSequenceRef(db, "PO");
+    const subtotal = input.quantityOrdered * input.unitCost;
+    const taxTotal = Math.round(subtotal * 0.19);
+    const total = subtotal + taxTotal;
+
+    const po: PurchaseOrder = {
+      id: `po-${crypto.randomUUID().slice(0, 8)}`,
+      reference: ref,
+      supplierId: supplier.id,
+      warehouseId: input.warehouseId,
+      status: "ordered",
+      currency: "COP",
+      subtotal,
+      taxTotal,
+      additionalCosts: 0,
+      total,
+      expectedDeliveryDate: input.expectedDeliveryDate,
+      notes: input.notes ?? null,
+      approvedBy: input.actorEmail ?? "admin@quavite.co",
+      lines: [
+        {
+          id: `pol-${crypto.randomUUID().slice(0, 6)}`,
+          variantId: variant.id,
+          sku: variant.sku,
+          supplierSku: variant.supplierSku ?? variant.sku,
+          productTitle: product.title,
+          variantTitle: variant.title,
+          quantityOrdered: input.quantityOrdered,
+          quantityReceived: 0,
+          quantityDamaged: 0,
+          unitCost: input.unitCost,
+          taxRatePercent: 19,
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.purchaseOrders.unshift(po);
+
+    // Track incoming quantity on the target warehouse level (does NOT affect onHand yet)
+    const level = db.inventoryLevels.find(
+      (l) => l.variantId === variant.id && l.warehouseId === input.warehouseId,
+    );
+    if (level) {
+      level.incoming += input.quantityOrdered;
+      recomputeAndValidateInventoryLevel(level);
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail ?? "admin@quavite.co",
+      actorRole: "INVENTORY_MANAGER",
+      action: "PURCHASE_ORDER_CREATED",
+      entityType: "PurchaseOrder",
+      entityId: po.id,
+      summary: `Orden de compra ${ref} emitida a ${supplier.companyName} por ${input.quantityOrdered} uds de ${variant.sku}.`,
+    });
+
+    return po;
+  });
+}
+
+export async function receivePurchaseOrderStock(input: {
+  purchaseOrderId: string;
+  quantityGood: number;
+  quantityDamaged?: number;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const po = db.purchaseOrders.find((p) => p.id === input.purchaseOrderId);
+    if (!po) throw new Error("Orden de compra no encontrada.");
+    if (po.status === "received" || po.status === "cancelled") {
+      throw new Error(`La orden de compra ${po.reference} ya fue cerrada.`);
+    }
+
+    const line = po.lines[0];
+    if (!line) throw new Error("La orden de compra no contiene líneas.");
+
+    const dmg = input.quantityDamaged ?? 0;
+    const totalBatch = input.quantityGood + dmg;
+    const pending = line.quantityOrdered - line.quantityReceived - line.quantityDamaged;
+
+    if (totalBatch <= 0 || totalBatch > pending) {
+      throw new Error(`Cantidad a recibir inválida. Pendiente: ${pending} unidades.`);
+    }
+
+    const level = db.inventoryLevels.find(
+      (l) => l.variantId === line.variantId && l.warehouseId === po.warehouseId,
+    );
+    if (!level) throw new Error("Nivel de inventario en bodega destino no encontrado.");
+
+    const prevOnHand = level.onHand;
+    const prevAvail = level.available;
+
+    level.incoming = Math.max(0, level.incoming - totalBatch);
+    level.available += input.quantityGood;
+    level.damaged += dmg;
+    level.unitCost = line.unitCost;
+    recomputeAndValidateInventoryLevel(level);
+
+    line.quantityReceived += input.quantityGood;
+    line.quantityDamaged += dmg;
+
+    const complete =
+      line.quantityReceived + line.quantityDamaged >= line.quantityOrdered;
+    po.status = complete ? "received" : "partially_received";
+    po.updatedAt = new Date().toISOString();
+
+    const mov = appendInventoryMovement(db, {
+      productId: level.productId,
+      variantId: level.variantId,
+      sku: level.sku,
+      warehouseId: po.warehouseId,
+      previousOnHand: prevOnHand,
+      newOnHand: level.onHand,
+      previousAvailable: prevAvail,
+      newAvailable: level.available,
+      quantityDelta: totalBatch,
+      category: "PURCHASE_RECEIPT",
+      reason: `Recepción de Orden de Compra ${po.reference} (${input.quantityGood} disponibles, ${dmg} dañadas)`,
+      relatedDocumentId: po.id,
+      relatedDocumentRef: po.reference,
+      userResponsible: input.actorEmail ?? "bodega@quavite.co",
+    });
+
+    outbox.emit("purchase_order.received", {
+      poReference: po.reference,
+      sku: level.sku,
+      quantityGood: input.quantityGood,
+      quantityDamaged: dmg,
+      movementRef: mov.reference,
+    });
+    outbox.emit("inventory.updated", {
+      sku: level.sku,
+      warehouseId: po.warehouseId,
+      available: level.available,
+      onHand: level.onHand,
+    });
+
+    return { purchaseOrder: po, movement: mov, level };
+  });
+}
+
+/**
+ * 4. PRODUCT & VARIANT MANAGEMENT (WITH UNIQUE SKU ENFORCEMENT)
+ */
+export async function createCatalogProduct(input: {
+  prefix?: "FIL" | "CAR" | "KIT";
+  title: string;
+  handle?: string;
+  description: string;
+  category: string;
+  subcategory?: string;
+  sku: string;
+  barcode?: string;
+  purchaseCost: number;
+  sellingPrice: number;
+  compareAtPrice?: number | null;
+  initialWarehouseId: string;
+  initialStock: number;
+  reorderPoint?: number;
+  imageUrl?: string;
+  technicalSpecs?: string;
+  installationGuide?: string;
+  capacityInfo?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanSku = input.sku.trim().toUpperCase();
+    if (!cleanSku) throw new Error("El SKU es obligatorio.");
+
+    // Prevent duplicate SKUs across the entire catalog
+    const skuExists = db.products.some((p) =>
+      p.variants.some((v) => v.sku.toUpperCase() === cleanSku),
+    );
+    if (skuExists) {
+      throw new Error(`El SKU '${cleanSku}' ya está asignado a otro producto o variante.`);
+    }
+
+    const prefix = input.prefix ?? "FIL";
+    const reference = nextCatalogRef(db, prefix);
+    const handle =
+      (input.handle ?? input.title)
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") || reference.toLowerCase();
+
+    if (db.products.some((p) => p.handle === handle)) {
+      throw new Error(`Ya existe un producto con el identificador URL (slug) '${handle}'.`);
+    }
+
+    const productId = `prod-${crypto.randomUUID().slice(0, 8)}`;
+    const variantId = `var-${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const margin =
+      input.sellingPrice > 0
+        ? Number(
+            (((input.sellingPrice - input.purchaseCost) / input.sellingPrice) * 100).toFixed(2),
+          )
+        : 0;
+
+    const variant: EnterpriseVariant = {
+      id: variantId,
+      productId,
+      sku: cleanSku,
+      barcode: input.barcode ?? null,
+      supplierSku: cleanSku,
+      title: "Presentación Estándar",
+      selectedOptions: [{ name: "Presentación", value: "Presentación Estándar" }],
+      purchaseCost: input.purchaseCost,
+      sellingPrice: input.sellingPrice,
+      compareAtPrice: input.compareAtPrice ?? null,
+      promotionalPrice: null,
+      profitMarginPercent: margin,
+      currencyCode: "COP",
+      weightGrams: 500,
+      dimensionsCm: { length: 14, width: 9, height: 16 },
+      requiresShipping: true,
+      availableForSale: true,
+      imageUrl: input.imageUrl ?? "/images/products/quavite-chrome-1.webp",
+    };
+
+    const newProduct: EnterpriseProduct = {
+      id: productId,
+      reference,
+      handle,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      descriptionHtml: `<p>${input.description.trim()}</p>`,
+      seoTitle: input.title.trim(),
+      seoDescription: input.description.trim().slice(0, 155),
+      brand: "Quavite",
+      category: input.category,
+      subcategory: input.subcategory ?? "General",
+      supplierId: db.suppliers[0]?.id ?? null,
+      productType: prefix === "CAR" ? "REPLACEMENT_PART" : prefix === "KIT" ? "KIT" : "SIMPLE",
+      status: "ACTIVE",
+      manufacturerReference: `QUAV-${reference}`,
+      taxRatePercent: 19,
+      trackInventory: true,
+      allowBackorder: false,
+      tags: ["quavite", "agua-pura", prefix.toLowerCase()],
+      collections:
+        prefix === "CAR"
+          ? ["replacement-cartridges"]
+          : prefix === "KIT"
+            ? ["family-packs"]
+            : ["faucet-systems"],
+      images: [
+        {
+          url: input.imageUrl ?? "/images/products/quavite-chrome-1.webp",
+          altText: input.title.trim(),
+          width: 860,
+          height: 1075,
+        },
+      ],
+      videoUrls: [],
+      options: [{ name: "Presentación", values: ["Presentación Estándar"] }],
+      variants: [variant],
+      bundleComponents: [],
+      technicalSpecs: input.technicalSpecs ?? null,
+      installationGuide: input.installationGuide ?? null,
+      capacityInfo: input.capacityInfo ?? null,
+      warrantyInfo: "Garantía directa Quavite Colombia de 2 años.",
+      compatibility: ["Sistemas Quavite Estándar"],
+      documentationUrls: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    db.products.unshift(newProduct);
+
+    // Initialize inventory levels across all active warehouses
+    for (const wh of db.warehouses) {
+      const initialQty =
+        wh.id === input.initialWarehouseId ? Math.max(0, input.initialStock) : 0;
+      const level: InventoryLevel = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        variantId,
+        productId,
+        sku: cleanSku,
+        warehouseId: wh.id,
+        locationCode: wh.storageLocations[0] ?? "A-01-01",
+        onHand: initialQty,
+        available: initialQty,
+        committed: 0,
+        unavailable: 0,
+        reserved: 0,
+        damaged: 0,
+        qualityControl: 0,
+        safetyStock: 0,
+        incoming: 0,
+        reorderPoint: input.reorderPoint ?? 15,
+        reorderQuantity: 40,
+        unitCost: input.purchaseCost,
+        updatedAt: now,
+      };
+      recomputeAndValidateInventoryLevel(level);
+      db.inventoryLevels.push(level);
+
+      if (initialQty > 0) {
+        appendInventoryMovement(db, {
+          productId,
+          variantId,
+          sku: cleanSku,
+          warehouseId: wh.id,
+          previousOnHand: 0,
+          newOnHand: initialQty,
+          previousAvailable: 0,
+          newAvailable: initialQty,
+          quantityDelta: initialQty,
+          category: "INITIAL_STOCK",
+          reason: `Creación de producto ${reference} (${cleanSku}) con stock inicial`,
+          userResponsible: input.actorEmail ?? "admin@quavite.co",
+        });
+      }
+    }
+
+    outbox.emit("inventory.updated", { sku: cleanSku, productId });
+    outbox.audit({
+      actorEmail: input.actorEmail ?? "admin@quavite.co",
+      actorRole: "ADMIN",
+      action: "PRODUCT_CREATED",
+      entityType: "Product",
+      entityId: productId,
+      summary: `Producto ${reference} (${input.title}) creado con SKU ${cleanSku} y precio $${input.sellingPrice.toLocaleString("es-CO")} COP.`,
+    });
+
+    return newProduct;
+  });
+}
+
+/**
+ * 5. DISCOUNT VALIDATION ENGINE
+ */
+export function evaluateDiscountCode(
+  db: CommerceDatabaseState,
+  code: string | null | undefined,
+  subtotalCop: number,
+  totalQuantity: number,
+  isWholesaleCustomer = false,
+): { discount: Discount | null; discountAmountCop: number; error: string | null } {
+  if (!code || !code.trim()) {
+    return { discount: null, discountAmountCop: 0, error: null };
+  }
+
+  const normalized = code.trim().toUpperCase();
+  const disc = db.discounts.find((d) => d.code.toUpperCase() === normalized);
+
+  if (!disc || !disc.active) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código de descuento '${normalized}' no es válido o no está activo.`,
+    };
+  }
+
+  const now = Date.now();
+  if (Date.parse(disc.startsAt) > now) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' aún no ha iniciado su vigencia.`,
+    };
+  }
+  if (disc.expiresAt && Date.parse(disc.expiresAt) < now) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' ha expirado.`,
+    };
+  }
+  if (disc.usageLimit !== null && disc.usageCount >= disc.usageLimit) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' ha alcanzado su límite máximo de usos.`,
+    };
+  }
+  if (subtotalCop < disc.minPurchaseAmountCop) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' requiere una compra mínima de $${disc.minPurchaseAmountCop.toLocaleString("es-CO")} COP.`,
+    };
+  }
+  if (totalQuantity < disc.minQuantity) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' requiere mínimo ${disc.minQuantity} unidades.`,
+    };
+  }
+  if (disc.customerEligibility === "WHOLESALE_ONLY" && !isWholesaleCustomer) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      error: `El código '${normalized}' es exclusivo para clientes corporativos B2B / HORECA.`,
+    };
+  }
+
+  let amount = 0;
+  if (disc.type === "PERCENTAGE" || disc.type === "WHOLESALE" || disc.type === "BUNDLE_PROMOTION") {
+    amount = Math.round((subtotalCop * disc.value) / 100);
+  } else if (disc.type === "FIXED_AMOUNT") {
+    amount = Math.min(subtotalCop, disc.value);
+  }
+
+  // Never allow negative order totals
+  amount = Math.max(0, Math.min(subtotalCop, amount));
+  return { discount: disc, discountAmountCop: amount, error: null };
+}
+
+/**
+ * 6. CHECKOUT, ATOMIC INVENTORY RESERVATION, ORDER CREATION & PAYMENT CONFIRMATION
+ */
+export async function createCheckoutOrder(input: {
+  customer: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+    documentType: "CC" | "NIT" | "CE" | "Pasaporte";
+    documentNumber: string;
+    companyName?: string;
+    addressLine1: string;
+    neighborhood?: string;
+    city: string;
+    department: string;
+    notes?: string;
+  };
+  items: Array<{ variantId: string; quantity: number }>;
+  discountCode?: string | null;
+  carrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO";
+  shippingCostCop: number;
+  paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
+  paymentMethodLabel: string;
+  autoConfirmPayment?: boolean;
+  idempotencyKey?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!input.items.length) {
+      throw new Error("El carrito está vacío. Agrega al menos un producto para continuar.");
+    }
+
+    // Expire any stale reservations before allocating stock
+    expireStaleReservationsInternal(db, outbox);
+
+    // 1. Validate items, prices, and expand BOM bundles into physical component requirements
+    const orderItems: OrderItem[] = [];
+    const requiredComponentsByVariant = new Map<
+      string,
+      { variantId: string; sku: string; productId: string; quantity: number; orderItemId: string }
+    >();
+
+    let subtotal = 0;
+    let totalUnits = 0;
+
+    for (const line of input.items) {
+      if (line.quantity <= 0) continue;
+      const product = db.products.find((p) => p.variants.some((v) => v.id === line.variantId));
+      const variant = product?.variants.find((v) => v.id === line.variantId);
+      if (!product || !variant || product.status !== "ACTIVE" || !variant.availableForSale) {
+        throw new Error(`Uno de los productos seleccionados ya no está disponible para la venta.`);
+      }
+
+      const unitPrice = variant.promotionalPrice ?? variant.sellingPrice;
+      const lineTotal = unitPrice * line.quantity;
+      const orderItemId = `oi-${crypto.randomUUID().slice(0, 8)}`;
+      const isBundle = product.bundleComponents.some((b) => b.bundleVariantId === variant.id);
+
+      orderItems.push({
+        id: orderItemId,
+        productId: product.id,
+        variantId: variant.id,
+        sku: variant.sku,
+        productTitle: product.title,
+        variantTitle: variant.title,
+        imageUrl: variant.imageUrl ?? product.images[0]?.url ?? null,
+        quantity: line.quantity,
+        fulfilledQuantity: 0,
+        returnedQuantity: 0,
+        unitCostSnapshot: variant.purchaseCost,
+        unitPriceSnapshot: unitPrice,
+        discountSnapshot: 0,
+        taxRateSnapshot: product.taxRatePercent,
+        lineTotal,
+        isBundle,
+      });
+
+      subtotal += lineTotal;
+      totalUnits += line.quantity;
+
+      const expanded = expandVariantToPhysicalComponents(db, variant.id, line.quantity);
+      for (const comp of expanded) {
+        const key = `${orderItemId}:${comp.variantId}`;
+        requiredComponentsByVariant.set(key, {
+          variantId: comp.variantId,
+          sku: comp.sku,
+          productId: comp.productId,
+          quantity: comp.quantityRequired,
+          orderItemId,
+        });
+      }
+    }
+
+    // 2. Allocate and reserve physical inventory across active warehouses
+    // Prefer warehouse in customer's city/department first, then by warehouse priority
+    const destCity = input.customer.city.toLowerCase();
+    const sortedWarehouses = [...db.warehouses]
+      .filter((w) => w.status === "ACTIVE")
+      .sort((a, b) => {
+        const aLocal = destCity && a.city.toLowerCase().includes(destCity.slice(0, 4)) ? -1 : 0;
+        const bLocal = destCity && b.city.toLowerCase().includes(destCity.slice(0, 4)) ? -1 : 0;
+        if (aLocal !== bLocal) return aLocal - bLocal;
+        return a.priority - b.priority;
+      });
+
+    const orderNumber = nextSequenceRef(db, "ORD");
+    const orderId = `ord-${crypto.randomUUID().slice(0, 8)}`;
+    const allocations: Order["allocations"] = [];
+    const isCashOnDelivery = input.paymentProvider === "CASH_ON_DELIVERY";
+
+    for (const req of requiredComponentsByVariant.values()) {
+      let remainingToAllocate = req.quantity;
+
+      for (const wh of sortedWarehouses) {
+        if (remainingToAllocate <= 0) break;
+        const level = db.inventoryLevels.find(
+          (l) => l.variantId === req.variantId && l.warehouseId === wh.id,
+        );
+        if (!level || level.available <= 0) continue;
+
+        const take = Math.min(level.available, remainingToAllocate);
+        const prevOnHand = level.onHand;
+        const prevAvail = level.available;
+
+        level.available -= take;
+        if (isCashOnDelivery) {
+          // Contra Entrega orders commit stock immediately for warehouse packing/dispatch
+          // so the reservation never expires before carrier delivery.
+          level.committed += take;
+        } else {
+          level.reserved += take;
+        }
+        recomputeAndValidateInventoryLevel(level);
+
+        remainingToAllocate -= take;
+
+        allocations.push({
+          id: `alloc-${crypto.randomUUID().slice(0, 8)}`,
+          orderItemId: req.orderItemId,
+          variantId: req.variantId,
+          sku: req.sku,
+          warehouseId: wh.id,
+          quantity: take,
+          status: isCashOnDelivery ? "COMMITTED" : "RESERVED",
+        });
+
+        db.reservations.push({
+          id: `res-${crypto.randomUUID().slice(0, 8)}`,
+          cartId: null,
+          orderId,
+          variantId: req.variantId,
+          sku: req.sku,
+          warehouseId: wh.id,
+          quantity: take,
+          status: isCashOnDelivery ? "COMMITTED" : "ACTIVE",
+          expiresAt: new Date(
+            Date.now() + (isCashOnDelivery ? 14 * 24 * 60 : 30) * 60 * 1000,
+          ).toISOString(),
+          createdAt: new Date().toISOString(),
+        });
+
+        appendInventoryMovement(db, {
+          productId: req.productId,
+          variantId: req.variantId,
+          sku: req.sku,
+          warehouseId: wh.id,
+          previousOnHand: prevOnHand,
+          newOnHand: level.onHand,
+          previousAvailable: prevAvail,
+          newAvailable: level.available,
+          quantityDelta: -take,
+          category: isCashOnDelivery ? "SALE_COMMIT" : "SALE_RESERVATION",
+          reason: isCashOnDelivery
+            ? `Stock comprometido para despacho Contra Entrega del pedido ${orderNumber}`
+            : `Reserva transaccional en checkout para pedido ${orderNumber}`,
+          relatedDocumentId: orderId,
+          relatedDocumentRef: orderNumber,
+          userResponsible: input.customer.email,
+        });
+      }
+
+      if (remainingToAllocate > 0) {
+        throw new Error(
+          `Stock disponible insuficiente para el componente SKU ${req.sku} (faltan ${remainingToAllocate} unidades).`,
+        );
+      }
+    }
+
+    // 3. Evaluate discount code
+    const isWholesale = input.customer.documentType === "NIT" || Boolean(input.customer.companyName);
+    const { discount, discountAmountCop, error: discountError } = evaluateDiscountCode(
+      db,
+      input.discountCode,
+      subtotal,
+      totalUnits,
+      isWholesale,
+    );
+    if (discountError) {
+      throw new Error(discountError);
+    }
+    if (discount) {
+      discount.usageCount += 1;
+    }
+
+    const netMerchandise = Math.max(0, subtotal - discountAmountCop);
+    // Colombian IVA (19% included in consumer price; extracted for accounting transparency)
+    const taxTotal = Math.round(netMerchandise - netMerchandise / 1.19);
+    // Free shipping in Colombia for orders >= $250.000 COP
+    const finalShippingCost = netMerchandise >= 250000 ? 0 : Math.max(0, input.shippingCostCop);
+    const total = netMerchandise + finalShippingCost;
+
+    // 4. Upsert Customer CRM profile
+    const emailClean = input.customer.email.trim().toLowerCase();
+    let customer = db.customers.find((c) => c.email.toLowerCase() === emailClean);
+    const addressObj: CustomerAddress = {
+      id: `addr-${crypto.randomUUID().slice(0, 6)}`,
+      label: "Dirección de Entrega",
+      recipient: `${input.customer.firstName.trim()} ${input.customer.lastName.trim()}`,
+      phone: input.customer.phone.trim(),
+      addressLine1: input.customer.addressLine1.trim(),
+      neighborhood: input.customer.neighborhood?.trim(),
+      city: input.customer.city.trim(),
+      department: input.customer.department.trim(),
+      country: "Colombia",
+      isDefault: true,
+    };
+
+    if (!customer) {
+      customer = {
+        id: `cust-${crypto.randomUUID().slice(0, 8)}`,
+        email: emailClean,
+        firstName: input.customer.firstName.trim(),
+        lastName: input.customer.lastName.trim(),
+        phone: input.customer.phone.trim(),
+        documentType: input.customer.documentType,
+        documentNumber: input.customer.documentNumber.trim(),
+        companyName: input.customer.companyName?.trim() || null,
+        isWholesale,
+        marketingConsent: true,
+        whatsappConsent: true,
+        tags: isWholesale ? ["B2B", "Nuevo Cliente"] : ["Nuevo Cliente"],
+        segments: [input.customer.department],
+        internalNotes: null,
+        totalOrders: 1,
+        totalSpentCop: total,
+        addresses: [addressObj],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      db.customers.unshift(customer);
+    } else {
+      customer.totalOrders += 1;
+      customer.totalSpentCop += total;
+      if (!customer.tags.includes("Cliente Recurrente")) {
+        customer.tags.push("Cliente Recurrente");
+      }
+      customer.addresses.unshift(addressObj);
+      customer.updatedAt = new Date().toISOString();
+    }
+
+    const trackingToken = signTrackingToken(orderNumber, emailClean);
+    const paymentTransactionRef = generateUnpredictablePaymentReference(input.paymentProvider);
+    const nowIso = new Date().toISOString();
+    const amountInCents = Math.round(total * 100);
+    const integritySignature = computeWompiIntegritySignature(
+      paymentTransactionRef,
+      amountInCents,
+      "COP",
+    );
+
+    const orderTags: string[] = [];
+    if (finalShippingCost === 0) orderTags.push("Envío Gratis");
+    if (isCashOnDelivery) orderTags.push("Pago Contra Entrega");
+
+    const order: Order = {
+      id: orderId,
+      orderNumber,
+      trackingToken,
+      source: isWholesale ? "WHOLESALE" : "ONLINE",
+      customerId: customer.id,
+      customerName: `${customer.firstName} ${customer.lastName}`,
+      customerEmail: customer.email,
+      customerPhone: customer.phone,
+      customerDocument: `${customer.documentType} ${customer.documentNumber}`,
+      shippingAddress: addressObj,
+      status: isCashOnDelivery ? "processing" : "pending_payment",
+      paymentStatus: "pending",
+      paymentLifecycleStatus: "PENDING",
+      fulfillmentStatus: isCashOnDelivery ? "processing" : "unfulfilled",
+      fulfillmentLifecycleStatus: isCashOnDelivery ? "PROCESSING" : "UNFULFILLED",
+      currencyCode: "COP",
+      subtotal,
+      discountTotal: discountAmountCop,
+      discountCode: discount?.code ?? null,
+      taxTotal,
+      shippingCost: finalShippingCost,
+      total,
+      paymentProvider: input.paymentProvider,
+      paymentMethodLabel: input.paymentMethodLabel,
+      paymentTransactionRef,
+      externalProviderRef: null,
+      invoiceReference: null,
+      notes: input.customer.notes?.trim() || null,
+      internalNotes: `Transportadora preferida en checkout: ${input.carrierCode}${isCashOnDelivery ? ` · RECAUDO CONTRA ENTREGA: $${total.toLocaleString("es-CO")} COP` : ""}`,
+      tags: orderTags,
+      items: orderItems,
+      allocations,
+      timeline: [
+        {
+          id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+          type: isCashOnDelivery ? "COD_ORDER_CONFIRMED" : "ORDER_CREATED",
+          title: isCashOnDelivery
+            ? "Pedido Contra Entrega confirmado y stock comprometido para despacho"
+            : "Pedido creado y stock reservado",
+          description: isCashOnDelivery
+            ? `Pedido ${orderNumber} confirmado bajo modalidad Pago Contra Entrega. Recaudo al entregar: $${total.toLocaleString("es-CO")} COP.`
+            : `Reserva transaccional activa por 30 minutos para ${orderNumber}. Total: $${total.toLocaleString("es-CO")} COP.`,
+          actor: "Checkout Quavite",
+          createdAt: nowIso,
+        },
+      ],
+      shipmentIds: [],
+      returnIds: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.orders.unshift(order);
+
+    if (isCashOnDelivery) {
+      // Cancel any pending abandoned-cart reminders since the customer completed their Contra Entrega purchase
+      markAbandonedCartConvertedInTx(db, {
+        customerEmail: order.customerEmail,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        orderTotalCop: order.total,
+      });
+
+      outbox.notify({
+        idempotencyKey: `notif-cod-created-${order.orderNumber}`,
+        channel: "EMAIL",
+        recipient: order.customerEmail,
+        eventTrigger: "order.created",
+        title: `Pedido Contra Entrega Confirmado · ${order.orderNumber}`,
+        body: `Tu pedido ${order.orderNumber} está en alistamiento. Pagarás $${order.total.toLocaleString("es-CO")} COP al recibir en ${order.shippingAddress.city}.`,
+      });
+
+      void sendOrderConfirmationEmail(order, {
+        externalTransactionId: `CONTRA-ENTREGA-${order.paymentTransactionRef}`,
+      }).catch(() => undefined);
+    }
+
+    const wompiCfg = inspectWompiConfiguration({
+      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+    });
+
+    const paymentTx: PaymentTransaction = {
+      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      reference: paymentTransactionRef,
+      provider: input.paymentProvider,
+      environment: wompiCfg.environment,
+      externalTransactionId: null,
+      paymentMethodType: input.paymentMethodLabel,
+      amountCop: total,
+      amountInCents,
+      currencyCode: "COP",
+      integritySignature,
+      status: "PENDING",
+      settlementStatus: "PENDING_APPROVAL",
+      disbursementReference: null,
+      settledAt: null,
+      finalizedAt: null,
+      merchantId: process.env.WOMPI_MERCHANT_ID?.trim() || null,
+      merchantLegalName: "Quavite Colombia",
+      history: [
+        {
+          fromState: null,
+          toState: "CREATED",
+          reason: `Sesión de pago creada para ${order.orderNumber}`,
+          actor: "Checkout Quavite",
+          externalTransactionId: null,
+          timestamp: nowIso,
+        },
+        {
+          fromState: "CREATED",
+          toState: "PENDING",
+          reason: `Esperando confirmación de pasarela (${input.paymentProvider})`,
+          actor: "Checkout Quavite",
+          externalTransactionId: null,
+          timestamp: nowIso,
+        },
+      ],
+      reconciliationAttempts: 0,
+      lastReconciledAt: null,
+      errorMessage: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.payments.unshift(paymentTx);
+
+    outbox.emit("order.created", {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      total: order.total,
+      customerName: order.customerName,
+    });
+    outbox.emit("inventory.updated", { orderNumber: order.orderNumber });
+
+    if (input.autoConfirmPayment) {
+      confirmOrderPaymentInternal(db, outbox, {
+        orderId: order.id,
+        idempotencyKey: input.idempotencyKey ?? paymentTransactionRef,
+        externalProviderRef: `AUTH-${Date.now()}`,
+        actor: `Pasarela ${input.paymentProvider}`,
+      });
+    }
+
+    return order;
+  });
+}
+
+function confirmOrderPaymentInternal(
+  db: CommerceDatabaseState,
+  outbox: {
+    emit: (event: RealtimeEventName, data: unknown) => void;
+    notify: (input: {
+      idempotencyKey: string;
+      channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
+      recipient: string;
+      eventTrigger: RealtimeEventName;
+      title: string;
+      body: string;
+    }) => void;
+    audit: (input: {
+      actorEmail: string;
+      actorRole: UserRole;
+      action: string;
+      entityType: string;
+      entityId: string;
+      summary: string;
+    }) => void;
+  },
+  input: {
+    orderId: string;
+    idempotencyKey: string;
+    externalProviderRef?: string;
+    amountInCents?: number | null;
+    currency?: string | null;
+    reference?: string | null;
+    actor?: string;
+  },
+): { order: Order; duplicateIgnored: boolean } {
+  // Idempotency protection: reject duplicate payment webhooks safely
+  if (db.processedIdempotencyKeys.includes(input.idempotencyKey)) {
+    const existingOrder = db.orders.find((o) => o.id === input.orderId);
+    if (!existingOrder) throw new Error("Pedido no encontrado.");
+    return { order: existingOrder, duplicateIgnored: true };
+  }
+
+  const order = db.orders.find((o) => o.id === input.orderId);
+  if (!order) throw new Error("Pedido no encontrado.");
+
+  // If already paid, idempotently return without double-deducting
+  if (order.paymentStatus === "paid" || order.paymentLifecycleStatus === "APPROVED") {
+    db.processedIdempotencyKeys.push(input.idempotencyKey);
+    return { order, duplicateIgnored: true };
+  }
+
+  // Server-side authoritative validation of amount, currency, and reference
+  const validation = validateAuthoritativeOrderPayment({
+    order,
+    amountInCents: input.amountInCents,
+    currency: input.currency,
+    reference: input.reference,
+  });
+  if (!validation.valid) {
+    throw new Error(validation.error ?? "Validación de parámetros de pago fallida.");
+  }
+
+  db.processedIdempotencyKeys.push(input.idempotencyKey);
+
+  // Convert RESERVED stock to COMMITTED stock
+  for (const alloc of order.allocations) {
+    const level = db.inventoryLevels.find(
+      (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+    );
+    if (!level) throw new Error(`Inventario no encontrado para SKU ${alloc.sku}.`);
+
+    const prevOnHand = level.onHand;
+    const prevAvail = level.available;
+
+    if (alloc.status === "RESERVED") {
+      level.reserved = Math.max(0, level.reserved - alloc.quantity);
+      level.committed += alloc.quantity;
+      alloc.status = "COMMITTED";
+    } else if (alloc.status === "RELEASED") {
+      // Edge case: Delayed payment arrived after reservation expired -> revalidate available stock!
+      if (level.available < alloc.quantity) {
+        throw new Error(
+          `Pago tardío recibido tras expiración de reserva, pero el SKU ${alloc.sku} ya no cuenta con stock disponible.`,
+        );
+      }
+      level.available -= alloc.quantity;
+      level.committed += alloc.quantity;
+      alloc.status = "COMMITTED";
+    }
+
+    recomputeAndValidateInventoryLevel(level);
+
+    appendInventoryMovement(db, {
+      productId: level.productId,
+      variantId: level.variantId,
+      sku: level.sku,
+      warehouseId: level.warehouseId,
+      previousOnHand: prevOnHand,
+      newOnHand: level.onHand,
+      previousAvailable: prevAvail,
+      newAvailable: level.available,
+      quantityDelta: 0,
+      category: "SALE_COMMIT",
+      reason: `Pago confirmado (${input.idempotencyKey}) para pedido ${order.orderNumber}: reserva pasa a comprometido`,
+      relatedDocumentId: order.id,
+      relatedDocumentRef: order.orderNumber,
+      userResponsible: input.actor ?? "Webhook Pasarela",
+    });
+  }
+
+  for (const res of db.reservations) {
+    if (res.orderId === order.id && res.status === "ACTIVE") {
+      res.status = "COMMITTED";
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  order.paymentStatus = "paid";
+  order.paymentLifecycleStatus = "APPROVED";
+  order.status = "paid";
+  order.externalProviderRef = input.externalProviderRef ?? input.idempotencyKey;
+  order.invoiceReference = `FEV-2026-00${100 + db.orders.length}`;
+  order.updatedAt = nowIso;
+
+  const paymentTx = db.payments.find(
+    (p) => p.orderId === order.id || p.reference === order.paymentTransactionRef,
+  );
+  if (paymentTx) {
+    const prevState = paymentTx.status;
+    paymentTx.status = "APPROVED";
+    paymentTx.settlementStatus = "AWAITING_WOMPI_PAYOUT";
+    paymentTx.finalizedAt = nowIso;
+    paymentTx.externalTransactionId =
+      input.externalProviderRef ?? paymentTx.externalTransactionId ?? input.idempotencyKey;
+    paymentTx.errorMessage = null;
+    paymentTx.updatedAt = nowIso;
+    paymentTx.history.push({
+      fromState: prevState,
+      toState: "APPROVED",
+      reason: `Pago aprobado y verificado por $${order.total.toLocaleString("es-CO")} COP`,
+      actor: input.actor ?? "Pasarela de Pagos",
+      externalTransactionId: paymentTx.externalTransactionId,
+      timestamp: nowIso,
+    });
+  }
+
+  // Cancel any pending abandoned-cart reminders for this customer upon confirmed payment
+  markAbandonedCartConvertedInTx(db, {
+    customerEmail: order.customerEmail,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    orderTotalCop: order.total,
+  });
+
+  order.timeline.push({
+    id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+    type: "PAYMENT_CONFIRMED",
+    title: `Pago aprobado (${order.paymentProvider})`,
+    description: `Referencia ${input.idempotencyKey} verificada por $${order.total.toLocaleString("es-CO")} COP. Stock comprometido para despacho.`,
+    actor: input.actor ?? "Pasarela de Pagos",
+    createdAt: new Date().toISOString(),
+  });
+
+  outbox.emit("order.payment_updated", {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentStatus: order.paymentStatus,
+  });
+  outbox.emit("inventory.updated", { orderNumber: order.orderNumber });
+
+  outbox.notify({
+    idempotencyKey: `notif-paid-${order.orderNumber}`,
+    channel: "EMAIL",
+    recipient: order.customerEmail,
+    eventTrigger: "order.payment_updated",
+    title: `Pago confirmado · Pedido ${order.orderNumber}`,
+    body: `Hemos confirmado tu pago por $${order.total.toLocaleString("es-CO")} COP. Tu pedido está pasando a alistamiento.`,
+  });
+
+  // Dispatch real transactional order confirmation email asynchronously after transaction commit
+  void sendOrderConfirmationEmail(order, {
+    externalTransactionId: input.externalProviderRef,
+  }).catch(() => undefined);
+
+  outbox.audit({
+    actorEmail: input.actor ?? "Pasarela de Pagos",
+    actorRole: "SALES_MANAGER",
+    action: "PAYMENT_CONFIRMED",
+    entityType: "Order",
+    entityId: order.id,
+    summary: `Pago verificado (${input.idempotencyKey}) para ${order.orderNumber} por $${order.total.toLocaleString("es-CO")} COP (${order.paymentProvider}). Stock comprometido.`,
+  });
+
+  return { order, duplicateIgnored: false };
+}
+
+export async function confirmOrderPayment(input: {
+  orderId: string;
+  idempotencyKey: string;
+  externalProviderRef?: string;
+  amountInCents?: number | null;
+  currency?: string | null;
+  reference?: string | null;
+  actor?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) =>
+    confirmOrderPaymentInternal(db, outbox, input),
+  );
+}
+
+/**
+ * Cancels an order or processes a failed/expired payment, releasing any reserved/committed stock safely.
+ */
+export async function cancelOrderAndReleaseStock(input: {
+  orderId: string;
+  reason: string;
+  actorEmail?: string;
+  paymentFailureType?: "DECLINED" | "EXPIRED";
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Pedido no encontrado.");
+    if (order.status === "cancelled") return order;
+    if (order.fulfillmentStatus === "fulfilled" || order.fulfillmentStatus === "delivered") {
+      throw new Error(
+        "El pedido ya fue despachado físicamente. Usa el módulo de Devoluciones (RMA) para gestionar el retorno.",
+      );
+    }
+
+    for (const alloc of order.allocations) {
+      if (alloc.status === "RELEASED" || alloc.status === "FULFILLED") continue;
+      const level = db.inventoryLevels.find(
+        (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+      );
+      if (!level) continue;
+
+      const prevOnHand = level.onHand;
+      const prevAvail = level.available;
+
+      if (alloc.status === "RESERVED") {
+        level.reserved = Math.max(0, level.reserved - alloc.quantity);
+        level.available += alloc.quantity;
+      } else if (alloc.status === "COMMITTED") {
+        level.committed = Math.max(0, level.committed - alloc.quantity);
+        level.available += alloc.quantity;
+      }
+
+      alloc.status = "RELEASED";
+      recomputeAndValidateInventoryLevel(level);
+
+      appendInventoryMovement(db, {
+        productId: level.productId,
+        variantId: level.variantId,
+        sku: level.sku,
+        warehouseId: level.warehouseId,
+        previousOnHand: prevOnHand,
+        newOnHand: level.onHand,
+        previousAvailable: prevAvail,
+        newAvailable: level.available,
+        quantityDelta: alloc.quantity,
+        category: "RESERVATION_RELEASE",
+        reason: `Liberación de stock por cancelación de pedido ${order.orderNumber}: ${input.reason}`,
+        relatedDocumentId: order.id,
+        relatedDocumentRef: order.orderNumber,
+        userResponsible: input.actorEmail ?? "admin@quavite.co",
+      });
+    }
+
+    for (const res of db.reservations) {
+      if (res.orderId === order.id && res.status === "ACTIVE") {
+        res.status = "RELEASED";
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    order.status = "cancelled";
+    order.fulfillmentStatus = "cancelled";
+    order.fulfillmentLifecycleStatus = "CANCELLED";
+
+    if (order.paymentStatus === "paid") {
+      order.paymentStatus = "refunded";
+      order.paymentLifecycleStatus = "REFUNDED";
+    } else if (input.paymentFailureType === "EXPIRED") {
+      order.paymentStatus = "expired";
+      order.paymentLifecycleStatus = "EXPIRED";
+    } else {
+      order.paymentStatus = "failed";
+      order.paymentLifecycleStatus = "DECLINED";
+    }
+
+    const paymentTx = db.payments.find(
+      (p) => p.orderId === order.id || p.reference === order.paymentTransactionRef,
+    );
+    if (paymentTx) {
+      const prevState = paymentTx.status;
+      const targetState: PaymentLifecycleStatus = order.paymentLifecycleStatus;
+      paymentTx.status = targetState;
+      paymentTx.settlementStatus = "NOT_APPLICABLE";
+      paymentTx.errorMessage = input.reason;
+      paymentTx.updatedAt = nowIso;
+      paymentTx.history.push({
+        fromState: prevState,
+        toState: targetState,
+        reason: input.reason,
+        actor: input.actorEmail ?? "Pasarela de Pagos",
+        externalTransactionId: paymentTx.externalTransactionId,
+        timestamp: nowIso,
+      });
+    }
+
+    order.updatedAt = nowIso;
+    order.timeline.push({
+      id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+      type: "ORDER_CANCELLED",
+      title:
+        input.paymentFailureType === "EXPIRED"
+          ? "Transacción expirada y stock liberado"
+          : "Pedido cancelado y stock liberado",
+      description: `Motivo: ${input.reason}`,
+      actor: input.actorEmail ?? "admin@quavite.co",
+      createdAt: nowIso,
+    });
+
+    outbox.emit("inventory.updated", { orderNumber: order.orderNumber, status: "cancelled" });
+    return order;
+  });
+}
+
+/**
+ * Authoritative server-side payment event processor & reconciler.
+ * Supports:
+ *   CREATED -> PENDING -> APPROVED
+ *   CREATED -> PENDING -> DECLINED
+ *   CREATED -> PENDING -> EXPIRED
+ */
+export async function processAuthoritativePaymentTransition(input: {
+  orderId?: string;
+  reference?: string;
+  idempotencyKey: string;
+  externalTransactionId?: string;
+  rawStatus: string;
+  amountInCents?: number | null;
+  currency?: string | null;
+  paymentMethodType?: string;
+  provider?: "WOMPI" | "MERCADO_PAGO";
+  actor?: string;
+  isReconciliation?: boolean;
+}) {
+  const normalizedStatus = normalizeWompiStatus(input.rawStatus);
+
+  // Locate order by orderId or by paymentTransactionRef
+  const targetOrder = commerceDb.read((db) =>
+    db.orders.find(
+      (o) =>
+        (input.orderId && o.id === input.orderId) ||
+        (input.reference && o.paymentTransactionRef === input.reference),
+    ),
+  );
+
+  if (!targetOrder) {
+    throw new Error(
+      `No se encontró ningún pedido asociado a la referencia '${input.reference ?? input.orderId ?? ""}'.`,
+    );
+  }
+
+  // Always validate amount, currency, and reference before any state change
+  const paramCheck = validateAuthoritativeOrderPayment({
+    order: targetOrder,
+    amountInCents: input.amountInCents,
+    currency: input.currency,
+    reference: input.reference,
+  });
+  if (!paramCheck.valid) {
+    throw new Error(paramCheck.error ?? "Parámetros de pago no coinciden con el pedido.");
+  }
+
+  if (normalizedStatus === "APPROVED") {
+    const res = await confirmOrderPayment({
+      orderId: targetOrder.id,
+      idempotencyKey: input.idempotencyKey,
+      externalProviderRef: input.externalTransactionId ?? input.idempotencyKey,
+      amountInCents: input.amountInCents,
+      currency: input.currency,
+      reference: input.reference ?? targetOrder.paymentTransactionRef,
+      actor: input.actor ?? `Webhook ${input.provider ?? "WOMPI"}`,
+    });
+
+    if (input.isReconciliation) {
+      await commerceDb.withTransaction((db) => {
+        const tx = db.payments.find((p) => p.orderId === targetOrder.id);
+        if (tx) {
+          tx.reconciliationAttempts += 1;
+          tx.lastReconciledAt = new Date().toISOString();
+          if (input.paymentMethodType) tx.paymentMethodType = input.paymentMethodType;
+        }
+      });
+    }
+
+    return {
+      order: res.order,
+      duplicateIgnored: res.duplicateIgnored,
+      paymentLifecycleStatus: "APPROVED" as PaymentLifecycleStatus,
+    };
+  }
+
+  if (normalizedStatus === "DECLINED" || normalizedStatus === "EXPIRED") {
+    // Check idempotency key for duplicate DECLINED/EXPIRED events
+    const alreadyProcessed = commerceDb.read((db) =>
+      db.processedIdempotencyKeys.includes(input.idempotencyKey),
+    );
+    if (alreadyProcessed) {
+      return {
+        order: targetOrder,
+        duplicateIgnored: true,
+        paymentLifecycleStatus:
+          targetOrder.paymentLifecycleStatus ?? normalizedStatus,
+      };
+    }
+
+    await commerceDb.withTransaction((db) => {
+      db.processedIdempotencyKeys.push(input.idempotencyKey);
+      const tx = db.payments.find((p) => p.orderId === targetOrder.id);
+      if (tx) {
+        if (input.externalTransactionId) {
+          tx.externalTransactionId = input.externalTransactionId;
+        }
+        if (input.isReconciliation) {
+          tx.reconciliationAttempts += 1;
+          tx.lastReconciledAt = new Date().toISOString();
+        }
+      }
+    });
+
+    const cancelled = await cancelOrderAndReleaseStock({
+      orderId: targetOrder.id,
+      reason:
+        normalizedStatus === "EXPIRED"
+          ? `Transacción expirada en pasarela (${input.rawStatus})`
+          : `Pago rechazado por pasarela (${input.rawStatus})`,
+      actorEmail: input.actor ?? `Webhook ${input.provider ?? "WOMPI"}`,
+      paymentFailureType: normalizedStatus === "EXPIRED" ? "EXPIRED" : "DECLINED",
+    });
+
+    return {
+      order: cancelled,
+      duplicateIgnored: false,
+      paymentLifecycleStatus: normalizedStatus,
+    };
+  }
+
+  // PENDING state: record heartbeat/attempt without deducting or releasing stock
+  const updatedOrder = await commerceDb.withTransaction((db) => {
+    const ord = db.orders.find((o) => o.id === targetOrder.id)!;
+    const tx = db.payments.find((p) => p.orderId === ord.id);
+    const nowIso = new Date().toISOString();
+    if (tx) {
+      if (input.externalTransactionId) {
+        tx.externalTransactionId = input.externalTransactionId;
+      }
+      if (input.isReconciliation) {
+        tx.reconciliationAttempts += 1;
+        tx.lastReconciledAt = nowIso;
+      }
+      tx.updatedAt = nowIso;
+    }
+    return ord;
+  });
+
+  return {
+    order: updatedOrder,
+    duplicateIgnored: false,
+    paymentLifecycleStatus: "PENDING" as PaymentLifecycleStatus,
+  };
+}
+
+/**
+ * Verifies a transaction directly against Wompi's Official REST API (`/v1/transactions/{id}`
+ * or `/v1/transactions?reference={ref}`) and synchronizes the order, payment, and inventory
+ * state atomically.
+ */
+export async function verifyAndSyncTransactionFromWompiApi(input: {
+  wompiTransactionId?: string;
+  reference?: string;
+  orderId?: string;
+  actor?: string;
+}) {
+  const apiResult = input.wompiTransactionId
+    ? await fetchWompiTransactionById(input.wompiTransactionId)
+    : input.reference
+      ? await fetchWompiTransactionsByReference(input.reference)
+      : { ok: false, environment: "SANDBOX" as const, transaction: null, error: "Se requiere wompiTransactionId o reference." };
+
+  if (!apiResult.ok || !apiResult.transaction) {
+    return {
+      ok: false as const,
+      error: apiResult.error ?? "No se pudo verificar la transacción en Wompi API.",
+    };
+  }
+
+  const tx = apiResult.transaction;
+  const result = await processAuthoritativePaymentTransition({
+    orderId: input.orderId,
+    reference: tx.reference,
+    idempotencyKey: `WOMPI-API-${tx.id}:${tx.status}`,
+    externalTransactionId: tx.id,
+    rawStatus: tx.status,
+    amountInCents: tx.amount_in_cents,
+    currency: tx.currency,
+    paymentMethodType: tx.payment_method_type,
+    provider: "WOMPI",
+    actor: input.actor ?? `Verificación Backend Wompi API (${apiResult.environment})`,
+    isReconciliation: true,
+  });
+
+  // Update merchant and finalization metadata from Wompi's API response
+  await commerceDb.withTransaction((db) => {
+    const pRecord = db.payments.find(
+      (p) => p.orderId === result.order.id || p.reference === tx.reference,
+    );
+    if (pRecord) {
+      pRecord.environment = apiResult.environment;
+      if (tx.finalized_at) pRecord.finalizedAt = tx.finalized_at;
+      if (tx.merchant?.id) pRecord.merchantId = String(tx.merchant.id);
+      if (tx.merchant?.legal_name || tx.merchant?.name) {
+        pRecord.merchantLegalName = tx.merchant.legal_name ?? tx.merchant.name ?? null;
+      }
+      if (tx.payment_method_type) {
+        pRecord.paymentMethodType = tx.payment_method_type;
+      }
+    }
+  });
+
+  return {
+    ok: true as const,
+    environment: apiResult.environment,
+    wompiTransaction: tx,
+    order: result.order,
+    paymentLifecycleStatus: result.paymentLifecycleStatus,
+    duplicateIgnored: result.duplicateIgnored,
+  };
+}
+
+/**
+ * Verifies a Mercado Pago payment ID (`payment_id` / `collection_id`) against
+ * `GET https://api.mercadopago.com/v1/payments/{id}` and synchronizes the order.
+ */
+export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
+  mpPaymentId: string;
+  orderNumber?: string;
+}) {
+  const mpRes = await fetchMercadoPagoPaymentById(input.mpPaymentId);
+  if (!mpRes.ok) {
+    return { ok: false as const, error: mpRes.error };
+  }
+
+  const targetOrder = commerceDb.read((db) =>
+    db.orders.find(
+      (o) =>
+        (mpRes.externalReference && o.id === mpRes.externalReference) ||
+        (input.orderNumber && o.orderNumber === input.orderNumber),
+    ),
+  );
+  if (!targetOrder) {
+    return { ok: false as const, error: "Pedido asociado a Mercado Pago no encontrado." };
+  }
+
+  const result = await processAuthoritativePaymentTransition({
+    orderId: targetOrder.id,
+    reference: targetOrder.paymentTransactionRef,
+    idempotencyKey: `MP-API-${mpRes.externalId}:${mpRes.status}`,
+    externalTransactionId: mpRes.externalId ?? input.mpPaymentId,
+    rawStatus: mpRes.status,
+    amountInCents:
+      mpRes.amountCop !== null ? Math.round(mpRes.amountCop * 100) : Math.round(targetOrder.total * 100),
+    currency: mpRes.currency ?? "COP",
+    paymentMethodType: mpRes.paymentMethodType ?? "MERCADO_PAGO",
+    provider: "MERCADO_PAGO",
+    actor: "Verificación Backend Mercado Pago API",
+    isReconciliation: true,
+  });
+
+  return {
+    ok: true as const,
+    order: result.order,
+    paymentLifecycleStatus: result.paymentLifecycleStatus,
+  };
+}
+
+/**
+ * Queries Mercado Pago's `/v1/payments/search?external_reference={orderId}` for any
+ * pending MERCADO_PAGO order and synchronizes approved/rejected payments automatically.
+ */
+export async function syncPendingMercadoPagoOrdersFromApi(): Promise<number> {
+  const mpAccessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
+  if (!mpAccessToken) return 0;
+
+  const pendingMpOrders = commerceDb.read((db) =>
+    db.orders.filter(
+      (o) =>
+        o.paymentProvider === "MERCADO_PAGO" &&
+        o.paymentStatus === "pending" &&
+        o.status !== "cancelled",
+    ),
+  );
+  if (pendingMpOrders.length === 0) return 0;
+
+  let syncedCount = 0;
+  for (const ord of pendingMpOrders) {
+    try {
+      const res = await fetch(
+        `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(ord.id)}&sort=date_created&criteria=desc`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${mpAccessToken}`,
+          },
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) continue;
+      const body = (await res.json()) as {
+        results?: Array<{ id?: number | string; status?: string }>;
+      };
+      const match = body.results?.find((p) => p.status === "approved") ?? body.results?.[0];
+      if (match?.id) {
+        const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+          mpPaymentId: String(match.id),
+          orderNumber: ord.orderNumber,
+        });
+        if (syncRes.ok) syncedCount += 1;
+      }
+    } catch {
+      // Ignore network errors
+    }
+  }
+  return syncedCount;
+}
+
+/**
+ * Records explicit merchant authorization (or revocation) for live real-money Wompi payments,
+ * or marks an approved Wompi transaction as disbursed/settled to the merchant's bank account.
+ */
+export async function setMerchantLivePaymentsAuthorization(input: {
+  authorized: boolean;
+  actorEmail: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const nowIso = new Date().toISOString();
+    db.wompiRuntimeAuth = {
+      livePaymentsExplicitlyAuthorized: input.authorized,
+      authorizedByEmail: input.actorEmail,
+      authorizedAt: nowIso,
+    };
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: "SUPER_ADMIN",
+      action: input.authorized
+        ? "WOMPI_LIVE_PAYMENTS_AUTHORIZED"
+        : "WOMPI_LIVE_PAYMENTS_REVOKED",
+      entityType: "WompiProductionGate",
+      entityId: "wompi-live-gate",
+      summary: input.authorized
+        ? `El comercio autorizó explícitamente la activación de pagos reales en vivo con Wompi Producción (${input.actorEmail}).`
+        : `El comercio revocó/pausó los pagos en vivo con Wompi Producción (${input.actorEmail}).`,
+    });
+
+    return db.wompiRuntimeAuth;
+  });
+}
+
+export async function markPaymentDisbursedToBank(input: {
+  paymentId: string;
+  disbursementReference: string;
+  actorEmail: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const tx = db.payments.find((p) => p.id === input.paymentId);
+    if (!tx) throw new Error("Transacción no encontrada.");
+    if (tx.status !== "APPROVED") {
+      throw new Error("Solo las transacciones en estado APPROVED pueden marcarse como desembolsadas en banco.");
+    }
+
+    const nowIso = new Date().toISOString();
+    tx.settlementStatus = "SETTLED_TO_MERCHANT_BANK";
+    tx.disbursementReference = input.disbursementReference.trim() || `DESEMBOLSO-${Date.now()}`;
+    tx.settledAt = nowIso;
+    tx.updatedAt = nowIso;
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: "SUPER_ADMIN",
+      action: "WOMPI_SETTLEMENT_CONFIRMED",
+      entityType: "PaymentTransaction",
+      entityId: tx.id,
+      summary: `Desembolso bancario Wompi confirmado para ${tx.reference} (${tx.orderNumber}) por $${tx.amountCop.toLocaleString("es-CO")} COP. Ref desembolso: ${tx.disbursementReference}.`,
+    });
+
+    return tx;
+  });
+}
+export async function recordWebhookEventLog(
+  entry: Omit<WebhookEventLog, "id" | "receivedAt">,
+): Promise<WebhookEventLog> {
+  return commerceDb.withTransaction((db) => {
+    const log: WebhookEventLog = {
+      id: `whlog-${crypto.randomUUID().slice(0, 8)}`,
+      receivedAt: new Date().toISOString(),
+      ...entry,
+    };
+    db.webhookEvents.unshift(log);
+    return log;
+  });
+}
+
+/**
+ * Transitions an order's fulfillment status through the complete operational lifecycle:
+ * UNFULFILLED -> PROCESSING -> PACKED -> SHIPPED -> DELIVERED -> CANCELLED | RETURNED
+ */
+export async function updateOrderFulfillmentLifecycle(input: {
+  orderId: string;
+  fulfillmentLifecycleStatus: OrderFulfillmentLifecycleStatus;
+  trackingNumber?: string;
+  carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+  notes?: string;
+  actorEmail: string;
+  actorRole?: UserRole;
+}): Promise<Order> {
+  if (input.fulfillmentLifecycleStatus === "CANCELLED") {
+    return cancelOrderAndReleaseStock({
+      orderId: input.orderId,
+      reason: input.notes ?? "Cancelado durante gestión de cumplimiento",
+      actorEmail: input.actorEmail,
+    });
+  }
+
+  if (input.fulfillmentLifecycleStatus === "SHIPPED") {
+    const hasShipments = commerceDb.read((db) =>
+      db.shipments.some((s) => s.orderId === input.orderId),
+    );
+    if (!hasShipments) {
+      await createShipmentForOrder({
+        orderId: input.orderId,
+        carrierCode: input.carrierCode ?? "COORDINADORA",
+        trackingNumber: input.trackingNumber ?? null,
+        internalNotes: input.notes,
+        actorEmail: input.actorEmail,
+      });
+    }
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Pedido no encontrado.");
+
+    if (
+      (input.fulfillmentLifecycleStatus === "PACKED" ||
+        input.fulfillmentLifecycleStatus === "SHIPPED" ||
+        input.fulfillmentLifecycleStatus === "DELIVERED") &&
+      order.paymentProvider !== "CASH_ON_DELIVERY" &&
+      order.paymentStatus !== "paid" &&
+      order.paymentLifecycleStatus !== "APPROVED"
+    ) {
+      throw new Error(
+        `No se puede avanzar el pedido ${order.orderNumber} a ${input.fulfillmentLifecycleStatus} sin un pago confirmado (APPROVED).`,
+      );
+    }
+
+    // When a Contra Entrega (CASH_ON_DELIVERY) order is delivered, automatically confirm its payment collection!
+    if (
+      input.fulfillmentLifecycleStatus === "DELIVERED" &&
+      order.paymentProvider === "CASH_ON_DELIVERY" &&
+      order.paymentStatus !== "paid"
+    ) {
+      confirmOrderPaymentInternal(db, outbox, {
+        orderId: order.id,
+        idempotencyKey: `COD-COLLECTED-${order.paymentTransactionRef}`,
+        externalProviderRef: `RECAUDO-COD-${order.orderNumber}`,
+        amountInCents: Math.round(order.total * 100),
+        currency: "COP",
+        reference: order.paymentTransactionRef,
+        actor: `Recaudo Contra Entrega (${input.actorEmail})`,
+      });
+    }
+
+    const mapToLegacy: Record<OrderFulfillmentLifecycleStatus, FulfillmentStatus> = {
+      UNFULFILLED: "unfulfilled",
+      PROCESSING: "processing",
+      PACKED: "packed",
+      SHIPPED: "shipped",
+      DELIVERED: "delivered",
+      CANCELLED: "cancelled",
+      RETURNED: "returned",
+    };
+
+    const nowIso = new Date().toISOString();
+    const prevStatus =
+      order.fulfillmentLifecycleStatus ??
+      (order.fulfillmentStatus.toUpperCase() as OrderFulfillmentLifecycleStatus);
+    order.fulfillmentLifecycleStatus = input.fulfillmentLifecycleStatus;
+    order.fulfillmentStatus = mapToLegacy[input.fulfillmentLifecycleStatus];
+
+    if (input.fulfillmentLifecycleStatus === "PROCESSING" || input.fulfillmentLifecycleStatus === "PACKED") {
+      order.status = "processing";
+    } else if (input.fulfillmentLifecycleStatus === "SHIPPED") {
+      order.status = "fulfilled";
+    } else if (input.fulfillmentLifecycleStatus === "DELIVERED") {
+      order.status = "completed";
+      for (const shp of db.shipments) {
+        if (shp.orderId === order.id && shp.status !== "DELIVERED") {
+          shp.status = "DELIVERED";
+          shp.actualDeliveryAt = nowIso;
+          shp.updatedAt = nowIso;
+        }
+      }
+    }
+
+    order.updatedAt = nowIso;
+    order.timeline.push({
+      id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+      type: `FULFILLMENT_${input.fulfillmentLifecycleStatus}`,
+      title: `Estado de cumplimiento: ${input.fulfillmentLifecycleStatus}`,
+      description:
+        input.notes ??
+        `Transición de cumplimiento ${prevStatus} → ${input.fulfillmentLifecycleStatus}.`,
+      actor: input.actorEmail,
+      createdAt: nowIso,
+    });
+
+    outbox.emit("order.fulfillment_updated", {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      fulfillmentStatus: order.fulfillmentStatus,
+      fulfillmentLifecycleStatus: order.fulfillmentLifecycleStatus,
+    });
+
+    outbox.notify({
+      idempotencyKey: `notif-fulfill-${order.orderNumber}-${input.fulfillmentLifecycleStatus}-${Date.now()}`,
+      channel: "EMAIL",
+      recipient: order.customerEmail,
+      eventTrigger: "order.fulfillment_updated",
+      title: `Actualización de tu pedido ${order.orderNumber}: ${input.fulfillmentLifecycleStatus}`,
+      body: `Tu pedido ${order.orderNumber} ha avanzado al estado ${input.fulfillmentLifecycleStatus}.`,
+    });
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole ?? "ADMIN",
+      action: `ORDER_FULFILLMENT_${input.fulfillmentLifecycleStatus}`,
+      entityType: "Order",
+      entityId: order.id,
+      summary: `Pedido ${order.orderNumber} actualizado de ${prevStatus} a ${input.fulfillmentLifecycleStatus}.`,
+    });
+
+    return order;
+  });
+}
+
+function expireStaleReservationsInternal(
+  db: CommerceDatabaseState,
+  outbox: { emit: (event: RealtimeEventName, data: unknown) => void },
+): number {
+  const now = Date.now();
+  let expiredCount = 0;
+
+  for (const res of db.reservations) {
+    if (res.status === "ACTIVE" && Date.parse(res.expiresAt) <= now) {
+      res.status = "EXPIRED";
+      expiredCount += 1;
+
+      const level = db.inventoryLevels.find(
+        (l) => l.variantId === res.variantId && l.warehouseId === res.warehouseId,
+      );
+      if (level && level.reserved >= res.quantity) {
+        const prevOnHand = level.onHand;
+        const prevAvail = level.available;
+        level.reserved -= res.quantity;
+        level.available += res.quantity;
+        recomputeAndValidateInventoryLevel(level);
+
+        appendInventoryMovement(db, {
+          productId: level.productId,
+          variantId: level.variantId,
+          sku: level.sku,
+          warehouseId: level.warehouseId,
+          previousOnHand: prevOnHand,
+          newOnHand: level.onHand,
+          previousAvailable: prevAvail,
+          newAvailable: level.available,
+          quantityDelta: res.quantity,
+          category: "RESERVATION_RELEASE",
+          reason: `Liberación automática por expiración de reserva (${res.id})`,
+          relatedDocumentId: res.orderId,
+          userResponsible: "Sistema (TTL Monitor)",
+        });
+      }
+
+      if (res.orderId) {
+        const ord = db.orders.find((o) => o.id === res.orderId);
+        if (ord && ord.paymentStatus === "pending") {
+          for (const alloc of ord.allocations) {
+            if (alloc.variantId === res.variantId && alloc.status === "RESERVED") {
+              alloc.status = "RELEASED";
+            }
+          }
+        }
+      }
+
+      outbox.emit("inventory.reservation_expired", {
+        reservationId: res.id,
+        sku: res.sku,
+        quantity: res.quantity,
+      });
+    }
+  }
+
+  return expiredCount;
+}
+
+export async function expireStaleReservations() {
+  return commerceDb.withTransaction((db, outbox) => expireStaleReservationsInternal(db, outbox));
+}
+
+/**
+ * 7. SHIPPING, FULFILLMENT & TRACKING ENGINE
+ * Never fabricates carrier tracking numbers or GPS coordinates.
+ */
+export async function createShipmentForOrder(input: {
+  orderId: string;
+  warehouseId?: string;
+  carrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+  carrierService?: string;
+  trackingNumber?: string | null; // Must be supplied by real carrier or admin operator
+  estimatedDeliveryAt?: string | null;
+  shippingCostCop?: number;
+  packageType?: "CAJA_ESTANDAR" | "CAJA_KIT_FAMILIAR" | "SOBRE_RECAMBIO";
+  weightGrams?: number;
+  internalNotes?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Pedido no encontrado.");
+    if (order.status === "cancelled") {
+      throw new Error("No se puede crear un envío para un pedido cancelado.");
+    }
+
+    const whId =
+      input.warehouseId ??
+      order.allocations[0]?.warehouseId ??
+      db.warehouses[0]?.id ??
+      "wh-bog-01";
+    const warehouse = db.warehouses.find((w) => w.id === whId) ?? db.warehouses[0];
+    const carrierInfo = COLOMBIAN_CARRIERS[input.carrierCode];
+
+    // Deduct committed physical stock upon shipment dispatch
+    for (const alloc of order.allocations) {
+      if (alloc.status === "COMMITTED") {
+        const level = db.inventoryLevels.find(
+          (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+        );
+        if (level && level.committed >= alloc.quantity) {
+          const prevOnHand = level.onHand;
+          const prevAvail = level.available;
+          level.committed -= alloc.quantity;
+          alloc.status = "FULFILLED";
+          recomputeAndValidateInventoryLevel(level);
+
+          appendInventoryMovement(db, {
+            productId: level.productId,
+            variantId: level.variantId,
+            sku: level.sku,
+            warehouseId: level.warehouseId,
+            previousOnHand: prevOnHand,
+            newOnHand: level.onHand,
+            previousAvailable: prevAvail,
+            newAvailable: level.available,
+            quantityDelta: -alloc.quantity,
+            category: "FULFILLMENT_DEDUCTION",
+            reason: `Salida física de bodega para envío del pedido ${order.orderNumber}`,
+            relatedDocumentId: order.id,
+            relatedDocumentRef: order.orderNumber,
+            userResponsible: input.actorEmail ?? "bodega@quavite.co",
+          });
+        }
+      }
+    }
+
+    for (const item of order.items) {
+      item.fulfilledQuantity = item.quantity;
+    }
+
+    const shipmentRef = nextSequenceRef(db, "SHP");
+    const shipmentId = `shp-${crypto.randomUUID().slice(0, 8)}`;
+    const cleanTracking = input.trackingNumber?.trim() || null;
+    const trackingUrl = cleanTracking
+      ? carrierInfo.officialTrackingUrl(cleanTracking)
+      : null;
+
+    const now = new Date().toISOString();
+    const initialStatus: ShipmentStatus = cleanTracking
+      ? "SHIPPING_LABEL_CREATED"
+      : "PACKAGE_READY";
+
+    const shipment: Shipment = {
+      id: shipmentId,
+      shipmentReference: shipmentRef,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      warehouseId: warehouse.id,
+      warehouseName: warehouse.name,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      destinationCity: order.shippingAddress.city,
+      destinationDepartment: order.shippingAddress.department,
+      destinationAddress: order.shippingAddress.addressLine1,
+      carrierCode: input.carrierCode,
+      carrierName: carrierInfo.name,
+      carrierService: input.carrierService?.trim() || carrierInfo.serviceDefault,
+      externalCarrierShipmentId: carrierInfo.isApiConfigured ? `API-${shipmentRef}` : null,
+      trackingNumber: cleanTracking,
+      trackingUrl,
+      shippingLabelUrl: `/api/v1/shipments/${shipmentId}/label`,
+      status: initialStatus,
+      dispatchedAt: cleanTracking ? now : null,
+      estimatedDeliveryAt: input.estimatedDeliveryAt ?? null,
+      actualDeliveryAt: null,
+      shippingCost: input.shippingCostCop ?? (order.shippingCost || 12500),
+      declaredValue: order.total,
+      syncStatus: carrierInfo.isApiConfigured ? "ACTIVE_API" : "MANUAL_MODE",
+      lastSyncedAt: now,
+      proofOfDeliveryUrl: null,
+      internalNotes: input.internalNotes ?? null,
+      packages: [
+        {
+          id: `pkg-${crypto.randomUUID().slice(0, 6)}`,
+          packageType: input.packageType ?? "CAJA_ESTANDAR",
+          weightGrams: input.weightGrams ?? 650,
+          dimensionsCm: { length: 20, width: 14, height: 16 },
+          contents: order.items.map((i) => ({
+            sku: i.sku,
+            title: `${i.productTitle} (${i.variantTitle})`,
+            quantity: i.quantity,
+          })),
+        },
+      ],
+      events: [
+        {
+          id: `tr-ev-${crypto.randomUUID().slice(0, 6)}`,
+          externalEventId: `${shipmentRef}-READY`,
+          normalizedStatus: initialStatus,
+          rawCarrierStatus: initialStatus,
+          title: cleanTracking
+            ? `Guía ${carrierInfo.name} #${cleanTracking} registrada`
+            : "Paquete alistado en bodega",
+          description: cleanTracking
+            ? `Despacho preparado desde ${warehouse.name} con transportadora ${carrierInfo.name}.`
+            : `Paquete empacado en ${warehouse.name}, pendiente asignación de número de guía de transportadora.`,
+          locationCity: warehouse.city,
+          occurredAt: now,
+          recordedAt: now,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    db.shipments.unshift(shipment);
+    order.shipmentIds.push(shipment.id);
+    order.fulfillmentStatus = "fulfilled";
+    order.fulfillmentLifecycleStatus = "SHIPPED";
+    order.status = "fulfilled";
+    order.updatedAt = now;
+
+    order.timeline.push({
+      id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+      type: "SHIPMENT_CREATED",
+      title: `Envío ${shipmentRef} generado (${carrierInfo.name})`,
+      description: cleanTracking
+        ? `Guía oficial #${cleanTracking} asignada.`
+        : `Alistamiento completado en ${warehouse.name}.`,
+      actor: input.actorEmail ?? "bodega@quavite.co",
+      createdAt: now,
+    });
+
+    outbox.emit("shipment.created", {
+      shipmentId: shipment.id,
+      shipmentReference: shipment.shipmentReference,
+      orderNumber: order.orderNumber,
+      trackingNumber: shipment.trackingNumber,
+    });
+    outbox.emit("order.fulfillment_updated", {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      fulfillmentStatus: order.fulfillmentStatus,
+    });
+
+    if (cleanTracking) {
+      outbox.notify({
+        idempotencyKey: `notif-shp-${shipment.shipmentReference}`,
+        recipient: order.customerEmail,
+        eventTrigger: "shipment.created",
+        title: `Tu pedido ${order.orderNumber} va en camino (${carrierInfo.name})`,
+        body: `Guía de rastreo #${cleanTracking}. Sigue tu envío en tiempo real en /rastrear.`,
+      });
+    }
+
+    return shipment;
+  });
+}
+
+/**
+ * Registers an authentic carrier or operational tracking event on a shipment.
+ * Protects against duplicate events (`externalEventId`) and handles out-of-order
+ * timestamps by sorting the timeline chronologically and only advancing current
+ * shipment status to the latest chronological event.
+ */
+export async function registerShipmentTrackingEvent(input: {
+  shipmentId: string;
+  externalEventId?: string;
+  rawCarrierStatus: string;
+  normalizedStatus?: ShipmentStatus;
+  title: string;
+  description: string;
+  locationCity?: string | null;
+  occurredAt?: string;
+  trackingNumber?: string;
+  estimatedDeliveryAt?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const shipment = db.shipments.find((s) => s.id === input.shipmentId);
+    if (!shipment) throw new Error("Envío no encontrado.");
+
+    if (input.trackingNumber !== undefined && input.trackingNumber.trim()) {
+      shipment.trackingNumber = input.trackingNumber.trim();
+      const carrierInfo = COLOMBIAN_CARRIERS[shipment.carrierCode];
+      shipment.trackingUrl = carrierInfo.officialTrackingUrl(shipment.trackingNumber);
+    }
+
+    if (input.estimatedDeliveryAt !== undefined) {
+      shipment.estimatedDeliveryAt = input.estimatedDeliveryAt || null;
+    }
+
+    const occurredAt = input.occurredAt ?? new Date().toISOString();
+    const normalized =
+      input.normalizedStatus ?? normalizeCarrierStatus(input.rawCarrierStatus);
+    const extId =
+      input.externalEventId ??
+      `${shipment.shipmentReference}-${normalized}-${occurredAt}`;
+
+    // Duplicate event protection
+    if (shipment.events.some((e) => e.externalEventId === extId)) {
+      return { shipment, duplicateIgnored: true };
+    }
+
+    shipment.events.push({
+      id: `tr-ev-${crypto.randomUUID().slice(0, 6)}`,
+      externalEventId: extId,
+      normalizedStatus: normalized,
+      rawCarrierStatus: input.rawCarrierStatus,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      locationCity: input.locationCity ?? null,
+      occurredAt,
+      recordedAt: new Date().toISOString(),
+    });
+
+    // Out-of-order protection: keep the initial creation event at index 0, and sort all
+    // subsequent carrier tracking events chronologically by occurredAt
+    const [initialCreationEvent, ...carrierEvents] = shipment.events;
+    carrierEvents.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
+    shipment.events = initialCreationEvent
+      ? [initialCreationEvent, ...carrierEvents]
+      : carrierEvents;
+
+    const latestEvent = shipment.events[shipment.events.length - 1];
+    if (latestEvent) {
+      shipment.status = latestEvent.normalizedStatus;
+      if (latestEvent.normalizedStatus === "DELIVERED" && !shipment.actualDeliveryAt) {
+        shipment.actualDeliveryAt = latestEvent.occurredAt;
+      }
+    }
+
+    shipment.lastSyncedAt = new Date().toISOString();
+    shipment.updatedAt = new Date().toISOString();
+
+    const order = db.orders.find((o) => o.id === shipment.orderId);
+    if (order && shipment.status === "DELIVERED") {
+      if (order.paymentProvider === "CASH_ON_DELIVERY" && order.paymentStatus !== "paid") {
+        confirmOrderPaymentInternal(db, outbox, {
+          orderId: order.id,
+          idempotencyKey: `COD-DELIVERED-${order.paymentTransactionRef}`,
+          externalProviderRef: `RECAUDO-${shipment.carrierCode}-${shipment.trackingNumber ?? shipment.shipmentReference}`,
+          amountInCents: Math.round(order.total * 100),
+          currency: "COP",
+          reference: order.paymentTransactionRef,
+          actor: `Recaudo Transportadora ${shipment.carrierName}`,
+        });
+      }
+      order.status = "completed";
+      order.fulfillmentStatus = "delivered";
+      order.fulfillmentLifecycleStatus = "DELIVERED";
+      order.updatedAt = new Date().toISOString();
+    }
+
+    if (shipment.status === "DELIVERED") {
+      outbox.emit("shipment.delivered", {
+        shipmentReference: shipment.shipmentReference,
+        orderNumber: shipment.orderNumber,
+      });
+    } else if (
+      shipment.status === "DELIVERY_EXCEPTION" ||
+      shipment.status === "DELAYED" ||
+      shipment.status === "INCORRECT_ADDRESS" ||
+      shipment.status === "FAILED_DELIVERY_ATTEMPT"
+    ) {
+      outbox.emit("shipment.exception", {
+        shipmentReference: shipment.shipmentReference,
+        status: shipment.status,
+        title: input.title,
+      });
+      outbox.notify({
+        idempotencyKey: `exc-${extId}`,
+        recipient: "logistica@quavite.co",
+        eventTrigger: "shipment.exception",
+        title: `Novedad Logística en ${shipment.shipmentReference}`,
+        body: `${input.title}: ${input.description} (Pedido ${shipment.orderNumber}).`,
+      });
+    } else {
+      outbox.emit("shipment.tracking_updated", {
+        shipmentReference: shipment.shipmentReference,
+        status: shipment.status,
+      });
+    }
+
+    return { shipment, duplicateIgnored: false };
+  });
+}
+
+/**
+ * 8. SECURE PUBLIC TRACKING LOOKUP (/rastrear)
+ * Never exposes private customer data based solely on a predictable order number.
+ * Requires either:
+ *   - Valid cryptographic signed `token`
+ *   - Or matching customer email / last 4+ digits of phone number
+ */
+export function lookupPublicOrderTracking(input: {
+  orderNumberOrGuide: string;
+  verification?: string; // email, phone, or signed token
+  token?: string;
+}) {
+  return commerceDb.read((db) => {
+    const q = input.orderNumberOrGuide.trim().toUpperCase();
+    if (!q) {
+      return { ok: false as const, error: "Ingresa tu número de pedido (ej. ORD-2026-000001) o número de guía." };
+    }
+
+    const shipmentByGuide = db.shipments.find(
+      (s) =>
+        s.trackingNumber?.toUpperCase() === q ||
+        s.shipmentReference.toUpperCase() === q,
+    );
+
+    const order =
+      db.orders.find((o) => o.orderNumber.toUpperCase() === q) ??
+      (shipmentByGuide
+        ? db.orders.find((o) => o.id === shipmentByGuide.orderId)
+        : undefined);
+
+    if (!order) {
+      return {
+        ok: false as const,
+        error: "No encontramos un pedido con esa referencia. Verifica el número e intenta nuevamente.",
+      };
+    }
+
+    const providedToken = (input.token ?? "").trim();
+    const verif = (input.verification ?? "").trim().toLowerCase();
+
+    const tokenValid =
+      providedToken.length > 0 &&
+      (providedToken === order.trackingToken ||
+        verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken));
+
+    const emailMatch = verif.length > 3 && order.customerEmail.toLowerCase() === verif;
+    const cleanPhoneOrder = order.customerPhone.replace(/\D+/g, "");
+    const cleanPhoneInput = verif.replace(/\D+/g, "");
+    const phoneMatch =
+      cleanPhoneInput.length >= 6 && cleanPhoneOrder.endsWith(cleanPhoneInput);
+
+    if (!tokenValid && !emailMatch && !phoneMatch) {
+      return {
+        ok: false as const,
+        error:
+          "Por seguridad y protección de tus datos personales, ingresa el correo electrónico o teléfono registrado en tu compra (o utiliza el enlace seguro enviado a tu correo).",
+      };
+    }
+
+    const orderShipments = db.shipments.filter((s) => s.orderId === order.id);
+
+    // Mask sensitive address details while keeping city, department and masked recipient name
+    return {
+      ok: true as const,
+      tracking: {
+        orderNumber: order.orderNumber,
+        orderStatus: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentProvider: order.paymentProvider,
+        fulfillmentStatus: order.fulfillmentStatus,
+        createdAt: order.createdAt,
+        customerFirstName: order.customerName.split(" ")[0] ?? "Cliente",
+        destinationCity: order.shippingAddress.city,
+        destinationDepartment: order.shippingAddress.department,
+        maskedAddress: `${order.shippingAddress.addressLine1.slice(0, 14)}••• (${order.shippingAddress.neighborhood ?? order.shippingAddress.city})`,
+        totalCop: order.total,
+        items: order.items.map((i) => ({
+          sku: i.sku,
+          title: i.productTitle,
+          variantTitle: i.variantTitle,
+          quantity: i.quantity,
+          imageUrl: i.imageUrl,
+        })),
+        shipments: orderShipments.map((s) => ({
+          shipmentReference: s.shipmentReference,
+          carrierCode: s.carrierCode,
+          carrierName: s.carrierName,
+          carrierService: s.carrierService,
+          trackingNumber: s.trackingNumber,
+          trackingUrl: s.trackingUrl,
+          status: s.status,
+          dispatchedAt: s.dispatchedAt,
+          estimatedDeliveryAt: s.estimatedDeliveryAt,
+          actualDeliveryAt: s.actualDeliveryAt,
+          lastSyncedAt: s.lastSyncedAt,
+          syncStatus: s.syncStatus,
+          packages: s.packages,
+          events: s.events,
+        })),
+      },
+    };
+  });
+}
+
+/**
+ * 9. RETURNS (RMA), INSPECTION & SAFE RESTOCKING
+ * Never automatically returns damaged or used water filter cartridges to available stock.
+ */
+export async function createReturnRequest(input: {
+  orderId: string;
+  orderItemId: string;
+  quantityRequested: number;
+  reason: string;
+  customerComments?: string;
+  resolutionType: "REFUND" | "PARTIAL_REFUND" | "EXCHANGE";
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) throw new Error("Pedido no encontrado.");
+
+    const item = order.items.find((i) => i.id === input.orderItemId) ?? order.items[0];
+    if (!item) throw new Error("Artículo del pedido no encontrado.");
+
+    if (input.quantityRequested <= 0 || input.quantityRequested > item.quantity - item.returnedQuantity) {
+      throw new Error("Cantidad solicitada para devolución inválida.");
+    }
+
+    const rmaRef = nextSequenceRef(db, "RMA");
+    const rma: ReturnRequest = {
+      id: `rma-${crypto.randomUUID().slice(0, 8)}`,
+      rmaReference: rmaRef,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerId: order.customerId,
+      customerName: order.customerName,
+      customerEmail: order.customerEmail,
+      status: "requested",
+      reason: input.reason.trim(),
+      customerComments: input.customerComments?.trim() ?? null,
+      rejectionReason: null,
+      inspectionNotes: null,
+      resolutionType: input.resolutionType,
+      returnCarrier: null,
+      returnTrackingNumber: null,
+      refundAmountCop: item.unitPriceSnapshot * input.quantityRequested,
+      items: [
+        {
+          id: `rmai-${crypto.randomUUID().slice(0, 6)}`,
+          orderItemId: item.id,
+          variantId: item.variantId,
+          sku: item.sku,
+          productTitle: item.productTitle,
+          quantityRequested: input.quantityRequested,
+          quantityApproved: input.quantityRequested,
+          unitPrice: item.unitPriceSnapshot,
+          condition: "PENDING_INSPECTION",
+          restockDecision: "PENDING",
+          targetWarehouseId: "wh-bog-01",
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.returns.unshift(rma);
+    order.returnIds.push(rma.id);
+
+    outbox.audit({
+      actorEmail: order.customerEmail,
+      actorRole: "SUPPORT",
+      action: "RETURN_REQUESTED",
+      entityType: "ReturnRequest",
+      entityId: rma.id,
+      summary: `Solicitud de devolución ${rmaRef} creada para el pedido ${order.orderNumber}.`,
+    });
+
+    return rma;
+  });
+}
+
+export async function processReturnInspection(input: {
+  returnId: string;
+  decision: "APPROVE_AND_COMPLETE" | "REJECT";
+  condition: "SEALED_NEW" | "OPEN_BOX" | "DAMAGED" | "USED_CARTRIDGE";
+  restockDecision: "RESTOCK_AVAILABLE" | "QUARANTINE_DAMAGED" | "DO_NOT_RESTOCK";
+  warehouseId?: string;
+  refundAmountCop?: number;
+  inspectionNotes?: string;
+  actorEmail?: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const rma = db.returns.find((r) => r.id === input.returnId);
+    if (!rma) throw new Error("Devolución RMA no encontrada.");
+    if (rma.status === "completed" || rma.status === "rejected") {
+      throw new Error(`El RMA ${rma.rmaReference} ya fue finalizado.`);
+    }
+
+    const rmaItem = rma.items[0];
+    if (!rmaItem) throw new Error("El RMA no tiene artículos.");
+
+    if (input.decision === "REJECT") {
+      rma.status = "rejected";
+      rma.rejectionReason = input.inspectionNotes ?? "No cumple política sanitaria de sellos intactos.";
+      rma.updatedAt = new Date().toISOString();
+      return rma;
+    }
+
+    // Hygiene & Quality Rule: Damaged or Used filtration cartridges can NEVER be restocked as AVAILABLE!
+    if (
+      (input.condition === "DAMAGED" || input.condition === "USED_CARTRIDGE") &&
+      input.restockDecision === "RESTOCK_AVAILABLE"
+    ) {
+      throw new Error(
+        "Política de Calidad e Higiene Quavite: Un producto dañado o cartucho usado NUNCA puede reintegrarse al stock disponible para la venta.",
+      );
+    }
+
+    const targetWh = input.warehouseId ?? rmaItem.targetWarehouseId ?? "wh-bog-01";
+    const components = expandVariantToPhysicalComponents(
+      db,
+      rmaItem.variantId,
+      rmaItem.quantityApproved,
+    );
+
+    for (const comp of components) {
+      const level = db.inventoryLevels.find(
+        (l) => l.variantId === comp.variantId && l.warehouseId === targetWh,
+      );
+      if (!level) continue;
+
+      const prevOnHand = level.onHand;
+      const prevAvail = level.available;
+
+      if (input.restockDecision === "RESTOCK_AVAILABLE" && input.condition === "SEALED_NEW") {
+        level.available += comp.quantityRequired;
+        recomputeAndValidateInventoryLevel(level);
+
+        appendInventoryMovement(db, {
+          productId: level.productId,
+          variantId: level.variantId,
+          sku: level.sku,
+          warehouseId: targetWh,
+          previousOnHand: prevOnHand,
+          newOnHand: level.onHand,
+          previousAvailable: prevAvail,
+          newAvailable: level.available,
+          quantityDelta: comp.quantityRequired,
+          category: "RETURN_RESTOCK",
+          reason: `Reintegro a stock disponible tras inspección sanitaria aprobada (${rma.rmaReference})`,
+          relatedDocumentId: rma.id,
+          relatedDocumentRef: rma.rmaReference,
+          userResponsible: input.actorEmail ?? "calidad@quavite.co",
+        });
+      } else if (input.restockDecision === "QUARANTINE_DAMAGED") {
+        level.damaged += comp.quantityRequired;
+        recomputeAndValidateInventoryLevel(level);
+
+        appendInventoryMovement(db, {
+          productId: level.productId,
+          variantId: level.variantId,
+          sku: level.sku,
+          warehouseId: targetWh,
+          previousOnHand: prevOnHand,
+          newOnHand: level.onHand,
+          previousAvailable: prevAvail,
+          newAvailable: level.available,
+          quantityDelta: comp.quantityRequired,
+          category: "RETURN_DAMAGED",
+          reason: `Ingreso a cuarentena/dañados por devolución ${rma.rmaReference} (${input.condition})`,
+          relatedDocumentId: rma.id,
+          relatedDocumentRef: rma.rmaReference,
+          userResponsible: input.actorEmail ?? "calidad@quavite.co",
+        });
+      }
+    }
+
+    rmaItem.condition = input.condition;
+    rmaItem.restockDecision = input.restockDecision;
+    rma.inspectionNotes = input.inspectionNotes ?? "Inspección técnica completada.";
+    if (input.refundAmountCop !== undefined) {
+      rma.refundAmountCop = input.refundAmountCop;
+    }
+    rma.status = "completed";
+    rma.updatedAt = new Date().toISOString();
+
+    const order = db.orders.find((o) => o.id === rma.orderId);
+    if (order) {
+      const ordItem = order.items.find((i) => i.id === rmaItem.orderItemId);
+      if (ordItem) {
+        ordItem.returnedQuantity += rmaItem.quantityApproved;
+      }
+      if (rma.refundAmountCop > 0) {
+        order.paymentStatus =
+          rma.refundAmountCop >= order.total ? "refunded" : "partially_refunded";
+        order.paymentLifecycleStatus =
+          rma.refundAmountCop >= order.total ? "REFUNDED" : "PARTIALLY_REFUNDED";
+        order.fulfillmentLifecycleStatus = "RETURNED";
+      }
+      order.timeline.push({
+        id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+        type: "RETURN_COMPLETED",
+        title: `Devolución ${rma.rmaReference} completada`,
+        description: `Condición: ${input.condition} · Decisión stock: ${input.restockDecision} · Reembolso: $${rma.refundAmountCop.toLocaleString("es-CO")} COP.`,
+        actor: input.actorEmail ?? "calidad@quavite.co",
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    outbox.emit("inventory.updated", { rmaReference: rma.rmaReference });
+    return rma;
+  });
+}
+
+/**
+ * 10. ENTERPRISE ANALYTICS ENGINE (100% REAL CALCULATED DATA)
+ */
+export function computeEnterpriseAnalytics(db: CommerceDatabaseState) {
+  const validOrders = db.orders.filter((o) => o.status !== "cancelled");
+  const paidOrders = validOrders.filter(
+    (o) =>
+      o.paymentStatus === "paid" ||
+      o.paymentStatus === "partially_refunded" ||
+      o.paymentLifecycleStatus === "APPROVED",
+  );
+
+  // Only count verified (APPROVED / paid) orders in sales revenue and units sold
+  const grossSalesCop = paidOrders.reduce((sum, o) => sum + o.subtotal, 0);
+  const totalDiscountsCop = paidOrders.reduce((sum, o) => sum + o.discountTotal, 0);
+  const totalRefundsCop = db.returns
+    .filter((r) => r.status === "completed")
+    .reduce((sum, r) => sum + r.refundAmountCop, 0);
+
+  const netSalesCop = Math.max(0, grossSalesCop - totalDiscountsCop - totalRefundsCop);
+  const shippingRevenueCop = paidOrders.reduce((sum, o) => sum + o.shippingCost, 0);
+  const totalCogsCop = paidOrders.reduce(
+    (sum, o) =>
+      sum + o.items.reduce((s, item) => s + item.unitCostSnapshot * item.quantity, 0),
+    0,
+  );
+
+  const grossProfitCop = netSalesCop - totalCogsCop;
+  const grossMarginPercent =
+    netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
+  const averageOrderValueCop =
+    paidOrders.length > 0 ? Math.round(netSalesCop / paidOrders.length) : 0;
+  const totalUnitsSold = paidOrders.reduce(
+    (sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0),
+    0,
+  );
+
+  // Inventory valuation
+  const inventoryValuationCostCop = db.inventoryLevels.reduce(
+    (sum, l) => sum + l.onHand * l.unitCost,
+    0,
+  );
+  const totalOnHandUnits = db.inventoryLevels.reduce((sum, l) => sum + l.onHand, 0);
+  const totalAvailableUnits = db.inventoryLevels.reduce((sum, l) => sum + l.available, 0);
+  const totalCommittedUnits = db.inventoryLevels.reduce((sum, l) => sum + l.committed, 0);
+  const totalUnavailableUnits = db.inventoryLevels.reduce((sum, l) => sum + l.unavailable, 0);
+  const totalIncomingUnits = db.inventoryLevels.reduce((sum, l) => sum + l.incoming, 0);
+
+  const lowStockLevels = db.inventoryLevels.filter(
+    (l) => l.available > 0 && l.available <= l.reorderPoint,
+  );
+  const outOfStockLevels = db.inventoryLevels.filter((l) => l.available === 0);
+
+  // Sales by SKU & ABC classification
+  const skuMap = new Map<
+    string,
+    { sku: string; title: string; unitsSold: number; revenueCop: number; costCop: number }
+  >();
+  for (const ord of paidOrders) {
+    for (const item of ord.items) {
+      const existing = skuMap.get(item.sku) ?? {
+        sku: item.sku,
+        title: `${item.productTitle} — ${item.variantTitle}`,
+        unitsSold: 0,
+        revenueCop: 0,
+        costCop: 0,
+      };
+      existing.unitsSold += item.quantity;
+      existing.revenueCop += item.lineTotal;
+      existing.costCop += item.unitCostSnapshot * item.quantity;
+      skuMap.set(item.sku, existing);
+    }
+  }
+
+  const salesBySku = [...skuMap.values()]
+    .sort((a, b) => b.revenueCop - a.revenueCop)
+    .map((item, idx) => ({
+      ...item,
+      profitCop: item.revenueCop - item.costCop,
+      abcClass: idx === 0 ? ("A" as const) : idx === 1 ? ("B" as const) : ("C" as const),
+    }));
+
+  // Stock by warehouse
+  const stockByWarehouse = db.warehouses.map((wh) => {
+    const levels = db.inventoryLevels.filter((l) => l.warehouseId === wh.id);
+    return {
+      warehouseId: wh.id,
+      code: wh.code,
+      name: wh.name,
+      city: wh.city,
+      onHand: levels.reduce((s, l) => s + l.onHand, 0),
+      available: levels.reduce((s, l) => s + l.available, 0),
+      committed: levels.reduce((s, l) => s + l.committed, 0),
+      unavailable: levels.reduce((s, l) => s + l.unavailable, 0),
+      incoming: levels.reduce((s, l) => s + l.incoming, 0),
+      valuationCop: levels.reduce((s, l) => s + l.onHand * l.unitCost, 0),
+    };
+  });
+
+  // Carrier performance
+  const carrierStats = Object.values(COLOMBIAN_CARRIERS).map((c) => {
+    const list = db.shipments.filter((s) => s.carrierCode === c.code);
+    return {
+      carrierCode: c.code,
+      carrierName: c.name,
+      totalShipments: list.length,
+      inTransit: list.filter((s) => s.status === "IN_TRANSIT" || s.status === "OUT_FOR_DELIVERY")
+        .length,
+      delivered: list.filter((s) => s.status === "DELIVERED").length,
+      exceptions: list.filter(
+        (s) =>
+          s.status === "DELAYED" ||
+          s.status === "DELIVERY_EXCEPTION" ||
+          s.status === "INCORRECT_ADDRESS",
+      ).length,
+      averageCostCop:
+        list.length > 0
+          ? Math.round(list.reduce((s, x) => s + x.shippingCost, 0) / list.length)
+          : 0,
+    };
+  });
+
+  const repeatCustomersCount = db.customers.filter((c) => c.totalOrders > 1).length;
+  const abandonedCartAnalytics = computeAbandonedCartAnalytics(db);
+
+  const paymentsList = db.payments ?? [];
+  const webhookEventsList = db.webhookEvents ?? [];
+  const paymentStats = {
+    totalTransactions: paymentsList.length,
+    approvedCount: paymentsList.filter((p) => p.status === "APPROVED").length,
+    pendingCount: paymentsList.filter((p) => p.status === "PENDING" || p.status === "CREATED")
+      .length,
+    declinedCount: paymentsList.filter((p) => p.status === "DECLINED").length,
+    expiredCount: paymentsList.filter((p) => p.status === "EXPIRED").length,
+    refundedCount: paymentsList.filter(
+      (p) => p.status === "REFUNDED" || p.status === "PARTIALLY_REFUNDED",
+    ).length,
+    failedWebhooksCount: webhookEventsList.filter((w) => !w.signatureValid || !w.processed).length,
+  };
+
+  return {
+    grossSalesCop,
+    netSalesCop,
+    totalDiscountsCop,
+    totalRefundsCop,
+    shippingRevenueCop,
+    totalCogsCop,
+    grossProfitCop,
+    grossMarginPercent,
+    totalOrders: db.orders.length,
+    paidOrdersCount: paidOrders.length,
+    pendingOrdersCount: db.orders.filter(
+      (o) => o.status === "pending_payment" || o.status === "paid" || o.status === "processing",
+    ).length,
+    cancelledOrdersCount: db.orders.filter((o) => o.status === "cancelled").length,
+    failedPaymentsCount: paymentStats.declinedCount + paymentStats.expiredCount,
+    averageOrderValueCop,
+    totalUnitsSold,
+    inventoryValuationCostCop,
+    totalOnHandUnits,
+    totalAvailableUnits,
+    totalCommittedUnits,
+    totalUnavailableUnits,
+    totalIncomingUnits,
+    lowStockCount: lowStockLevels.length,
+    outOfStockCount: outOfStockLevels.length,
+    totalCustomers: db.customers.length,
+    repeatCustomersCount,
+    salesBySku,
+    stockByWarehouse,
+    carrierStats,
+    paymentStats,
+    abandonedCartAnalytics,
+  };
+}
+
+/**
+ * 11. FULL CRUD OPERATIONS WITH IMMUTABLE AUDIT LOGGING
+ */
+
+export async function updateCatalogProductAndVariant(input: {
+  productId: string;
+  variantId?: string;
+  title?: string;
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  sellingPrice?: number;
+  purchaseCost?: number;
+  compareAtPrice?: number | null;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const product = db.products.find((p) => p.id === input.productId);
+    if (!product) throw new Error("Producto no encontrado.");
+
+    const changes: string[] = [];
+    if (input.title && input.title.trim() !== product.title) {
+      changes.push(`Título: "${product.title}" → "${input.title.trim()}"`);
+      product.title = input.title.trim();
+    }
+    if (input.status && input.status !== product.status) {
+      changes.push(`Estado: ${product.status} → ${input.status}`);
+      product.status = input.status;
+    }
+
+    const variant = input.variantId
+      ? product.variants.find((v) => v.id === input.variantId)
+      : product.variants[0];
+
+    if (variant) {
+      if (input.sellingPrice !== undefined && input.sellingPrice > 0) {
+        changes.push(
+          `Precio (${variant.sku}): $${variant.sellingPrice.toLocaleString("es-CO")} → $${input.sellingPrice.toLocaleString("es-CO")} COP`,
+        );
+        variant.sellingPrice = input.sellingPrice;
+      }
+      if (input.purchaseCost !== undefined && input.purchaseCost >= 0) {
+        changes.push(
+          `Costo (${variant.sku}): $${variant.purchaseCost.toLocaleString("es-CO")} → $${input.purchaseCost.toLocaleString("es-CO")} COP`,
+        );
+        variant.purchaseCost = input.purchaseCost;
+      }
+      if (input.compareAtPrice !== undefined) {
+        variant.compareAtPrice = input.compareAtPrice;
+      }
+      variant.profitMarginPercent =
+        variant.sellingPrice > 0
+          ? Number(
+              (((variant.sellingPrice - variant.purchaseCost) / variant.sellingPrice) * 100).toFixed(
+                2,
+              ),
+            )
+          : 0;
+    }
+
+    product.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "PRODUCT_UPDATED",
+      entityType: "Product",
+      entityId: product.id,
+      summary: `Producto ${product.reference} actualizado. ${changes.join(" · ") || "Sin cambios estructurales"}`,
+    });
+    outbox.emit("inventory.updated", { productId: product.id });
+
+    return product;
+  });
+}
+
+export async function deleteCatalogProduct(input: {
+  productId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const idx = db.products.findIndex((p) => p.id === input.productId);
+    if (idx === -1) throw new Error("Producto no encontrado.");
+    const prod = db.products[idx];
+
+    const variantIds = prod.variants.map((v) => v.id);
+    const hasCommitted = db.inventoryLevels.some(
+      (l) => variantIds.includes(l.variantId) && (l.committed > 0 || l.reserved > 0),
+    );
+    if (hasCommitted) {
+      throw new Error(
+        `No se puede eliminar ${prod.reference} porque tiene unidades reservadas o comprometidas en pedidos activos. Archívalo en su lugar.`,
+      );
+    }
+
+    db.products.splice(idx, 1);
+    db.inventoryLevels = db.inventoryLevels.filter((l) => !variantIds.includes(l.variantId));
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "PRODUCT_DELETED",
+      entityType: "Product",
+      entityId: prod.id,
+      summary: `Producto ${prod.reference} (${prod.title}) y sus niveles de stock fueron eliminados del catálogo.`,
+    });
+    outbox.emit("inventory.updated", { deletedProductId: prod.id });
+
+    return { deletedId: prod.id, reference: prod.reference };
+  });
+}
+
+export async function createWarehouseRecord(input: {
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  department: string;
+  priority: number;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanCode = input.code.trim().toUpperCase();
+    if (!cleanCode) throw new Error("El código de bodega es obligatorio (ej. BAQ-01).");
+    if (db.warehouses.some((w) => w.code.toUpperCase() === cleanCode)) {
+      throw new Error(`Ya existe una bodega con el código ${cleanCode}.`);
+    }
+
+    const now = new Date().toISOString();
+    const wh = {
+      id: `wh-${cleanCode.toLowerCase()}`,
+      code: cleanCode,
+      name: input.name.trim(),
+      address: input.address.trim(),
+      city: input.city.trim(),
+      department: input.department.trim(),
+      country: "Colombia",
+      status: "ACTIVE" as const,
+      priority: Math.max(1, input.priority),
+      storageLocations: ["A-01-01", "A-01-02"],
+      fulfillmentCapabilities: ["PICK_PACK", "NATIONAL_DISPATCH"],
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.warehouses.push(wh);
+
+    // Initialize 0-stock InventoryLevel records for physical variants in this new warehouse
+    for (const prod of db.products) {
+      for (const v of prod.variants) {
+        const isBundle = prod.bundleComponents.some((b) => b.bundleVariantId === v.id);
+        if (isBundle) continue;
+        db.inventoryLevels.push({
+          id: `inv-${wh.id}-${v.id}`,
+          variantId: v.id,
+          productId: prod.id,
+          sku: v.sku,
+          warehouseId: wh.id,
+          locationCode: "A-01-01",
+          onHand: 0,
+          available: 0,
+          committed: 0,
+          unavailable: 0,
+          reserved: 0,
+          damaged: 0,
+          qualityControl: 0,
+          safetyStock: 0,
+          incoming: 0,
+          reorderPoint: 10,
+          reorderQuantity: 25,
+          unitCost: v.purchaseCost,
+          updatedAt: now,
+        });
+      }
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "WAREHOUSE_CREATED",
+      entityType: "Warehouse",
+      entityId: wh.id,
+      summary: `Bodega [${wh.code}] ${wh.name} (${wh.city}) creada con prioridad #${wh.priority}.`,
+    });
+
+    return wh;
+  });
+}
+
+export async function deleteWarehouseRecord(input: {
+  warehouseId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const wh = db.warehouses.find((w) => w.id === input.warehouseId);
+    if (!wh) throw new Error("Bodega no encontrada.");
+
+    const hasStock = db.inventoryLevels.some(
+      (l) => l.warehouseId === wh.id && (l.onHand > 0 || l.incoming > 0),
+    );
+    if (hasStock) {
+      throw new Error(
+        `No se puede eliminar la bodega ${wh.code} porque aún tiene inventario físico o entrante. Transfiere o ajusta a 0 el stock primero.`,
+      );
+    }
+
+    db.warehouses = db.warehouses.filter((w) => w.id !== wh.id);
+    db.inventoryLevels = db.inventoryLevels.filter((l) => l.warehouseId !== wh.id);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "WAREHOUSE_DELETED",
+      entityType: "Warehouse",
+      entityId: wh.id,
+      summary: `Bodega [${wh.code}] ${wh.name} eliminada del sistema.`,
+    });
+
+    return { deletedId: wh.id };
+  });
+}
+
+export async function createSupplierRecord(input: {
+  code: string;
+  companyName: string;
+  contactPerson: string;
+  email: string;
+  telephone: string;
+  city: string;
+  country: string;
+  leadTimeDays: number;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanCode = input.code.trim().toUpperCase();
+    if (db.suppliers.some((s) => s.code.toUpperCase() === cleanCode)) {
+      throw new Error(`El proveedor con código ${cleanCode} ya existe.`);
+    }
+
+    const sup = {
+      id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+      code: cleanCode,
+      companyName: input.companyName.trim(),
+      contactPerson: input.contactPerson.trim(),
+      email: input.email.trim(),
+      telephone: input.telephone.trim(),
+      address: input.city.trim(),
+      city: input.city.trim(),
+      country: input.country.trim() || "Colombia",
+      currency: "COP",
+      leadTimeDays: Math.max(1, input.leadTimeDays),
+      purchaseConditions: "Condiciones comerciales estándar Quavite.",
+      status: "ACTIVE" as const,
+      createdAt: new Date().toISOString(),
+    };
+    db.suppliers.unshift(sup);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "SUPPLIER_CREATED",
+      entityType: "Supplier",
+      entityId: sup.id,
+      summary: `Proveedor [${sup.code}] ${sup.companyName} registrado en el directorio.`,
+    });
+
+    return sup;
+  });
+}
+
+export async function deleteSupplierRecord(input: {
+  supplierId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const sup = db.suppliers.find((s) => s.id === input.supplierId);
+    if (!sup) throw new Error("Proveedor no encontrado.");
+    db.suppliers = db.suppliers.filter((s) => s.id !== sup.id);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "SUPPLIER_DELETED",
+      entityType: "Supplier",
+      entityId: sup.id,
+      summary: `Proveedor [${sup.code}] ${sup.companyName} eliminado.`,
+    });
+    return { deletedId: sup.id };
+  });
+}
+
+export async function createOrUpdateCustomerRecord(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  documentType: "CC" | "NIT" | "CE" | "Pasaporte";
+  documentNumber: string;
+  companyName?: string;
+  city: string;
+  department: string;
+  addressLine1: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanEmail = input.email.trim().toLowerCase();
+    let cust = db.customers.find((c) => c.email.toLowerCase() === cleanEmail);
+    const now = new Date().toISOString();
+    const isWholesale = input.documentType === "NIT" || Boolean(input.companyName?.trim());
+
+    const addr: CustomerAddress = {
+      id: `addr-${crypto.randomUUID().slice(0, 6)}`,
+      label: "Principal",
+      recipient: `${input.firstName.trim()} ${input.lastName.trim()}`,
+      phone: input.phone.trim(),
+      addressLine1: input.addressLine1.trim(),
+      city: input.city.trim(),
+      department: input.department.trim(),
+      country: "Colombia",
+      isDefault: true,
+    };
+
+    if (!cust) {
+      cust = {
+        id: `cust-${crypto.randomUUID().slice(0, 8)}`,
+        email: cleanEmail,
+        firstName: input.firstName.trim(),
+        lastName: input.lastName.trim(),
+        phone: input.phone.trim(),
+        documentType: input.documentType,
+        documentNumber: input.documentNumber.trim(),
+        companyName: input.companyName?.trim() || null,
+        isWholesale,
+        marketingConsent: true,
+        whatsappConsent: true,
+        tags: isWholesale ? ["B2B HORECA"] : ["Cliente Directo"],
+        segments: [input.department.trim()],
+        internalNotes: null,
+        totalOrders: 0,
+        totalSpentCop: 0,
+        addresses: [addr],
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.customers.unshift(cust);
+    } else {
+      cust.firstName = input.firstName.trim();
+      cust.lastName = input.lastName.trim();
+      cust.phone = input.phone.trim();
+      cust.documentType = input.documentType;
+      cust.documentNumber = input.documentNumber.trim();
+      cust.companyName = input.companyName?.trim() || null;
+      cust.isWholesale = isWholesale;
+      cust.addresses = [addr, ...cust.addresses.slice(0, 2)];
+      cust.updatedAt = now;
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_UPSERTED",
+      entityType: "Customer",
+      entityId: cust.id,
+      summary: `Ficha CRM de cliente ${cust.firstName} ${cust.lastName} (${cust.documentType} ${cust.documentNumber}) guardada.`,
+    });
+
+    return cust;
+  });
+}
+
+export async function deleteCustomerRecord(input: {
+  customerId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cust = db.customers.find((c) => c.id === input.customerId);
+    if (!cust) throw new Error("Cliente no encontrado.");
+    db.customers = db.customers.filter((c) => c.id !== cust.id);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_DELETED",
+      entityType: "Customer",
+      entityId: cust.id,
+      summary: `Cliente ${cust.firstName} ${cust.lastName} (${cust.email}) eliminado del CRM.`,
+    });
+    return { deletedId: cust.id };
+  });
+}
+
+export async function deleteDiscountRecord(input: {
+  discountId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const disc = db.discounts.find((d) => d.id === input.discountId);
+    if (!disc) throw new Error("Descuento no encontrado.");
+    db.discounts = db.discounts.filter((d) => d.id !== disc.id);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "DISCOUNT_DELETED",
+      entityType: "Discount",
+      entityId: disc.id,
+      summary: `Código promocional ${disc.code} eliminado.`,
+    });
+    return { deletedId: disc.id };
+  });
+}
+
+export async function deleteOrderRecord(input: {
+  orderId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const ord = db.orders.find((o) => o.id === input.orderId);
+    if (!ord) throw new Error("Pedido no encontrado.");
+
+    // Release any reserved/committed stock first if not yet fulfilled
+    for (const alloc of ord.allocations) {
+      if (alloc.status === "RESERVED" || alloc.status === "COMMITTED") {
+        const level = db.inventoryLevels.find(
+          (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+        );
+        if (level) {
+          if (alloc.status === "RESERVED") {
+            level.reserved = Math.max(0, level.reserved - alloc.quantity);
+          } else {
+            level.committed = Math.max(0, level.committed - alloc.quantity);
+          }
+          level.available += alloc.quantity;
+          recomputeAndValidateInventoryLevel(level);
+        }
+      }
+    }
+
+    db.orders = db.orders.filter((o) => o.id !== ord.id);
+    db.shipments = db.shipments.filter((s) => s.orderId !== ord.id);
+    db.returns = db.returns.filter((r) => r.orderId !== ord.id);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "ORDER_DELETED",
+      entityType: "Order",
+      entityId: ord.id,
+      summary: `Pedido ${ord.orderNumber} (${ord.customerName}) eliminado y stock liberado.`,
+    });
+    return { deletedId: ord.id };
+  });
+}
+
+/**
+ * Resets operational tables (orders, customers, shipments, returns, transfers, POs)
+ * to empty while keeping the catalog & warehouse structure intact, recording the reset in AuditLog.
+ */
+export async function clearOperationalData(input: {
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    // Restore any stock consumed by fulfilled demo orders before clearing them
+    for (const ord of db.orders) {
+      for (const alloc of ord.allocations) {
+        if (alloc.status === "FULFILLED") {
+          const level = db.inventoryLevels.find(
+            (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+          );
+          if (level) {
+            level.available += alloc.quantity;
+          }
+        }
+      }
+    }
+
+    db.orders = [];
+    db.payments = [];
+    db.webhookEvents = [];
+    db.abandonedCarts = [];
+    db.unsubscribedEmails = [];
+    db.customers = [];
+    db.shipments = [];
+    db.returns = [];
+    db.stockTransfers = [];
+    db.purchaseOrders = [];
+    db.reservations = [];
+    db.inventoryMovements = [];
+    db.notifications = [];
+    db.processedIdempotencyKeys = [];
+    db.sequences = {
+      ...db.sequences,
+      MOV: 0,
+      PO: 0,
+      TRF: 0,
+      ORD: 0,
+      SHP: 0,
+      RMA: 0,
+    };
+
+    for (const level of db.inventoryLevels) {
+      level.available += level.committed + level.reserved;
+      level.committed = 0;
+      level.reserved = 0;
+      level.incoming = 0;
+      recomputeAndValidateInventoryLevel(level);
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "OPERATIONAL_DATA_CLEARED",
+      entityType: "System",
+      entityId: "all-operational-tables",
+      summary: `Tablas operativas (Pedidos, Pagos, Webhooks, Carritos Abandonados, Clientes, Envíos, Devoluciones, Traslados, Órdenes de Compra) reiniciadas en cero por ${input.actorEmail}.`,
+    });
+  });
+}
+

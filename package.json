@@ -1,15 +1,26 @@
 {
-  "name": "samba-pets",
+  "name": "quavite",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "predev": "node scripts/ensure-local-files.mjs",
+    "predev:storefront": "node scripts/ensure-local-files.mjs",
+    "predev:admin": "node scripts/ensure-local-files.mjs",
+    "prebuild": "node scripts/ensure-local-files.mjs",
+    "dev": "UV_THREADPOOL_SIZE=64 next dev",
+    "dev:storefront": "UV_THREADPOOL_SIZE=64 ADMIN_PANEL_ENABLED=false next dev -p 3000",
+    "dev:admin": "UV_THREADPOOL_SIZE=64 ADMIN_PANEL_ENABLED=true next dev -p 3001",
+    "build": "UV_THREADPOOL_SIZE=64 next build",
+    "start": "UV_THREADPOOL_SIZE=64 next start",
+    "lint": "eslint",
+    "test": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/enterprise-commerce.test.mts",
+    "automate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/run-automation.mts"
   },
   "dependencies": {
-    "next": "16.4.2",
+    "@gsap/react": "^2.1.2",
+    "@shopify/hydrogen-react": "^2026.4.4",
+    "gsap": "^3.15.0",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -19,7 +30,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
