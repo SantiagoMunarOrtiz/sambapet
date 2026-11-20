@@ -6,8 +6,20 @@ import {
   type B2BActionResult,
   type B2BFormPayload,
 } from "@/app/actions/contact";
-import { ArrowRight } from "@/components/ui/Icons";
+import { ArrowRight, CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
+
+/**
+ * Variables de configuración para el Formulario de Proveedores / Mayoristas / B2B:
+ * - NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY (ej: Web3Forms https://api.web3forms.com/submit)
+ * - NEXT_PUBLIC_FORMSPREE_ENDPOINT (ej: Formspree https://formspree.io/f/xxxxxx)
+ * - NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT (Endpoint personalizado o FormSubmit a munarsantiago1@gmail.com)
+ */
+const SUPPLIER_WEB3FORMS_KEY = process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ?? "";
+const SUPPLIER_FORMSPREE_URL = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ?? "";
+const SUPPLIER_CUSTOM_ENDPOINT =
+  process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ??
+  "https://formsubmit.co/ajax/munarsantiago1@gmail.com";
 
 const INITIAL_FORM: B2BFormPayload = {
   name: "",
@@ -111,28 +123,43 @@ export function B2BSection() {
       const res = await submitB2BInquiryAction(values);
       setResult(res);
       if (res.ok) {
-        // Also dispatch browser-side FormSubmit AJAX relay so FormSubmit's browser check passes
-        if (res.emailProvider === "FORMSUBMIT" || res.emailProvider === "OUTBOX_LEDGER") {
+        // Dispatch browser-side webhook/relay (Web3Forms / Formspree / FormSubmit endpoint)
+        const targetUrl = SUPPLIER_WEB3FORMS_KEY
+          ? "https://api.web3forms.com/submit"
+          : SUPPLIER_FORMSPREE_URL || SUPPLIER_CUSTOM_ENDPOINT;
+
+        if (targetUrl) {
           window
-            .fetch("https://formsubmit.co/ajax/munarsantiago1@gmail.com", {
+            .fetch(targetUrl, {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
                 Accept: "application/json",
               },
-              body: JSON.stringify({
-                _subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
-                _replyto: values.email,
-                _template: "table",
-                Referencia: res.inquiryId ?? "B2B",
-                Nombre: values.name,
-                Empresa: values.company,
-                Correo_Corporativo: values.email,
-                Pais_Ciudad: values.country,
-                Linea_de_Interes: values.productType,
-                Volumen_Estimado: values.volume,
-                Mensaje: values.message,
-              }),
+              body: JSON.stringify(
+                SUPPLIER_WEB3FORMS_KEY
+                  ? {
+                      access_key: SUPPLIER_WEB3FORMS_KEY,
+                      subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
+                      from_name: "Quavite Colombia B2B",
+                      replyto: values.email,
+                      Referencia: res.inquiryId ?? "B2B",
+                      ...values,
+                    }
+                  : {
+                      _subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
+                      _replyto: values.email,
+                      _template: "table",
+                      Referencia: res.inquiryId ?? "B2B",
+                      Nombre: values.name,
+                      Empresa: values.company,
+                      Correo_Corporativo: values.email,
+                      Pais_Ciudad: values.country,
+                      Linea_de_Interes: values.productType,
+                      Volumen_Estimado: values.volume,
+                      Mensaje: values.message,
+                    },
+              ),
             })
             .catch(() => undefined);
         }
@@ -371,28 +398,63 @@ export function B2BSection() {
                   <div
                     role="status"
                     aria-live="polite"
-                    className={`rounded-xl border px-4 py-3 text-sm ${
+                    className={`rounded-2xl border p-4 text-sm ${
                       result.ok
-                        ? "border-sage/40 bg-sage/15 text-bone"
+                        ? "border-emerald-500/45 bg-emerald-500/15 text-bone"
                         : "border-sand/40 bg-sand/10 text-sand"
                     }`}
                   >
-                    {result.message}
+                    {result.ok ? (
+                      <div className="flex items-start gap-3">
+                        <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-emerald-500 text-char">
+                          <CheckIcon size={14} />
+                        </span>
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-bone">
+                              ¡Solicitud Corporativa Enviada!
+                            </p>
+                            {result.inquiryId && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-bone/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-sand">
+                                <VerifiedBadgeIcon size={12} />
+                                {result.inquiryId}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs leading-relaxed text-bone/85">{result.message}</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p>{result.message}</p>
+                    )}
                   </div>
                 )}
 
-                <div className="flex flex-col items-start justify-between gap-4 pt-2 sm:flex-row sm:items-center">
-                  <p className="text-xs text-bone/50">
-                    Todas las solicitudes son atendidas directamente por el equipo de ingeniería comercial de Quavite.
+                <div className="flex flex-col items-stretch justify-between gap-4 pt-2 md:flex-row md:items-center">
+                  <p className="text-xs text-bone/55">
+                    Atención directa por el equipo de ingeniería comercial de Quavite.
                   </p>
                   <button
                     id="b2b-submit"
                     type="submit"
                     disabled={submitting}
-                    className="btn btn-light arrow-link w-full sm:w-auto"
+                    aria-busy={submitting}
+                    className="btn btn-light arrow-link w-full md:w-auto"
                   >
-                    <span>{submitting ? "Enviando Solicitud…" : "Enviar Solicitud"}</span>
-                    <ArrowRight />
+                    {submitting ? (
+                      <>
+                        <span
+                          className="size-4 animate-spin rounded-full border-2 border-ink/25 border-t-ink"
+                          aria-hidden
+                        />
+                        <span>Enviando Solicitud…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Enviar Solicitud</span>
+                        <ArrowRight />
+                      </>
+                    )}
                   </button>
                 </div>
               </form>

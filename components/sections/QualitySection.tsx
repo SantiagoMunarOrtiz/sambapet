@@ -235,8 +235,8 @@ export function QualitySection() {
                       <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                         <span
                           className={cn(
-                            "block h-full rounded-full bg-sand transition-all duration-500",
-                            isActive ? "w-full" : "w-0",
+                            "block h-full w-full origin-left rounded-full bg-sand transition-transform duration-500 will-change-transform",
+                            isActive ? "scale-x-100" : "scale-x-0",
                           )}
                         />
                       </div>
@@ -264,7 +264,8 @@ export function QualitySection() {
                         src={slide.src}
                         alt={slide.alt}
                         fill
-                        priority={idx === 0}
+                        loading="lazy"
+                        decoding="async"
                         sizes="(min-width: 1024px) 48vw, 96vw"
                         className="object-cover object-center"
                       />

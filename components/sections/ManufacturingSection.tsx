@@ -185,37 +185,36 @@ export function ManufacturingSection() {
             );
 
           if (videoCardRef.current && videoStageRef.current) {
+            // GPU-only animation: transform (scale, y) and opacity only
             gsap.fromTo(
               videoCardRef.current,
               {
-                scale: isDesktop ? 0.91 : 0.96,
-                opacity: 0.7,
-                borderRadius: isDesktop ? "36px" : "20px",
-                y: isDesktop ? 36 : 20,
+                scale: isDesktop ? 0.94 : 0.98,
+                opacity: 0.75,
+                y: isDesktop ? 24 : 12,
               },
               {
                 scale: 1,
                 opacity: 1,
-                borderRadius: isDesktop ? "20px" : "16px",
                 y: 0,
                 ease: EASE.soft,
                 scrollTrigger: {
                   trigger: videoStageRef.current,
                   start: "top 88%",
-                  end: "top 24%",
-                  scrub: 0.35,
+                  end: "top 28%",
+                  scrub: 0.3,
                 },
               },
             );
 
             gsap.fromTo(
               q("[data-mfg-pill]"),
-              { opacity: 0, y: 20 },
+              { opacity: 0, y: 18 },
               {
                 opacity: 1,
                 y: 0,
-                duration: 0.7,
-                stagger: 0.08,
+                duration: 0.65,
+                stagger: 0.07,
                 ease: EASE.out,
                 scrollTrigger: {
                   trigger: videoStageRef.current,
@@ -245,38 +244,37 @@ export function ManufacturingSection() {
             const steps = q("[data-timeline-step]");
             steps.forEach((step) => {
               const badge = step.querySelector("[data-step-badge]");
-              const card = step.querySelector("[data-step-card]");
 
               gsap.fromTo(
                 step,
-                { opacity: 0.25, x: isDesktop ? 28 : 10, y: 16 },
+                { opacity: 0.25, x: isDesktop ? 20 : 8, y: 12 },
                 {
                   opacity: 1,
                   x: 0,
                   y: 0,
-                  duration: 0.7,
+                  duration: 0.6,
                   ease: EASE.out,
                   scrollTrigger: {
                     trigger: step,
-                    start: "top 84%",
+                    start: "top 85%",
                     toggleActions: "play none none reverse",
                   },
                 },
               );
 
-              if (badge && card) {
+              if (badge) {
+                // GPU-only scale & opacity on badge
                 gsap.fromTo(
                   badge,
-                  { backgroundColor: "#F4F8FB", color: "#0B1520", scale: 0.92 },
+                  { scale: 0.9, opacity: 0.7 },
                   {
-                    backgroundColor: "#0284C7",
-                    color: "#F4F8FB",
                     scale: 1,
-                    duration: 0.45,
+                    opacity: 1,
+                    duration: 0.4,
                     ease: EASE.out,
                     scrollTrigger: {
                       trigger: step,
-                      start: "top 70%",
+                      start: "top 72%",
                       toggleActions: "play none none reverse",
                     },
                   },
@@ -347,13 +345,13 @@ export function ManufacturingSection() {
           </div>
         </div>
 
-        {/* Video 2 Cinematográfico con contenedor HUD de Lujo */}
-        <div ref={videoStageRef} className="mt-10 sm:mt-14">
+        {/* Video 2 Cinematográfico con contenedor HUD de Lujo y placeholder anti-CLS */}
+        <div ref={videoStageRef} className="mt-8 sm:mt-12">
           <div
             ref={videoCardRef}
-            className="group relative overflow-hidden rounded-2xl border border-white/15 bg-char text-bone shadow-[0_0_80px_-20px_rgba(14,165,233,0.25)] will-change-[transform,opacity,border-radius] sm:rounded-[24px]"
+            className="group relative overflow-hidden rounded-2xl border border-white/15 bg-char text-bone shadow-[0_0_80px_-20px_rgba(14,165,233,0.25)] will-change-[transform,opacity] sm:rounded-[24px]"
           >
-            <div className="relative aspect-[4/3] w-full overflow-hidden bg-char sm:aspect-video">
+            <div className="relative aspect-[4/3] w-full overflow-hidden bg-char-2 bg-[url('/images/facility.webp')] bg-cover bg-center sm:aspect-video">
               <video
                 ref={videoRef}
                 src="/video/video2.mp4?v=quavite-2"
@@ -474,6 +472,8 @@ export function ManufacturingSection() {
                     src="/images/imagen.jpeg"
                     alt="Despiece 3D de alta precisión del purificador Quavite Chrome Pro y su cartucho interno Aragon"
                     fill
+                    loading="lazy"
+                    decoding="async"
                     sizes="(min-width: 1024px) 38vw, 100vw"
                     className="object-cover transition-transform duration-700 hover:scale-[1.03]"
                   />

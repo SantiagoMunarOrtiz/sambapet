@@ -440,8 +440,8 @@ export function ReviewsSection({
                   </span>
                   <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-bone-2">
                     <div
-                      className="h-full rounded-full bg-[#EAB308] transition-all duration-500"
-                      style={{ width: `${row.pct}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[#EAB308] transition-transform duration-500 will-change-transform"
+                      style={{ transform: `scaleX(${row.pct / 100})` }}
                     />
                   </div>
                   <span className="w-16 text-right tabular-nums text-mute">
@@ -820,6 +820,8 @@ export function ReviewsSection({
                     <img
                       src={r.photoUrl}
                       alt={r.photoCaption ?? r.title}
+                      loading="lazy"
+                      decoding="async"
                       className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   ) : (
@@ -828,6 +830,8 @@ export function ReviewsSection({
                         src={resolveReviewPhotoUrl(r.photoUrl)}
                         alt={r.photoCaption ?? r.title}
                         fill
+                        loading="lazy"
+                        decoding="async"
                         sizes="120px"
                         className="object-cover transition-transform duration-500 group-hover:scale-105"
                       />
@@ -965,6 +969,8 @@ export function ReviewsSection({
                           <img
                             src={review.photoUrl}
                             alt={review.photoCaption ?? review.title}
+                            loading="lazy"
+                            decoding="async"
                             className="size-full object-cover object-center transition-transform duration-500 group-hover/photo:scale-105"
                           />
                         ) : (
@@ -972,6 +978,8 @@ export function ReviewsSection({
                             src={resolveReviewPhotoUrl(review.photoUrl)}
                             alt={review.photoCaption ?? review.title}
                             fill
+                            loading="lazy"
+                            decoding="async"
                             sizes="(min-width: 1024px) 28vw, (min-width: 768px) 45vw, 92vw"
                             className="object-cover object-center transition-transform duration-500 group-hover/photo:scale-105"
                           />

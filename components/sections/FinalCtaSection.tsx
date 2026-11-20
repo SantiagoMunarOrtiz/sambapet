@@ -54,6 +54,8 @@ export function FinalCtaSection() {
                   alt=""
                   width={40}
                   height={40}
+                  loading="lazy"
+                  decoding="async"
                   className="size-10"
                 />
                 <span className="eyebrow text-sand">Quavite</span>
@@ -82,6 +84,8 @@ export function FinalCtaSection() {
                 src="/images/sequence-poster.webp"
                 alt="Purificador de agua Quavite Chrome Pro instalado en grifo de cocina con acabado espejo"
                 fill
+                loading="lazy"
+                decoding="async"
                 sizes="(min-width: 1024px) 48vw, 100vw"
                 className="object-cover"
               />

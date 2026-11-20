@@ -13,7 +13,7 @@ export function BrandFilmSection() {
   const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
   const userPausedRef = useRef(false);
 
@@ -43,12 +43,12 @@ export function BrandFilmSection() {
             {
               yPercent: 0,
               opacity: 1,
-              duration: 0.95,
-              stagger: 0.09,
+              duration: 0.9,
+              stagger: 0.08,
               ease: EASE.expo,
               scrollTrigger: {
                 trigger: sectionRef.current,
-                start: "top 78%",
+                start: "top 80%",
                 once: true,
               },
             },
@@ -56,29 +56,25 @@ export function BrandFilmSection() {
 
           if (!frameRef.current) return;
 
+          // GPU-only animation: transform (scale, translate3d) and opacity only — zero width/borderRadius layout reflows
           if (isDesktop || isTablet) {
-            const initialWidth = isDesktop ? "76vw" : "88vw";
-            const expandedWidth = "96vw";
-
             gsap.fromTo(
               frameRef.current,
               {
-                width: initialWidth,
-                scale: 0.92,
-                opacity: 0.65,
-                borderRadius: isDesktop ? "32px" : "22px",
+                scale: isDesktop ? 0.92 : 0.96,
+                y: 20,
+                opacity: 0.72,
               },
               {
-                width: expandedWidth,
                 scale: 1,
+                y: 0,
                 opacity: 1,
-                borderRadius: "16px",
                 ease: EASE.soft,
                 scrollTrigger: {
                   trigger: frameRef.current,
                   start: "top 88%",
-                  end: "top 18%",
-                  scrub: 0.35,
+                  end: "top 22%",
+                  scrub: 0.3,
                 },
               },
             );
@@ -165,17 +161,18 @@ export function BrandFilmSection() {
         </p>
       </div>
 
-      {/* Escenario de Video Expandible: 100% ancho dentro de container-x en móvil (<768px) */}
-      <div className="container-x mt-8 flex justify-center md:mt-14 md:max-w-none md:px-0">
+      {/* Escenario de Video GPU-Only: 100% ancho dentro de container-x, poster ligero anti-CLS y preload="metadata" */}
+      <div className="container-x mt-8 flex justify-center md:mt-12">
         <div
           ref={frameRef}
-          className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-2xl border border-white/15 bg-char-2 shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[width,transform,opacity,border-radius] sm:aspect-video md:w-[88vw] md:max-w-[1680px]"
+          className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-2xl border border-white/15 bg-char-2 bg-[url('/images/brand-film-poster.webp')] bg-cover bg-center shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[transform,opacity] sm:aspect-video"
         >
           <video
             ref={videoRef}
             src="/video/brand-film-1080.mp4?v=quavite-original"
             poster="/images/brand-film-poster.webp?v=quavite-original"
-            preload="auto"
+            preload="metadata"
+            autoPlay
             loop
             muted={isMuted}
             playsInline

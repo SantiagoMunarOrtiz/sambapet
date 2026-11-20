@@ -58,6 +58,8 @@ export function ProductCard({ product, priority = false }: { product: Product; p
                 alt={primaryImage.altText ?? product.title}
                 fill
                 priority={priority}
+                loading={priority ? undefined : "lazy"}
+                decoding="async"
                 sizes="(min-width: 1024px) 30vw, (min-width: 768px) 46vw, 94vw"
                 className="object-cover transition-transform duration-500 ease-[var(--ease-out-quart)] group-hover:scale-[1.03]"
               />
@@ -66,6 +68,8 @@ export function ProductCard({ product, priority = false }: { product: Product; p
                   src={secondaryImage.url}
                   alt={secondaryImage.altText ?? `${product.title} vista alternativa`}
                   fill
+                  loading="lazy"
+                  decoding="async"
                   sizes="(min-width: 1024px) 30vw, (min-width: 768px) 46vw, 94vw"
                   className="object-cover opacity-0 transition-[opacity,transform] duration-500 ease-[var(--ease-out-quart)] group-hover:scale-[1.03] group-hover:opacity-100"
                 />

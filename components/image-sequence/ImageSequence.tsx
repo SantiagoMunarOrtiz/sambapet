@@ -238,10 +238,6 @@ export function ImageSequence() {
           const clampedAlpha = Math.max(0, Math.min(1, alpha));
           el.style.opacity = clampedAlpha.toFixed(3);
           el.style.transform = `translate3d(0, ${yOffset.toFixed(1)}px, 0)`;
-          if (!isLite) {
-            const blurPx = ((1 - clampedAlpha) * 4).toFixed(1);
-            el.style.filter = clampedAlpha > 0.98 ? "none" : `blur(${blurPx}px)`;
-          }
           el.style.pointerEvents = clampedAlpha > 0.5 ? "auto" : "none";
         }
       };
@@ -510,7 +506,7 @@ export function ImageSequence() {
               }}
               style={{ opacity: 0 }}
               className={cn(
-                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/15 bg-char/80 p-4 text-bone shadow-[0_0_50px_-15px_rgba(14,165,233,0.28)] backdrop-blur-md will-change-[opacity,transform,filter] sm:max-w-[25rem] sm:p-6 md:mx-0",
+                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/15 bg-char/80 p-4 text-bone shadow-[0_0_50px_-15px_rgba(14,165,233,0.28)] backdrop-blur-md will-change-[opacity,transform] sm:max-w-[25rem] sm:p-6 md:mx-0",
                 beat.positionClass,
               )}
             >

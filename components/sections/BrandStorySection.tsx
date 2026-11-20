@@ -131,6 +131,8 @@ export function BrandStorySection() {
                   src="/images/imagenes/imagen2.jpeg?v=2"
                   alt="Centro de alistamiento, empaque y control de calidad de purificadores Quavite Geyser Euro"
                   fill
+                  loading="lazy"
+                  decoding="async"
                   sizes="(min-width: 1024px) 56vw, 100vw"
                   className="object-cover"
                 />
@@ -150,6 +152,8 @@ export function BrandStorySection() {
                     src="/images/imagenes/iamgen3.jpeg?v=2"
                     alt="Especialista técnico de Quavite verificando el cuerpo cromado Geyser Euro y sus adaptadores"
                     fill
+                    loading="lazy"
+                    decoding="async"
                     sizes="(min-width: 1024px) 40vw, 100vw"
                     className="object-cover object-center"
                   />

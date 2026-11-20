@@ -154,19 +154,54 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     ...clean,
   });
 
-  // 3. Optional external CRM webhook if configured
-  const webhookUrl = process.env.CONTACT_WEBHOOK_URL?.trim();
-  if (webhookUrl) {
-    await fetch(webhookUrl, {
+  let activeProvider: string = emailResult.provider;
+
+  // 3. Support Web3Forms (WEB3FORMS_ACCESS_KEY / NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY)
+  const web3FormsKey = (
+    process.env.WEB3FORMS_ACCESS_KEY ??
+    process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ??
+    ""
+  ).trim();
+  if (web3FormsKey) {
+    const w3Res = await fetch("https://api.web3forms.com/submit", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        access_key: web3FormsKey,
+        subject: `[Quavite B2B / Proveedores] ${clean.company} — ${clean.name}`,
+        from_name: "Quavite Colombia B2B",
+        replyto: clean.email,
+        inquiryId,
+        ...clean,
+      }),
+    }).catch(() => null);
+    if (w3Res?.ok) {
+      activeProvider = "WEB3FORMS";
+    }
+  }
+
+  // 4. Support Formspree / Custom Endpoint (FORMSPREE_ENDPOINT / NEXT_PUBLIC_FORMSPREE_ENDPOINT / CONTACT_WEBHOOK_URL)
+  const externalEndpoint = (
+    process.env.FORMSPREE_ENDPOINT ??
+    process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ??
+    process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ??
+    process.env.CONTACT_WEBHOOK_URL ??
+    ""
+  ).trim();
+  if (externalEndpoint) {
+    const extRes = await fetch(externalEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         source: "quavite-b2b",
         inquiryId,
         submittedAt: nowIso,
         ...clean,
       }),
-    }).catch(() => undefined);
+    }).catch(() => null);
+    if (extRes?.ok) {
+      activeProvider = externalEndpoint.includes("formspree") ? "FORMSPREE" : "WEBHOOK";
+    }
   }
 
   revalidatePath("/admin");
@@ -174,7 +209,7 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
   return {
     ok: true,
     inquiryId,
-    emailProvider: emailResult.provider,
-    message: `Gracias, ${clean.name}. Tu solicitud corporativa (${inquiryId}) fue enviada al correo de dirección comercial y registrada en nuestro sistema. Te contactaremos en menos de 24 horas hábiles.`,
+    emailProvider: activeProvider,
+    message: `¡Solicitud recibida con éxito (${inquiryId})! Hemos enviado tus datos de ${clean.company} a nuestro correo de dirección comercial y te responderemos en menos de 24 horas hábiles.`,
   };
 }

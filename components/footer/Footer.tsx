@@ -74,7 +74,15 @@ export function Footer() {
         <div className="grid gap-12 md:grid-cols-12 md:gap-14">
           <div className="md:col-span-5">
             <Link href="/" className="inline-flex items-center gap-3" aria-label="Quavite — inicio">
-              <Image src={site.logo} alt="" width={56} height={56} className="size-12 sm:size-14" />
+              <Image
+                src={site.logo}
+                alt=""
+                width={56}
+                height={56}
+                loading="lazy"
+                decoding="async"
+                className="size-12 sm:size-14"
+              />
               <span className="display-s">Quavite</span>
             </Link>
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-bone/70">
