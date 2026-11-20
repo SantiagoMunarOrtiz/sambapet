@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { UserRole } from "./types";
+import type { StaffAccount, UserRole } from "./types";
 
 const SECRET =
   process.env.JWT_SECRET ??
@@ -174,24 +174,40 @@ export function verifyAdminLoginCredentials(input: {
   email: string;
   password: string;
   securityPin: string;
+  staffAccounts?: StaffAccount[];
 }): AdminSession | null {
   const cleanEmail = input.email.trim().toLowerCase();
-  const emailOk = safeScryptEqual(cleanEmail, ADMIN_MASTER_EMAIL, "admin-email");
-  const passOk = safeScryptEqual(input.password, ADMIN_MASTER_PASSWORD, "admin-password");
   const pinOk = safeScryptEqual(input.securityPin.trim(), ADMIN_SECURITY_PIN, "admin-pin");
-
-  if (!emailOk || !passOk || !pinOk) {
+  if (!pinOk) {
     return null;
   }
 
+  // Check if there is a matching staff account in the database
+  const matchedStaff = input.staffAccounts?.find(
+    (s) => s.email.trim().toLowerCase() === cleanEmail,
+  );
+  if (matchedStaff && !matchedStaff.active) {
+    // Deactivated staff accounts cannot log in
+    return null;
+  }
+
+  const emailOk = safeScryptEqual(cleanEmail, ADMIN_MASTER_EMAIL, "admin-email");
+  const expectedPass = matchedStaff?.password?.trim() || ADMIN_MASTER_PASSWORD;
+  const passOk = safeScryptEqual(input.password, expectedPass, "admin-password");
+
+  if ((!emailOk && !matchedStaff) || !passOk) {
+    return null;
+  }
+
+  const effectiveRole: UserRole = matchedStaff?.role ?? "SUPER_ADMIN";
   const now = Date.now();
   return {
-    userId: "usr-super-admin",
-    email: ADMIN_MASTER_EMAIL,
-    name: "Santiago Munar · Director de Operaciones",
-    role: "SUPER_ADMIN",
-    baseRole: "SUPER_ADMIN",
-    assignedWarehouseId: null,
+    userId: matchedStaff?.id ?? "usr-super-admin",
+    email: matchedStaff?.email ?? ADMIN_MASTER_EMAIL,
+    name: matchedStaff?.name ?? "Santiago Munar · Director de Operaciones VIDECOL",
+    role: effectiveRole,
+    baseRole: effectiveRole,
+    assignedWarehouseId: matchedStaff?.assignedWarehouseId ?? null,
     jti: crypto.randomUUID(),
     iat: now,
     exp: now + 8 * 60 * 60 * 1000, // 8h session TTL

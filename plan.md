@@ -1,94 +1,44 @@
-# Production Readiness Audit & Implementation Plan — Quavite Enterprise E-Commerce (Colombia · COP)
-
-## 1. Current Architecture & Audit Findings
-
-### 1.1 Frontend & Backend Architecture
-- **Framework**: Next.js 16.4.6 (App Router, Server Actions, Route Handlers), React 19.3, TypeScript 5, Tailwind CSS v4 (`@tailwindcss/turbopack`), GSAP 3.15.
-- **Storefront**: Product catalog, product detail pages ([`app/products/[handle]/page.tsx`](app/products/[handle]/page.tsx:1)), slide-over cart drawer ([`components/cart/CartDrawer.tsx`](components/cart/CartDrawer.tsx:1)), native Colombian checkout ([`app/checkout/page.tsx`](app/checkout/page.tsx:1)), payment gateway ([`app/checkout/pasarela/page.tsx`](app/checkout/pasarela/page.tsx:1)), and cryptographic order tracking ([`app/rastrear/page.tsx`](app/rastrear/page.tsx:1)).
-- **Persistence Layer**:
-  - Relational schema defined in [`prisma/schema.prisma`](prisma/schema.prisma:1) for PostgreSQL.
-  - Transactional runtime engine in [`lib/commerce/db.ts`](lib/commerce/db.ts:20) (`TransactionalCommerceDB`) providing mutex-serialized ACID transactions, deep-clone rollback on error, Outbox event emission ([`lib/commerce/events.ts`](lib/commerce/events.ts:1)), and atomic write-rename persistence.
+# Plan Maestro de Auditoría Administrativa, Seguridad, Analítica Real, Inventario Dual y Despliegue — VIDECOL (`plan.md`)
 
 ---
 
-## 2. Official Wompi Colombia Production Architecture & Requirements
+## 1. Auditoría Completa del Administrador (`/admin`)
 
-### 2.1 Environment Isolation (`PRODUCTION` vs `SANDBOX`)
-- **Production Environment (`WOMPI_ENVIRONMENT=production`)**:
-  - REST API Base URL: `https://production.wompi.co/v1`
-  - Web Checkout URL: `https://checkout.wompi.co/p/`
-  - Widget Script: `https://checkout.wompi.co/widget.js`
-  - Key Validation Rules:
-    - `NEXT_PUBLIC_WOMPI_PUBLIC_KEY` / `WOMPI_PUBLIC_KEY` MUST start with `pub_prod_`
-    - `WOMPI_PRIVATE_KEY` MUST start with `prv_prod_`
-    - `WOMPI_INTEGRITY_SECRET` MUST start with `prod_integrity_`
-    - `WOMPI_EVENTS_SECRET` MUST start with `prod_events_`
-    - **Explicit Merchant Authorization Gate**: Requires `WOMPI_LIVE_PAYMENTS_AUTHORIZED=true` (or explicit merchant authorization recorded in the Admin Dashboard Audit Log) before live real-money transactions are permitted.
-    - **Zero Simulation Guarantee**: Simulated payment actions (`executeSandboxWompiTransactionAction`) are strictly blocked (`403 Forbidden`) when `WOMPI_ENVIRONMENT=production`.
-- **Sandbox Environment (`WOMPI_ENVIRONMENT=sandbox`)**:
-  - REST API Base URL: `https://sandbox.wompi.co/v1`
-  - Web Checkout URL: `https://checkout.wompi.co/p/`
-  - Key Validation Rules:
-    - Keys MUST use `pub_test_`, `prv_test_`, `test_integrity_`, `test_events_` prefixes. Production keys (`pub_prod_` / `prv_prod_`) are rejected in Sandbox mode to prevent accidental real charges.
+### 1.1 Inventario de Rutas, Pantallas, Acciones, Modelos y Permisos
 
-### 2.2 Official Wompi Payment & Verification Flow
-```mermaid
-sequenceDiagram
-  participant C as Customer Browser
-  participant S as Quavite Server (Next.js)
-  participant W as Wompi Production API (production.wompi.co/v1)
-  participant WH as Webhook /api/v1/webhooks/payments
-
-  C->>S: submitCheckoutOrderAction (COP items, customer data)
-  S->>S: Reserve stock (30m TTL), create Order + PaymentTransaction (PENDING)
-  S->>S: Compute SHA-256 Integrity Signature (reference + amountInCents + COP + secret)
-  S-->>C: Redirect to https://checkout.wompi.co/p/?public-key=pub_prod_...&signature:integrity=...
-  C->>W: Customer pays in COP (PSE / Nequi / Bancolombia / Card)
-  W->>WH: POST transaction.updated (x-event-checksum SHA-256)
-  WH->>S: Verify SHA-256 event checksum + query GET /v1/transactions/{id}
-  W-->>C: Redirect to /rastrear?orden=ORD-...&token=...&id={wompi_tx_id}
-  C->>S: Load /rastrear with ?id={wompi_tx_id}
-  S->>W: Authenticated GET /v1/transactions/{wompi_tx_id} (Bearer prv_prod_...)
-  W-->>S: Authoritative transaction JSON (APPROVED / DECLINED / VOIDED / ERROR)
-  S->>S: Validate amount_in_cents, currency=COP, reference, merchant ownership
-  S->>S: Commit stock once, mark Order PAID, cancel abandoned cart, send Confirmation Email
-```
-
-### 2.3 Settlement & Bank Disbursement Tracking
-- Wompi collects funds into the merchant's verified Wompi account and disburses net proceeds to the merchant's registered Colombian bank account according to the merchant's Wompi settlement schedule (daily/weekly or immediate Bancolombia transfer).
-- Note on Wompi API capabilities: Wompi's public/private `/v1/transactions/{id}` endpoint provides `status`, `amount_in_cents`, `currency`, `payment_method_type`, `payment_method`, `finalized_at`, and `merchant` data, while bank payout disbursements are managed in the official Wompi Merchant Portal (`comercios.wompi.co`).
-- Therefore, the Admin Dashboard's **Payment Monitoring & Settlement Tracking** view displays:
-  - Real-time Wompi transaction status (`PENDING`, `APPROVED`, `DECLINED`, `VOIDED`, `ERROR`) and `finalized_at` timestamp fetched from Wompi's API.
-  - Verified Merchant Account info (`GET /v1/merchants/{public_key}`).
-  - Settlement tracking state (`PENDING_APPROVAL` → `AWAITING_WOMPI_PAYOUT` → `SETTLED_TO_MERCHANT_BANK`) with reconciliation controls to record bank payout references from `comercios.wompi.co`.
+| Módulo / Pantalla | Componente Frontend | Server Action / API Route | Modelos en Base de Datos | Permiso RBAC Requerido | Estado y Persistencia |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Autenticación Zero-Trust** | [`AdminLoginGate.tsx`](components/admin/AdminLoginGate.tsx:1) | [`loginAdminAction`](app/actions/commerce.ts:128), [`logoutAdminAction`](app/actions/commerce.ts:191) | `StaffAccount`, `AuditLogEntry` | Público (con bloqueo 5 intentos / 15 min + PIN) | 100% Funcional (`HttpOnly` HMAC-SHA256) |
+| **Panel de Control (3 Vistas: General, Filtros de agua, Productos ecológicos)** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:565) | [`getAdminDashboardSnapshotAction`](app/actions/commerce.ts:295) | `Order`, `OrderItem`, `EnterpriseProduct`, `InventoryLevel`, `PaymentTransaction`, `ReturnRequest` | `products:read`, `analytics:read` | 100% Conectado a datos reales (0 mocks) |
+| **Productos, Presentaciones y Packs (BOM)** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:2100) | [`adminCreateProductAction`](app/actions/commerce.ts:817), [`adminUpdateProductAction`](app/actions/commerce.ts:1139), [`adminDeleteProductAction`](app/actions/commerce.ts:1187) | `EnterpriseProduct`, `EnterpriseVariant`, `ProductBundleComponent`, `InventoryLevel` | `products:write` | 100% Persistente con invalidación de caché en tienda |
+| **Inventario, Ajustes y Kardex Inmutable** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:3020) | [`adminAdjustInventoryAction`](app/actions/commerce.ts:785), [`adminUpdateLowStockThresholdAction`](app/actions/commerce.ts:1166) | `InventoryLevel`, `InventoryMovement`, `InventoryReservation` | `inventory:write` | 100% Atómico (`OnHand = Available + Committed + Unavailable`) |
+| **Bodegas y Traslados entre Sedes** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:3340) | [`adminCreateWarehouseAction`](app/actions/commerce.ts:1200), [`adminCreateTransferAction`](app/actions/commerce.ts:868), [`adminReceiveTransferAction`](app/actions/commerce.ts:889) | `Warehouse`, `StockTransfer`, `InventoryMovement` | `warehouses:write` | 100% Funcional con recepción parcial y averías |
+| **Compras (PO) y Costo Promedio Ponderado (WAC)** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:3615) | [`adminCreateSupplierAction`](app/actions/commerce.ts:1229), [`adminCreatePurchaseOrderAction`](app/actions/commerce.ts:910), [`adminReceivePurchaseOrderAction`](app/actions/commerce.ts:933) | `Supplier`, `PurchaseOrder`, `InventoryLevel` | `purchasing:write` | 100% Funcional con recálculo WAC automático |
+| **Pedidos, Contra Entrega (12 Estados) y Trazabilidad 360°** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1073), [`app/admin/orders/[id]/page.tsx`](app/admin/orders/[id]/page.tsx:1) | [`adminUpdateOrderStatusAction`](app/actions/commerce.ts:954), [`adminUpdateOrderFulfillmentAction`](app/actions/commerce.ts:1355), [`adminConfirmCodOrderAction`](app/actions/commerce.ts:1718), [`adminUpdateCodDeliveryAndSettlementAction`](app/actions/commerce.ts:1735) | `Order`, `OrderItem`, `OrderInventoryAllocation`, `OrderCodControlInfo` | `orders:write` | 100% Funcional con historial y liquidación COD |
+| **Monitoreo de Pagos Wompi / Mercado Pago** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1385) | [`adminReconcilePaymentAction`](app/actions/commerce.ts:1376), [`adminSyncTransactionWithWompiApiAction`](app/actions/commerce.ts:1453), [`adminMarkPaymentSettledInBankAction`](app/actions/commerce.ts:1475) | `PaymentTransaction`, `WebhookEventLog`, `WompiRuntimeAuthorizationState` | `orders:write` | 100% Conectado a API oficial Wompi y webhooks |
+| **Envíos, Guías y Rótulos Logísticos** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:4030), [`app/api/v1/shipments/[id]/label/route.ts`](app/api/v1/shipments/[id]/label/route.ts:1) | [`adminCreateShipmentAction`](app/actions/commerce.ts:986), [`adminAppendTrackingEventAction`](app/actions/commerce.ts:1011) | `Shipment`, `ShipmentTrackingEvent` | `shipping:write` | 100% Funcional con deduplicación y orden cronológico |
+| **Devoluciones e Inspección Física (RMA)** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:4360) | [`adminCreateReturnAction`](app/actions/commerce.ts:1042), [`adminInspectReturnAction`](app/actions/commerce.ts:1057) | `ReturnRequest`, `ReturnItem`, `InventoryMovement` | `returns:write` | 100% Funcional (reintegro solo tras inspección física) |
+| **Clientes y CRM** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:3815) | [`adminUpsertCustomerAction`](app/actions/commerce.ts:1260), [`adminDeleteCustomerAction`](app/actions/commerce.ts:1282) | `Customer`, `CustomerAddress` | `customers:write` | 100% Funcional |
+| **Reseñas de Clientes** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:5035) | [`adminModerateReviewAction`](app/actions/commerce.ts:1665), [`adminImportReviewsAction`](app/actions/commerce.ts:1686), [`adminRestoreHistoricalReviewsAction`](app/actions/commerce.ts:1718) | `CustomerReview` | `orders:write` | 100% Conectado en vivo con `/resenas` y `/products/[handle]` |
+| **Descuentos y Mayoristas** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:4485) | [`adminCreateDiscountAction`](app/actions/commerce.ts:1082), [`adminDeleteDiscountAction`](app/actions/commerce.ts:1304) | `Discount` | `discounts:write` | 100% Funcional |
+| **Cuentas de Personal (RBAC), Seguridad y Auditoría** | [`EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:5235) | [`adminUpsertStaffAccountAction`](app/actions/commerce.ts:1780), [`adminToggleStaffAccountActiveAction`](app/actions/commerce.ts:1805), [`switchAdminRoleAction`](app/actions/commerce.ts:215) | `StaffAccount`, `AuditLogEntry` | `SUPER_ADMIN` | Gestión completa de cuentas, roles y activación/desactivación |
 
 ---
 
-## 3. Implementation Phases & Verification Tracker
+## 2. Hallazgos de Auditoría y Mejoras Implementadas
 
-- [x] **Phase 1**: Project Audit & Comprehensive [`plan.md`](plan.md:1).
-- [x] **Phase 2**: Official Wompi Production & Sandbox REST API Client ([`lib/commerce/payments.ts`](lib/commerce/payments.ts:1)):
-  - Environment isolation validator (`inspectWompiConfiguration`, rejecting mixed test/prod keys).
-  - Explicit merchant authorization gate (`WOMPI_LIVE_PAYMENTS_AUTHORIZED` + Admin authorization toggle).
-  - Live Merchant Account verification (`fetchWompiMerchantAccount`: `GET /v1/merchants/{publicKey}`).
-  - Live Transaction verification & reconciliation (`fetchWompiTransactionById`: `GET /v1/transactions/{id}` and `fetchWompiTransactionsByReference`: `GET /v1/transactions?reference={ref}`).
-  - Strict block on simulated payments in production mode.
-- [x] **Phase 3**: Return-URL Server Verification & Real Transactional Order Confirmation Emails:
-  - When Wompi redirects back to `/rastrear?orden=...&token=...&id=<wompi_tx_id>`, automatically verify `<wompi_tx_id>` against Wompi's REST API on the server and synchronize order/inventory status.
-  - Send real HTML & plaintext Order Confirmation Email ([`sendOrderConfirmationEmail`](lib/commerce/email.ts:294)) upon `APPROVED` payment.
-- [x] **Phase 4**: Admin Dashboard Wompi Production Status, API Reconciliation & Settlement Tracking ([`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:860)):
-  - Display live Wompi Environment badge (`PRODUCTION` vs `SANDBOX`), key validation checklist, and explicit Merchant Live Payment Authorization control.
-  - Add **"Consultar API Oficial Wompi"** button to reconcile transactions directly against `production.wompi.co/v1` / `sandbox.wompi.co/v1` and track bank settlement/disbursement status.
-- [x] **Phase 5**: Automated Sandbox Tests & Production Readiness Verification ([`tests/enterprise-commerce.test.mts`](tests/enterprise-commerce.test.mts:1)):
-  - Test environment isolation (rejecting test keys in production and prod keys in sandbox).
-  - Test explicit merchant authorization gate (blocking live payments unless authorized).
-  - Test blocking simulated approvals in production mode.
-  - Test authoritative Wompi REST API verification, webhook checksum validation, order confirmation email dispatch, and settlement status tracking.
-- [x] **Phase 6**: Dual Business Line (`WATER_FILTERS` & `ECOLOGICAL_PRODUCTS`), VIDECOL Branding (`logo-videcol.png`), Content Isolation, Dedicated `"Reseñas"` (`/resenas`), Redesigned `"Ser Distribuidores"` (`/distribuidores`, replacing `"Contacto B2B"`), Mobile Checkout Redesign, Free Shipping on Prepaid Orders, and Cash on Delivery Rejected-Order Controls (Coordinadora):
-  - **Navigation & Dedicated Views**:
-    - Remove `"Contacto B2B"` / `"Contactos"` and maintain two separate routes in navigation:
-      - **`"Reseñas"` (`/resenas`)**: Dedicated solely to authentic customer reviews (`commerceDb.reviews`), supporting water filters, replacement cartridges, compostable bags, and ecological products, with verified purchase validation against real orders (`db.orders`) and Admin moderation/import.
-      - **`"Ser Distribuidores"` (`/distribuidores`)**: Redesigned high-conversion distributor program page & section for becoming an authorized VIDECOL distributor across both business lines.
-  - **Strict Content Isolation**: Filter views show only filters/cartridges; ecological views show only ecological products; bag views show only bags, descriptions, stock, and reviews; product detail pages load product-specific technical accordions, same-line related products, and DB-calculated review counts.
-  - **Free Shipping & COD Controls**: **Todo envío que no sea Contra Entrega es GRATIS (`$0 COP` / `"Envío gratis"`)** para cualquier método de pago distinto a Contra Entrega (`WOMPI`, `MERCADO_PAGO`, `MANUAL_TRANSFER`, conservando `internalCarrierCostCop` internamente y preservando `$0 COP` al crear la guía en `createShipmentForOrder`), cotización explícita de envío únicamente para Contra Entrega, opción de anticipo de envío (`"Paga el envío ahora y los productos al recibir"`, `COD_SHIPPING_PREPAID`), validación de historial de entregas del cliente (`UNKNOWN_HISTORY` para clientes nuevos) y seguimiento de 12 estados de entrega y liquidación de transportadora.
-
+1. **ADM-01 · Visibilidad Estricta de Productos `DRAFT` y `ARCHIVED` en Storefront ([`lib/shopify/index.ts`](lib/shopify/index.ts:76))**:
+   - **Hallazgo**: `getProducts()` filtraba `p.status === "ACTIVE"`, pero `getProduct(handle)` filtraba `p.status !== "ARCHIVED"`, lo que permitía que un producto guardado como borrador (`DRAFT`) fuera accesible por URL directa `/products/[handle]`.
+   - **Corrección**: Se actualiza `getProduct(handle)` para exigir `p.status === "ACTIVE"` en la tienda pública, y se agrega el selector de estado inicial (`ACTIVE` | `DRAFT`) directamente en el formulario de creación de productos en `/admin`.
+2. **ADM-02 · Protección de Registros Históricos (Cancelación/Archivo en lugar de Eliminación Irrestricta) ([`lib/commerce/engine.ts`](lib/commerce/engine.ts:4728))**:
+   - **Hallazgo**: `deleteOrderRecord` permitía eliminar pedidos pagados si aún no tenían guía emitida.
+   - **Corrección**: Se bloquea la eliminación física de pedidos históricos pagados, parcialmente pagados, entregados o con transacciones financieras registradas, exigiendo el flujo de cancelación (`cancelOrderAndReleaseStock`), devolución/reembolso (`processReturnInspection`) o archivo, preservando la integridad contable y del kardex.
+3. **ADM-03 · Gestión Completa de Cuentas de Personal Autorizado (`StaffAccount`) con Activación/Desactivación**:
+   - **Corrección**: Se incorpora `staffAccounts: StaffAccount[]` en la base de datos transaccional con soporte para creación de cuentas de operadores/gerentes, asignación de rol (`ADMIN`, `SALES_MANAGER`, `INVENTORY_MANAGER`, `WAREHOUSE_OPERATOR`, `SUPPORT`, `VIEWER`), activación/desactivación inmediata en el servidor (restringido exclusivamente a `SUPER_ADMIN`) y autenticación por correo, contraseña y PIN.
+4. **ADM-04 · Analítica Real Extendida con Saldos Contra Entrega (COD), Recaudos Confirmados, Liquidaciones Pendientes y Ventas por Categoría/Packs ([`lib/commerce/engine.ts`](lib/commerce/engine.ts:3602))**:
+   - **Corrección**: Se amplía `computeBusinessLineAnalytics` para calcular y exponer en las 3 vistas (`General`, `Filtros de agua`, `Productos ecológicos`):
+     - `individualUnitsSold`, `packsSold`, `physicalBaseUnitsDeducted`
+     - `salesByCategory` (ventas brutas, ventas netas, costo COGS, utilidad bruta y unidades/packs por categoría)
+     - `codMetrics` (`codOrdersCount`, `codPendingCollectionCop`, `codConfirmedCollectionsCop`, `codPendingCarrierSettlementCop`, `codSettledToMerchantCop`).
+5. **SEC-11 · Sanitización Server-Side contra Stored XSS y Validación de Imágenes ([`lib/commerce/engine.ts`](lib/commerce/engine.ts:930))**:
+   - **Corrección**: Se agrega `sanitizeStorefrontHtml()` y `validateSafeImageUrlOrDataUri()` en el servidor al crear/editar productos y al enviar/importar reseñas, bloqueando etiquetas `<script>`, `<iframe>`, `<object>`, atributos `on*=` y esquemas `javascript:`/`data:text/html`, y limitando imágenes `data:image/...` a formatos seguros (`png`, `jpeg`, `webp`, `gif`, `svg+xml`) de máximo `2.5 MB`.

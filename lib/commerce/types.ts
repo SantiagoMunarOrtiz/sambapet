@@ -14,6 +14,18 @@ export type UserRole =
   | "SUPPORT"
   | "VIEWER";
 
+export interface StaffAccount {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  assignedWarehouseId: string | null;
+  active: boolean;
+  password?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type BusinessLine = "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS";
 
 export const BUSINESS_LINE_LABELS: Record<BusinessLine, string> = {

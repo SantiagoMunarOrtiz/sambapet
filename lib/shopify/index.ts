@@ -73,7 +73,7 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
 export async function getProduct(handle: string): Promise<Product | null> {
   if (!isShopifyConfigured) {
     return commerceDb.read((db) => {
-      const ep = db.products.find((p) => p.handle === handle && p.status !== "ARCHIVED");
+      const ep = db.products.find((p) => p.handle === handle && p.status === "ACTIVE");
       return ep ? mapEnterpriseProductToStorefrontProduct(db, ep) : null;
     });
   }

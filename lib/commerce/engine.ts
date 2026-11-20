@@ -47,6 +47,7 @@ import type {
   ReviewModerationStatus,
   Shipment,
   ShipmentStatus,
+  StaffAccount,
   StockTransfer,
   UserRole,
   WebhookEventLog,
@@ -949,6 +950,49 @@ export async function receivePurchaseOrderStock(input: {
 }
 
 /**
+ * Security Helpers: Server-side HTML escaping, XSS sanitization & Image upload validation (OWASP ASVS)
+ */
+export function escapeHtmlText(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function sanitizeStorefrontHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<(object|embed|form|meta|link|style|base)[\s\S]*?>/gi, "")
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:javascript|vbscript|data:text\/html)\s*:/gi, "blocked:");
+}
+
+export function validateSafeImageUrlOrDataUri(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|vbscript|data:text\/html|file):/i.test(trimmed)) {
+    throw new Error("URL de imagen bloqueada por política de seguridad.");
+  }
+  if (trimmed.startsWith("data:")) {
+    if (!/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,[a-zA-Z0-9+/=\s]+$/i.test(trimmed)) {
+      throw new Error("Formato de imagen no permitido. Usa PNG, JPEG, WEBP, GIF o SVG.");
+    }
+    if (trimmed.length > 3_500_000) {
+      throw new Error("El archivo de imagen excede el tamaño máximo permitido (2.5 MB).");
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith("/") || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  throw new Error("Ruta de imagen inválida. Usa una ruta local (/images/...) o URL HTTPS.");
+}
+
+/**
  * 4. PRODUCT & VARIANT MANAGEMENT (WITH UNIQUE SKU ENFORCEMENT)
  */
 export async function createCatalogProduct(input: {
@@ -1121,29 +1165,32 @@ export async function createCatalogProduct(input: {
         ? input.images
             .filter((img) => Boolean(img.url?.trim()))
             .map((img) => ({
-              url: img.url.trim(),
-              altText: img.altText?.trim() || input.title.trim(),
+              url: validateSafeImageUrlOrDataUri(img.url) ?? defaultImg,
+              altText: escapeHtmlText(img.altText?.trim() || input.title.trim()),
               width: 800,
               height: 800,
             }))
         : [
             {
-              url: defaultImg,
-              altText: input.title.trim(),
+              url: validateSafeImageUrlOrDataUri(defaultImg) ?? "/images/products/quavite-chrome-1.webp",
+              altText: escapeHtmlText(input.title.trim()),
               width: 800,
               height: 800,
             },
           ];
 
+    const cleanTitle = escapeHtmlText(input.title.trim());
+    const cleanDescription = input.description.trim();
+
     const newProduct: EnterpriseProduct = {
       id: productId,
       reference,
       handle,
-      title: input.title.trim(),
-      description: input.description.trim(),
-      descriptionHtml: `<p>${input.description.trim()}</p>`,
-      seoTitle: input.title.trim(),
-      seoDescription: input.description.trim().slice(0, 155),
+      title: cleanTitle,
+      description: cleanDescription,
+      descriptionHtml: sanitizeStorefrontHtml(`<p>${escapeHtmlText(cleanDescription)}</p>`),
+      seoTitle: cleanTitle,
+      seoDescription: cleanDescription.slice(0, 155),
       brand: businessLine === "ECOLOGICAL_PRODUCTS" ? "VIDECOL" : "VIDECOL · Quavite",
       businessLine,
       category: input.category,
@@ -3687,9 +3734,31 @@ export function computeBusinessLineAnalytics(
   let merchantFundedShippingCostCop = 0;
   let allocatedPaymentFeesCop = 0;
   let unitsSold = 0;
+  let individualUnitsSold = 0;
+  let packsSold = 0;
+  let physicalBaseUnitsDeducted = 0;
   let distinctOrdersInView = 0;
   let distinctPaidOrdersInView = 0;
+  let codOrdersCount = 0;
+  let codPendingCollectionCop = 0;
+  let codConfirmedCollectionsCop = 0;
+  let codPendingCarrierSettlementCop = 0;
+  let codSettledToMerchantCop = 0;
   const incompleteCostSkusSet = new Set<string>();
+
+  const categoryStatsMap = new Map<
+    string,
+    {
+      category: string;
+      businessLine: BusinessLine;
+      unitsSold: number;
+      packsSold: number;
+      grossSalesCop: number;
+      netSalesCop: number;
+      costCop: number;
+      grossProfitCop: number;
+    }
+  >();
 
   const skuStatsMap = new Map<
     string,
@@ -3733,6 +3802,41 @@ export function computeBusinessLineAnalytics(
 
     if (matchingItems.length === 0) continue;
     distinctOrdersInView += 1;
+
+    // Attribute COD balances, confirmed collections, and carrier settlements proportionally to matching items
+    if (
+      ord.status !== "cancelled" &&
+      (ord.paymentProvider === "CASH_ON_DELIVERY" || Boolean(ord.codControl))
+    ) {
+      codOrdersCount += 1;
+      const ordSub = ord.items.reduce((s, i) => s + i.lineTotal, 0);
+      const matchSub = matchingItems.reduce((s, i) => s + i.lineTotal, 0);
+      const shareRatio = ordSub > 0 ? matchSub / ordSub : 1;
+
+      const remOnDelivery = Math.round(
+        (ord.remainingBalanceOnDeliveryCop ?? 0) * shareRatio,
+      );
+      const totalAttributed = Math.round(ord.total * shareRatio);
+      const codStatus = ord.codControl?.codDeliveryStatus;
+      const settlementStatus = ord.codControl?.carrierSettlementStatus;
+
+      if (
+        codStatus !== "REFUSED" &&
+        codStatus !== "RETURNING_TO_SENDER" &&
+        codStatus !== "RETURNED" &&
+        remOnDelivery > 0
+      ) {
+        codPendingCollectionCop += remOnDelivery;
+      }
+      if (codStatus === "COD_COLLECTION_CONFIRMED" || ord.paymentStatus === "paid") {
+        codConfirmedCollectionsCop += totalAttributed;
+      }
+      if (settlementStatus === "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING") {
+        codPendingCarrierSettlementCop += totalAttributed;
+      } else if (settlementStatus === "SETTLEMENT_RECEIVED_BY_MERCHANT") {
+        codSettledToMerchantCop += totalAttributed;
+      }
+    }
 
     const isPaid =
       ord.status !== "cancelled" &&
@@ -3837,12 +3941,39 @@ export function computeBusinessLineAnalytics(
       allocatedPaymentFeesCop += alloc.fee;
       unitsSold += item.quantity;
 
+      const packMultiplier = Math.max(1, item.unitsPerPackSnapshot ?? 1);
+      const isPackOrBundle = packMultiplier > 1 || Boolean(item.isBundle);
+      if (isPackOrBundle) {
+        packsSold += item.quantity;
+      } else {
+        individualUnitsSold += item.quantity;
+      }
+      physicalBaseUnitsDeducted += item.quantity * packMultiplier;
+
       dayEntry.netSalesCop += itemNet;
       dayEntry.grossProfitCop += itemNet - itemCogs;
       dayEntry.unitsSold += item.quantity;
 
       const itemLine = resolveItemBusinessLine(item);
       const itemCat = resolveItemCategory(item);
+      const catEntry = categoryStatsMap.get(itemCat) ?? {
+        category: itemCat,
+        businessLine: itemLine,
+        unitsSold: 0,
+        packsSold: 0,
+        grossSalesCop: 0,
+        netSalesCop: 0,
+        costCop: 0,
+        grossProfitCop: 0,
+      };
+      catEntry.unitsSold += item.quantity;
+      if (isPackOrBundle) catEntry.packsSold += item.quantity;
+      catEntry.grossSalesCop += itemGross;
+      catEntry.netSalesCop += itemNet;
+      catEntry.costCop += itemCogs;
+      catEntry.grossProfitCop += itemNet - itemCogs;
+      categoryStatsMap.set(itemCat, catEntry);
+
       const skuEntry = skuStatsMap.get(item.sku) ?? {
         sku: item.sku,
         productId: item.productId,
@@ -3931,6 +4062,10 @@ export function computeBusinessLineAnalytics(
     a.date.localeCompare(b.date),
   );
 
+  const salesByCategory = [...categoryStatsMap.values()].sort(
+    (a, b) => b.netSalesCop - a.netSalesCop,
+  );
+
   return {
     businessLine: lineFilter,
     paidProductSalesCop,
@@ -3950,6 +4085,16 @@ export function computeBusinessLineAnalytics(
     paidOrdersCount: distinctPaidOrdersInView,
     mixedOrdersCount,
     unitsSold,
+    individualUnitsSold,
+    packsSold,
+    physicalBaseUnitsDeducted,
+    codMetrics: {
+      codOrdersCount,
+      codPendingCollectionCop,
+      codConfirmedCollectionsCop,
+      codPendingCarrierSettlementCop,
+      codSettledToMerchantCop,
+    },
     inventoryValueAtCostCop,
     currentOnHandUnits,
     availableUnits,
@@ -3962,6 +4107,7 @@ export function computeBusinessLineAnalytics(
     lowStockLevels,
     outOfStockLevels,
     bestSellingProducts,
+    salesByCategory,
     salesTrendsByDate,
   };
 }
@@ -4296,6 +4442,8 @@ export async function updateCatalogProductAndVariant(input: {
   category?: string;
   description?: string;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  presentationTitle?: string;
+  sku?: string;
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
@@ -4324,7 +4472,9 @@ export async function updateCatalogProductAndVariant(input: {
     }
     if (input.description && input.description.trim() !== product.description) {
       product.description = input.description.trim();
-      product.descriptionHtml = `<p>${input.description.trim()}</p>`;
+      product.descriptionHtml = sanitizeStorefrontHtml(
+        `<p>${escapeHtmlText(input.description.trim())}</p>`,
+      );
       changes.push("Descripción actualizada");
     }
     if (input.status && input.status !== product.status) {
@@ -4335,8 +4485,8 @@ export async function updateCatalogProductAndVariant(input: {
       product.images = input.images
         .filter((img) => Boolean(img.url?.trim()))
         .map((img) => ({
-          url: img.url.trim(),
-          altText: img.altText?.trim() || product.title,
+          url: validateSafeImageUrlOrDataUri(img.url) ?? "/images/products/quavite-chrome-1.webp",
+          altText: escapeHtmlText(img.altText?.trim() || product.title),
           width: 800,
           height: 800,
         }));
@@ -4373,6 +4523,20 @@ export async function updateCatalogProductAndVariant(input: {
       : product.variants[0];
 
     if (variant) {
+      if (input.presentationTitle && input.presentationTitle.trim() !== variant.title) {
+        changes.push(`Presentación (${variant.sku}): "${variant.title}" → "${input.presentationTitle.trim()}"`);
+        variant.title = escapeHtmlText(input.presentationTitle.trim());
+        variant.selectedOptions = [{ name: "Presentación", value: variant.title }];
+      }
+      if (input.sku && input.sku.trim().toUpperCase() !== variant.sku) {
+        const nextSku = input.sku.trim().toUpperCase();
+        const dup = db.products.some((p) =>
+          p.variants.some((v) => v.id !== variant.id && v.sku.toUpperCase() === nextSku),
+        );
+        if (dup) throw new Error(`El SKU '${nextSku}' ya existe en el catálogo.`);
+        changes.push(`SKU: ${variant.sku} → ${nextSku}`);
+        variant.sku = nextSku;
+      }
       if (input.sellingPrice !== undefined && input.sellingPrice > 0) {
         changes.push(
           `Precio (${variant.sku}): $${variant.sellingPrice.toLocaleString("es-CO")} → $${input.sellingPrice.toLocaleString("es-CO")} COP`,
@@ -4772,6 +4936,23 @@ export async function deleteOrderRecord(input: {
     const ord = db.orders.find((o) => o.id === input.orderId);
     if (!ord) throw new Error("Pedido no encontrado.");
 
+    // Protect historical orders that have financial payments, shipments, or completed fulfillment
+    // from unrestricted physical deletion (must use cancellation, RMA refund, or archiving).
+    const hasHistoricalFinancialOrFulfillmentRecord =
+      ord.paymentStatus === "paid" ||
+      ord.paymentStatus === "partially_paid" ||
+      ord.paymentStatus === "refunded" ||
+      ord.paymentStatus === "partially_refunded" ||
+      ord.fulfillmentStatus === "shipped" ||
+      ord.fulfillmentStatus === "delivered" ||
+      db.shipments.some((s) => s.orderId === ord.id);
+
+    if (hasHistoricalFinancialOrFulfillmentRecord) {
+      throw new Error(
+        `El pedido histórico ${ord.orderNumber} tiene pagos, despachos o movimientos contables asociados y no puede eliminarse físicamente. Utiliza el flujo de Cancelación, Devolución (RMA) o Archivo para preservar la trazabilidad contable.`,
+      );
+    }
+
     // Release any reserved/committed stock first if not yet fulfilled
     for (const alloc of ord.allocations) {
       if (alloc.status === "RESERVED" || alloc.status === "COMMITTED") {
@@ -5125,11 +5306,12 @@ export async function submitAuthenticCustomerReview(input: {
   autoPublish?: boolean;
 }) {
   return commerceDb.withTransaction((db, outbox) => {
-    const cleanName = input.customerDisplayName.trim();
+    const cleanName = escapeHtmlText(input.customerDisplayName.trim());
     const cleanEmail = input.customerEmail.trim().toLowerCase();
-    const cleanTitle = input.title.trim();
-    const cleanComment = input.comment.trim();
+    const cleanTitle = escapeHtmlText(input.title.trim());
+    const cleanComment = escapeHtmlText(input.comment.trim());
     const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
+    const safePhotoUrl = validateSafeImageUrlOrDataUri(input.photoUrl);
 
     if (cleanName.length < 2 || !cleanEmail.includes("@")) {
       throw new Error("Ingresa tu nombre y un correo electrónico válido.");
@@ -5180,8 +5362,8 @@ export async function submitAuthenticCustomerReview(input: {
       orderNumber: qualifyingOrder?.orderNumber ?? (cleanOrdNum || null),
       verifiedPurchase: Boolean(qualifyingOrder),
       status: input.autoPublish === false ? "PENDING_MODERATION" : "PUBLISHED",
-      photoUrl: input.photoUrl?.trim() || null,
-      photoCaption: input.photoCaption?.trim() || null,
+      photoUrl: safePhotoUrl,
+      photoCaption: input.photoCaption?.trim() ? escapeHtmlText(input.photoCaption.trim()) : null,
       helpfulCount: 0,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -5399,5 +5581,129 @@ export function getPublishedReviewsAndSummary(
     verifiedCount,
     starDistribution,
   };
+}
+
+/**
+ * 14. STAFF & ADMINISTRATOR ACCOUNT MANAGEMENT (RBAC CRUD & ACTIVATION/DEACTIVATION)
+ * Restricted strictly to SUPER_ADMIN on the server.
+ */
+export async function upsertStaffAccount(input: {
+  id?: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  assignedWarehouseId?: string | null;
+  password?: string;
+  active?: boolean;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (input.actorRole !== "SUPER_ADMIN") {
+    throw new Error("Acceso denegado: Solo el SUPER_ADMIN puede crear o modificar cuentas de personal.");
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanName = escapeHtmlText(input.name.trim());
+    if (!cleanEmail.includes("@") || cleanName.length < 2) {
+      throw new Error("Ingresa un nombre y correo corporativo válidos para la cuenta de personal.");
+    }
+
+    if (!Array.isArray(db.staffAccounts)) {
+      db.staffAccounts = [];
+    }
+
+    const nowIso = new Date().toISOString();
+    const existing = db.staffAccounts.find(
+      (s) => (input.id && s.id === input.id) || s.email.toLowerCase() === cleanEmail,
+    );
+
+    if (existing) {
+      existing.name = cleanName;
+      existing.email = cleanEmail;
+      existing.role = input.role;
+      existing.assignedWarehouseId = input.assignedWarehouseId ?? existing.assignedWarehouseId;
+      if (input.password && input.password.trim().length >= 6) {
+        existing.password = input.password.trim();
+      }
+      if (input.active !== undefined) {
+        existing.active = input.active;
+      }
+      existing.updatedAt = nowIso;
+
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "STAFF_ACCOUNT_UPDATED",
+        entityType: "StaffAccount",
+        entityId: existing.id,
+        summary: `Cuenta de personal ${existing.email} actualizada (Rol: ${existing.role}, Activa: ${existing.active}).`,
+      });
+      return existing;
+    }
+
+    const created: StaffAccount = {
+      id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+      email: cleanEmail,
+      name: cleanName,
+      role: input.role,
+      assignedWarehouseId: input.assignedWarehouseId ?? null,
+      active: input.active ?? true,
+      ...(input.password && input.password.trim().length >= 6
+        ? { password: input.password.trim() }
+        : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    db.staffAccounts.push(created);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "STAFF_ACCOUNT_CREATED",
+      entityType: "StaffAccount",
+      entityId: created.id,
+      summary: `Nueva cuenta de personal creada para ${created.email} con rol ${created.role}.`,
+    });
+
+    return created;
+  });
+}
+
+export async function toggleStaffAccountActive(input: {
+  staffId: string;
+  active: boolean;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (input.actorRole !== "SUPER_ADMIN") {
+    throw new Error("Acceso denegado: Solo el SUPER_ADMIN puede activar o desactivar cuentas de personal.");
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
+    const target = db.staffAccounts.find((s) => s.id === input.staffId);
+    if (!target) throw new Error("Cuenta de personal no encontrada.");
+    if (target.id === "usr-super-admin" && !input.active) {
+      throw new Error("No se puede desactivar la cuenta maestra principal SUPER_ADMIN.");
+    }
+
+    target.active = input.active;
+    target.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: input.active ? "STAFF_ACCOUNT_ACTIVATED" : "STAFF_ACCOUNT_DEACTIVATED",
+      entityType: "StaffAccount",
+      entityId: target.id,
+      summary: `Cuenta de personal ${target.email} (${target.role}) ${
+        input.active ? "activada" : "desactivada"
+      } por ${input.actorEmail}.`,
+    });
+
+    return target;
+  });
 }
 

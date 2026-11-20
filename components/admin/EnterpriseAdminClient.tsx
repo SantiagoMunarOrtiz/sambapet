@@ -33,6 +33,7 @@ import {
   adminSaveWompiCredentialsAction,
   adminSetWompiLiveAuthorizationAction,
   adminSyncTransactionWithWompiApiAction,
+  adminToggleStaffAccountActiveAction,
   adminUpdateCodDeliveryAndSettlementAction,
   adminUpdateCodSettingsAction,
   adminUpdateLowStockThresholdAction,
@@ -40,6 +41,7 @@ import {
   adminUpdateOrderStatusAction,
   adminUpdateProductAction,
   adminUpsertCustomerAction,
+  adminUpsertStaffAccountAction,
   adminVerifyWompiMerchantAccountAction,
   getAdminDashboardSnapshotAction,
   logoutAdminAction,
@@ -302,6 +304,13 @@ export function EnterpriseAdminClient({
   const [revTitle, setRevTitle] = useState("");
   const [revComment, setRevComment] = useState("");
   const [revPhotoUrl, setRevPhotoUrl] = useState("");
+
+  // Staff Account CRUD form state (RBAC)
+  const [staffName, setStaffName] = useState("");
+  const [staffEmail, setStaffEmail] = useState("");
+  const [staffRole, setStaffRole] = useState<UserRole>("INVENTORY_MANAGER");
+  const [staffWarehouseId, setStaffWarehouseId] = useState<string>("wh-bog-01");
+  const [staffPassword, setStaffPassword] = useState("");
 
   const showToast = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -867,13 +876,13 @@ export function EnterpriseAdminClient({
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                     <span className="text-[11px] font-semibold text-slate-500">
-                      Pedidos Pagados y Unidades
+                      Pedidos Pagados, Unidades y Packs
                     </span>
                     <p className="mt-1 font-mono text-base font-bold text-slate-900">
                       {activeLineMetrics.paidOrdersCount} pedidos · {activeLineMetrics.unitsSold} uds
                     </p>
                     <p className="text-[10px] text-slate-500">
-                      Pedidos Mixtos detectados: {activeLineMetrics.mixedOrdersCount}
+                      Indiv: {activeLineMetrics.individualUnitsSold} · Packs: {activeLineMetrics.packsSold} · Base física: {activeLineMetrics.physicalBaseUnitsDeducted} · Mixtos: {activeLineMetrics.mixedOrdersCount}
                     </p>
                   </div>
 
@@ -888,6 +897,57 @@ export function EnterpriseAdminClient({
                       En mano: {activeLineMetrics.currentOnHandUnits} · Disp:{" "}
                       {activeLineMetrics.availableUnits} · Bajo: {activeLineMetrics.lowStockCount} ·
                       Agotado: {activeLineMetrics.outOfStockCount}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bloque de Saldos Contra Entrega (COD), Recaudos Confirmados, Liquidaciones de Transportadora y Ventas por Categoría */}
+                <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3">
+                    <span className="text-[11px] font-semibold text-amber-900">
+                      Saldo Contra Entrega por Recaudar
+                    </span>
+                    <p className="mt-1 font-mono text-sm font-bold text-amber-900">
+                      {cop(activeLineMetrics.codMetrics?.codPendingCollectionCop ?? 0)}
+                    </p>
+                    <p className="text-[10px] text-amber-800">
+                      Pedidos COD activos en esta vista: {activeLineMetrics.codMetrics?.codOrdersCount ?? 0}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5] p-3">
+                    <span className="text-[11px] font-semibold text-[#047857]">
+                      Recaudos Contra Entrega Confirmados
+                    </span>
+                    <p className="mt-1 font-mono text-sm font-bold text-[#047857]">
+                      {cop(activeLineMetrics.codMetrics?.codConfirmedCollectionsCop ?? 0)}
+                    </p>
+                    <p className="text-[10px] text-emerald-800">
+                      Efectivo recibido por transportadora en entrega
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Liquidación Transportadora Pendiente
+                    </span>
+                    <p className="mt-1 font-mono text-sm font-bold text-slate-900">
+                      {cop(activeLineMetrics.codMetrics?.codPendingCarrierSettlementCop ?? 0)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Recaudado por Coordinadora pendiente de giro
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                    <span className="text-[11px] font-semibold text-emerald-900">
+                      Liquidaciones Recibidas en Banco
+                    </span>
+                    <p className="mt-1 font-mono text-sm font-bold text-[#047857]">
+                      {cop(activeLineMetrics.codMetrics?.codSettledToMerchantCop ?? 0)}
+                    </p>
+                    <p className="text-[10px] text-emerald-800">
+                      Conciliado en cuenta bancaria de VIDECOL SAS
                     </p>
                   </div>
                 </div>
@@ -5460,6 +5520,203 @@ export function EnterpriseAdminClient({
                   <p className="mt-1 text-2xl font-bold text-red-700">
                     {data.analytics.paymentStats.failedWebhooksCount}
                   </p>
+                </div>
+              </div>
+
+              {/* Gestión de Cuentas de Personal Autorizado y Roles (RBAC) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Gestión de Cuentas de Personal Autorizado, Roles (RBAC) y Activación
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Solo el <strong>SUPER_ADMIN</strong> puede crear cuentas de personal, asignar permisos por rol o activar/desactivar el acceso administrativo en el servidor.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-xs font-bold text-[#047857]">
+                    {(data.staffAccounts ?? []).filter((s) => s.active).length} cuentas activas
+                  </span>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <p className="text-xs font-bold text-slate-800">
+                    + Crear o Actualizar Cuenta de Personal Autorizado
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Nombre Completo *
+                      </label>
+                      <input
+                        value={staffName}
+                        onChange={(e) => setStaffName(e.target.value)}
+                        placeholder="Ej. Camilo Torres"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Correo Corporativo *
+                      </label>
+                      <input
+                        type="email"
+                        value={staffEmail}
+                        onChange={(e) => setStaffEmail(e.target.value)}
+                        placeholder="operador@videcol.co"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Rol Asignado (RBAC) *
+                      </label>
+                      <select
+                        value={staffRole}
+                        onChange={(e) => setStaffRole(e.target.value as UserRole)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <option value="ADMIN">ADMIN (Administrador General)</option>
+                        <option value="SALES_MANAGER">SALES_MANAGER (Ventas y Pedidos)</option>
+                        <option value="INVENTORY_MANAGER">INVENTORY_MANAGER (Inventario y Compras)</option>
+                        <option value="WAREHOUSE_OPERATOR">WAREHOUSE_OPERATOR (Bodega y Despachos)</option>
+                        <option value="SUPPORT">SUPPORT (Soporte y RMA)</option>
+                        <option value="VIEWER">VIEWER (Solo Lectura / Auditor)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Bodega Asignada
+                      </label>
+                      <select
+                        value={staffWarehouseId}
+                        onChange={(e) => setStaffWarehouseId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <option value="">Todas las bodegas</option>
+                        {data.warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.code} — {w.city}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Contraseña de Acceso
+                      </label>
+                      <input
+                        type="password"
+                        value={staffPassword}
+                        onChange={(e) => setStaffPassword(e.target.value)}
+                        placeholder="Mínimo 6 caracteres"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            await adminUpsertStaffAccountAction({
+                              name: staffName,
+                              email: staffEmail,
+                              role: staffRole,
+                              assignedWarehouseId: staffWarehouseId || null,
+                              password: staffPassword || undefined,
+                              active: true,
+                            });
+                            await refreshSnapshot();
+                            setStaffName("");
+                            setStaffEmail("");
+                            setStaffPassword("");
+                            showToast("ok", "Cuenta de personal guardada y auditada.");
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+                    >
+                      + Guardar Cuenta de Personal
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="pb-2">Nombre</th>
+                        <th className="pb-2">Correo</th>
+                        <th className="pb-2">Rol RBAC</th>
+                        <th className="pb-2">Bodega</th>
+                        <th className="pb-2">Estado</th>
+                        <th className="pb-2 text-right">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(data.staffAccounts ?? []).map((stf) => (
+                        <tr key={stf.id}>
+                          <td className="py-2.5 font-semibold text-slate-900">{stf.name}</td>
+                          <td className="py-2.5 font-mono text-[11px]">{stf.email}</td>
+                          <td className="py-2.5">
+                            <span className="rounded bg-[#ECFDF5] px-2 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                              {stf.role}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-slate-500">
+                            {stf.assignedWarehouseId ?? "Global"}
+                          </td>
+                          <td className="py-2.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                stf.active
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-red-100 text-red-800"
+                              }`}
+                            >
+                              {stf.active ? "ACTIVA" : "DESACTIVADA"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {stf.id !== "usr-super-admin" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      await adminToggleStaffAccountActiveAction({
+                                        staffId: stf.id,
+                                        active: !stf.active,
+                                      });
+                                      await refreshSnapshot();
+                                      showToast(
+                                        "ok",
+                                        `Cuenta ${stf.email} ${!stf.active ? "activada" : "desactivada"}.`,
+                                      );
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
+                                }
+                                className={`rounded border px-2.5 py-1 text-[11px] font-semibold ${
+                                  stf.active
+                                    ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
+                                    : "border-[#047857] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]"
+                                }`}
+                              >
+                                {stf.active ? "Desactivar Acceso" : "Reactivar Acceso"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 

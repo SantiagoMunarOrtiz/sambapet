@@ -15,6 +15,7 @@ import type {
   PurchaseOrder,
   ReturnRequest,
   Shipment,
+  StaffAccount,
   StockTransfer,
   Supplier,
   SystemNotification,
@@ -326,10 +327,44 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
   },
 ];
 
+export const DEFAULT_STAFF_ACCOUNTS: StaffAccount[] = [
+  {
+    id: "usr-super-admin",
+    email: "admin@quavite.co",
+    name: "Santiago Munar · Director de Operaciones VIDECOL",
+    role: "SUPER_ADMIN",
+    assignedWarehouseId: null,
+    active: true,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
+  },
+  {
+    id: "usr-inv-manager",
+    email: "inventario@videcol.co",
+    name: "Coordinación de Inventario y Bodegas VIDECOL",
+    role: "INVENTORY_MANAGER",
+    assignedWarehouseId: "wh-bog-01",
+    active: true,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
+  },
+  {
+    id: "usr-sales-manager",
+    email: "ventas@videcol.co",
+    name: "Gerencia Comercial y Contra Entrega VIDECOL",
+    role: "SALES_MANAGER",
+    assignedWarehouseId: null,
+    active: true,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
+  },
+];
+
 export interface CommerceDatabaseState {
   sequences: Record<string, number>;
   processedIdempotencyKeys: string[];
   wompiRuntimeAuth?: WompiRuntimeAuthorizationState;
+  staffAccounts?: StaffAccount[];
   warehouses: Warehouse[];
   suppliers: Supplier[];
   products: EnterpriseProduct[];
@@ -1630,6 +1665,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
         "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
     },
     reviews: RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r })),
+    staffAccounts: DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s })),
     shipments: [],
     returns: [],
     discounts,

@@ -30,6 +30,7 @@ import {
   createPurchaseOrder,
   createReturnRequest,
   createShipmentForOrder,
+  deleteOrderRecord,
   expireStaleReservations,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
@@ -45,10 +46,15 @@ import {
   receiveStockTransfer,
   registerShipmentTrackingEvent,
   restoreHistoricalCustomerReviews,
+  sanitizeStorefrontHtml,
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
+  toggleStaffAccountActive,
+  updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
   updateOrderFulfillmentLifecycle,
+  upsertStaffAccount,
+  validateSafeImageUrlOrDataUri,
 } from "../lib/commerce/engine";
 import {
   buildSignedWompiEventPayload,
@@ -1680,6 +1686,188 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       });
       assert.equal(restoreAgain.restoredCount, 0);
       assert.equal(restoreAgain.totalReviews, 15);
+    },
+  );
+
+  await t.test(
+    "19. End-to-End Admin-to-Storefront Lifecycle, XSS/Upload Security, Staff RBAC Account Management, Historical Order Protection & COD Analytics",
+    async () => {
+      // 1. Create an ecological product as DRAFT first, then edit & publish to ACTIVE
+      const ecoDraft = await createCatalogProduct({
+        businessLine: "ECOLOGICAL_PRODUCTS",
+        title: "Platos Biodegradables en Bagazo de Caña 23 cm <script>alert(1)</script>",
+        description: "Platos rígidos 100% compostables resistentes a calor y salsas.",
+        category: "Contenedores y Vajilla",
+        presentationTitle: "Paquete x 50 Platos",
+        stockUnitLabel: "paquete x 50 platos",
+        status: "DRAFT",
+        sku: "ECO-PLATOS-50",
+        purchaseCost: 11500,
+        sellingPrice: 24900,
+        initialWarehouseId: "wh-bog-01",
+        initialStock: 90,
+        reorderPoint: 15,
+        images: [{ url: "/images/products/eco-contenedores-bagazo.svg", altText: "Platos bagazo" }],
+        sustainability: {
+          isCompostable: true,
+          compostabilityType: "INDUSTRIAL_COMPOSTABLE",
+          certificationStandard: "ASTM D6400 / EN 13432",
+        },
+        packVariants: [
+          {
+            sku: "ECO-PLATOS-C500",
+            title: "Caja Mayorista x 10 Paquetes (500 Platos)",
+            purchaseCost: 115000,
+            sellingPrice: 229000,
+            unitsPerPack: 10,
+            stockUnitLabel: "caja x 10 paquetes",
+          },
+        ],
+        actorEmail: "admin@videcol.co",
+      });
+
+      assert.equal(ecoDraft.status, "DRAFT");
+      assert.ok(
+        !ecoDraft.title.includes("<script>"),
+        "Stored XSS tags must be escaped on product creation",
+      );
+      assert.ok(
+        !ecoDraft.descriptionHtml.includes("<script>"),
+        "descriptionHtml must be sanitized against XSS",
+      );
+
+      // Edit price, presentation, images, and publish to ACTIVE
+      const baseVarId = ecoDraft.variants[0].id;
+      const updatedEco = await updateCatalogProductAndVariant({
+        productId: ecoDraft.id,
+        variantId: baseVarId,
+        title: "Platos Biodegradables en Bagazo de Caña 23 cm",
+        status: "ACTIVE",
+        sellingPrice: 25900,
+        purchaseCost: 12000,
+        presentationTitle: "Paquete x 50 Platos Compostables",
+        images: [
+          { url: "/images/products/eco-contenedores-bagazo.svg", altText: "Vista principal" },
+        ],
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      assert.equal(updatedEco.status, "ACTIVE");
+      assert.equal(updatedEco.variants[0].sellingPrice, 25900);
+      assert.equal(updatedEco.variants[0].title, "Paquete x 50 Platos Compostables");
+
+      // Verify persistence and storefront mapping (pack of 10 availability = floor(90 / 10) = 9 boxes)
+      const mappedStorefront = commerceDb.read((db) => {
+        const found = db.products.find((p) => p.id === ecoDraft.id)!;
+        return mapEnterpriseProductToStorefrontProduct(db, found);
+      });
+      assert.equal(mappedStorefront.availableForSale, true);
+      assert.equal(mappedStorefront.variants[0].availableQuantity, 90);
+      assert.equal(mappedStorefront.variants[1].availableQuantity, 9);
+
+      // 2. Verify XSS sanitizer and upload validator reject malicious inputs
+      const cleanedHtml = sanitizeStorefrontHtml(
+        '<p onclick="alert(1)">Hola</p><script>evil()</script><a href="javascript:alert(1)">Link</a>',
+      );
+      assert.ok(!cleanedHtml.includes("<script>"));
+      assert.ok(!cleanedHtml.includes("onclick="));
+      assert.ok(!cleanedHtml.includes("javascript:"));
+
+      assert.throws(
+        () => validateSafeImageUrlOrDataUri("javascript:alert(1)"),
+        /bloqueada/i,
+      );
+      assert.throws(
+        () => validateSafeImageUrlOrDataUri("data:text/html;base64,PHNjcmlwdD4="),
+        /bloqueada|Formato/i,
+      );
+
+      // 3. Verify Historical Order Protection (paid orders cannot be physically deleted)
+      const paidOrder = commerceDb.read((db) =>
+        db.orders.find((o) => o.paymentStatus === "paid"),
+      )!;
+      assert.ok(paidOrder);
+      await assert.rejects(
+        () =>
+          deleteOrderRecord({
+            orderId: paidOrder.id,
+            actorEmail: "admin@videcol.co",
+            actorRole: "SUPER_ADMIN",
+          }),
+        /no puede eliminarse físicamente/i,
+        "Historical paid orders must be protected from unrestricted physical deletion",
+      );
+
+      // 4. Verify Staff Account Management (RBAC enforcement & account activation/deactivation)
+      await assert.rejects(
+        () =>
+          upsertStaffAccount({
+            email: "hacker@videcol.co",
+            name: "Intento Escalada",
+            role: "SUPER_ADMIN",
+            actorEmail: "ventas@videcol.co",
+            actorRole: "SALES_MANAGER",
+          }),
+        /Solo el SUPER_ADMIN/i,
+        "Non-SUPER_ADMIN must never be able to create or escalate staff accounts",
+      );
+
+      const newStaff = await upsertStaffAccount({
+        email: "bodega.medellin@videcol.co",
+        name: "Operador Bodega Medellín",
+        role: "WAREHOUSE_OPERATOR",
+        assignedWarehouseId: "wh-med-01",
+        password: "BodegaPassword2026!",
+        active: true,
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      assert.equal(newStaff.role, "WAREHOUSE_OPERATOR");
+      assert.equal(newStaff.active, true);
+
+      // Verify staff account can authenticate when active
+      const allStaffActive = commerceDb.read((db) => db.staffAccounts ?? []);
+      const loginActive = verifyAdminLoginCredentials({
+        email: "bodega.medellin@videcol.co",
+        password: "BodegaPassword2026!",
+        securityPin: process.env.ADMIN_SECURITY_PIN ?? "202600",
+        staffAccounts: allStaffActive,
+      });
+      assert.ok(loginActive);
+      assert.equal(loginActive.role, "WAREHOUSE_OPERATOR");
+
+      // Deactivate staff account and verify login is immediately blocked
+      await toggleStaffAccountActive({
+        staffId: newStaff.id,
+        active: false,
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      const allStaffAfterDeactivate = commerceDb.read((db) => db.staffAccounts ?? []);
+      const loginDeactivated = verifyAdminLoginCredentials({
+        email: "bodega.medellin@videcol.co",
+        password: "BodegaPassword2026!",
+        securityPin: process.env.ADMIN_SECURITY_PIN ?? "202600",
+        staffAccounts: allStaffAfterDeactivate,
+      });
+      assert.equal(
+        loginDeactivated,
+        null,
+        "Deactivated staff account must not be allowed to authenticate",
+      );
+
+      // 5. Verify Extended Sales Analytics (COD Metrics, Sales by Category, Packs vs Individual Units)
+      const fullAnalytics = commerceDb.read((db) => computeEnterpriseAnalytics(db));
+      assert.ok(fullAnalytics.byBusinessLine.ALL.salesByCategory.length >= 2);
+      assert.ok(fullAnalytics.byBusinessLine.ALL.packsSold >= 1);
+      assert.ok(
+        fullAnalytics.byBusinessLine.ECOLOGICAL_PRODUCTS.codMetrics
+          .codConfirmedCollectionsCop > 0,
+      );
+      assert.ok(
+        fullAnalytics.byBusinessLine.ECOLOGICAL_PRODUCTS.codMetrics
+          .codSettledToMerchantCop > 0,
+      );
     },
   );
 

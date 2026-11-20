@@ -66,11 +66,13 @@ import {
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
   syncPendingMercadoPagoOrdersFromApi,
+  toggleStaffAccountActive,
   updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
   updateCodWorkflowSettings,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
+  upsertStaffAccount,
   verifyAndSyncTransactionFromMercadoPagoApi,
   verifyAndSyncTransactionFromWompiApi,
 } from "@/lib/commerce/engine";
@@ -158,7 +160,8 @@ export async function loginAdminAction(input: {
     };
   }
 
-  const session = verifyAdminLoginCredentials(input);
+  const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+  const session = verifyAdminLoginCredentials({ ...input, staffAccounts });
   if (!session) {
     recordLoginAttempt(ip, false);
     await commerceDb.withTransaction((_db, outbox) => {
@@ -337,6 +340,7 @@ export async function getAdminDashboardSnapshotAction() {
     abandonedCartConfig: db.abandonedCartConfig,
     codSettings: db.codSettings,
     reviews: db.reviews ?? [],
+    staffAccounts: (db.staffAccounts ?? []).map(({ password: _p, ...rest }) => rest),
     shipments: db.shipments,
     returns: db.returns,
     discounts: db.discounts,
@@ -1801,6 +1805,50 @@ export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSet
   revalidatePath("/checkout");
   return settings;
 }
+
+/**
+ * Admin Action: Create or Update an Authorized Staff Account (Restricted to SUPER_ADMIN).
+ */
+export async function adminUpsertStaffAccountAction(input: {
+  id?: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  assignedWarehouseId?: string | null;
+  password?: string;
+  active?: boolean;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const baseRole = session.baseRole ?? session.role;
+  const staff = await upsertStaffAccount({
+    ...input,
+    actorEmail: session.email,
+    actorRole: baseRole,
+  });
+  revalidatePath("/admin");
+  const { password: _p, ...safeStaff } = staff;
+  return safeStaff;
+}
+
+/**
+ * Admin Action: Activate or Deactivate a Staff Account (Restricted to SUPER_ADMIN).
+ */
+export async function adminToggleStaffAccountActiveAction(input: {
+  staffId: string;
+  active: boolean;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const baseRole = session.baseRole ?? session.role;
+  const staff = await toggleStaffAccountActive({
+    ...input,
+    actorEmail: session.email,
+    actorRole: baseRole,
+  });
+  revalidatePath("/admin");
+  const { password: _p, ...safeStaff } = staff;
+  return safeStaff;
+}
+
 
 
 

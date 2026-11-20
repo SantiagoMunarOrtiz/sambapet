@@ -4,6 +4,7 @@ import path from "node:path";
 import { eventBus } from "./events";
 import {
   createInitialSeedState,
+  DEFAULT_STAFF_ACCOUNTS,
   RESTORED_PUBLISHED_REVIEWS,
   type CommerceDatabaseState,
 } from "./seed";
@@ -66,6 +67,10 @@ class TransactionalCommerceDB {
             Array.isArray(parsed.reviews) && parsed.reviews.length > 0
               ? parsed.reviews
               : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+          parsed.staffAccounts =
+            Array.isArray(parsed.staffAccounts) && parsed.staffAccounts.length > 0
+              ? parsed.staffAccounts
+              : DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s }));
           parsed.codSettings = parsed.codSettings ?? {
             preferredCodCarrier: "COORDINADORA",
             coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
