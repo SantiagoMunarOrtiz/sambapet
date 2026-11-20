@@ -23,10 +23,20 @@ interface PendingEvent {
 
 class TransactionalCommerceDB {
   private state: CommerceDatabaseState | null = null;
+  private historicalReviewsSynced = false;
   private lockPromise: Promise<void> = Promise.resolve();
 
   private load(): CommerceDatabaseState {
-    if (this.state) return this.state;
+    if (this.state) {
+      if (!this.historicalReviewsSynced) {
+        this.historicalReviewsSynced = true;
+        if (!Array.isArray(this.state.reviews) || this.state.reviews.length === 0) {
+          this.state.reviews = RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+          this.persist(this.state);
+        }
+      }
+      return this.state;
+    }
 
     try {
       if (fs.existsSync(/*turbopackIgnore: true*/ DB_FILE)) {
@@ -124,7 +134,9 @@ class TransactionalCommerceDB {
             }
           }
 
+          this.historicalReviewsSynced = true;
           this.state = parsed;
+          this.persist(parsed);
           return this.state;
         }
       }

@@ -23,6 +23,7 @@ import {
   VerifiedBadgeIcon,
 } from "@/components/ui/Icons";
 import type { BusinessLine, CustomerReview } from "@/lib/commerce/types";
+import { RESTORED_PUBLISHED_REVIEWS } from "@/lib/commerce/seed";
 import {
   PRODUCT_REVIEW_OPTIONS,
   type ReviewProductHandle,
@@ -75,8 +76,8 @@ export function ReviewsSection({
   standalonePage?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
-  const [reviews, setReviews] = useState<CustomerReview[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [reviews, setReviews] = useState<CustomerReview[]>(RESTORED_PUBLISHED_REVIEWS);
+  const [loaded, setLoaded] = useState(true);
   const [catalogProducts, setCatalogProducts] = useState<
     Array<{
       id: string;
@@ -150,7 +151,15 @@ export function ReviewsSection({
             ? { productHandle: defaultProductHandle }
             : undefined,
         );
-        setReviews(res.reviews);
+        if (res.reviews && res.reviews.length > 0) {
+          setReviews(res.reviews);
+        } else if (strictProductIsolation && defaultProductHandle !== "all") {
+          setReviews(
+            RESTORED_PUBLISHED_REVIEWS.filter(
+              (r) => r.productHandle === defaultProductHandle,
+            ),
+          );
+        }
         if (res.catalogProducts && res.catalogProducts.length > 0) {
           setCatalogProducts(res.catalogProducts);
         }
