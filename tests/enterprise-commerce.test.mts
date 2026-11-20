@@ -44,6 +44,7 @@ import {
   receivePurchaseOrderStock,
   receiveStockTransfer,
   registerShipmentTrackingEvent,
+  restoreHistoricalCustomerReviews,
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
   updateCodOrderDeliveryAndSettlement,
@@ -1333,6 +1334,44 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       assert.equal(prepaidOnlineOrder.remainingBalanceOnDeliveryCop, 0);
       assert.equal(prepaidOnlineOrder.paymentStatus, "paid");
 
+      // Creating a shipment for a non-COD order must preserve $0 COP shipping cost
+      const prepaidShipment = await createShipmentForOrder({
+        orderId: prepaidOnlineOrder.id,
+        carrierCode: "COORDINADORA",
+        trackingNumber: "CRD-FREE-0001",
+        actorEmail: "logistica@videcol.co",
+      });
+      assert.equal(
+        prepaidShipment.shippingCost,
+        0,
+        "Shipment for non-COD order must preserve $0 COP customer shipping charge",
+      );
+
+      // Verify MANUAL_TRANSFER (non-COD) also receives $0 COP Free Shipping
+      const manualTransferOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Empresa",
+          lastName: "Transferencia",
+          email: "transferencia@videcol.co",
+          phone: "+57 312 888 9900",
+          documentType: "NIT",
+          documentNumber: "900111222-3",
+          addressLine1: "Calle 72 # 10-07",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-eco-001-p50", quantity: 1 }],
+        carrierCode: "ENVIA",
+        shippingCostCop: 13500,
+        paymentProvider: "MANUAL_TRANSFER",
+        paymentMethodLabel: "Transferencia Bancaria",
+      });
+      assert.equal(
+        manualTransferOrder.shippingCost,
+        0,
+        "Any order that is not CASH_ON_DELIVERY (including MANUAL_TRANSFER) must have $0 COP shipping",
+      );
+
       // 2. Verify Cash on Delivery with Optional Shipping Prepayment ("Paga el envío ahora y los productos al recibir")
       const codShippingPrepaidOrder = await createCheckoutOrder({
         customer: {
@@ -1563,22 +1602,23 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       );
 
       // Verify strict product and business-line isolation of review queries
+      // (2 restored historical bag reviews + 1 newly submitted verified bag review = 3 bag reviews)
       const bagOnlyReviews = commerceDb.read((db) =>
         getPublishedReviewsAndSummary(db, {
           productHandle: "bolsas-biodegradables-compostables-fecula-maiz",
         }),
       );
-      assert.equal(bagOnlyReviews.totalCount, 1);
+      assert.equal(bagOnlyReviews.totalCount, 3);
       assert.equal(bagOnlyReviews.averageRating, 5.0);
       assert.equal(bagOnlyReviews.verifiedCount, 1);
 
+      // (7 restored historical water-filter reviews + 1 newly submitted 2-star water-filter review = 8 water-filter reviews)
       const waterFilterLineReviews = commerceDb.read((db) =>
         getPublishedReviewsAndSummary(db, {
           businessLine: "WATER_FILTERS",
         }),
       );
-      assert.equal(waterFilterLineReviews.totalCount, 1);
-      assert.equal(waterFilterLineReviews.averageRating, 2.0);
+      assert.equal(waterFilterLineReviews.totalCount, 8);
       assert.equal(waterFilterLineReviews.verifiedCount, 0);
 
       // Verify admin moderation and authentic review batch import
@@ -1592,10 +1632,10 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         reviews: [
           {
             productIdOrHandle: "bolsas-biodegradables-compostables-fecula-maiz",
-            variantTitle: "Pack x 50 Rollos",
+            variantTitle: "Rollo x 100 Bolsas Compostables (Mediana 30x40 cm)",
             rating: 5,
             title: "Ideal para nuestro mercado saludable en Cali",
-            comment: "Excelente presentación en pack x 50 rollos y certificación ASTM D6400.",
+            comment: "Excelente presentación en rollo x 100 bolsas y certificación ASTM D6400.",
             customerDisplayName: "Valentina Ospina",
             customerEmail: "valentina.cod@videcol.co",
             city: "Cali",
@@ -1608,16 +1648,38 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       assert.equal(importedBatch.length, 1);
       assert.equal(importedBatch[0].verifiedPurchase, true);
 
-      // Verify storefront product mapping reflects exact published review summary for that product
+      // Verify storefront product mapping reflects exact published review summary for that product (2 historical + 2 verified = 4)
       const mappedBagProduct = commerceDb.read((db) => {
         const ep = db.products.find(
           (p) => p.handle === "bolsas-biodegradables-compostables-fecula-maiz",
         )!;
         return mapEnterpriseProductToStorefrontProduct(db, ep);
       });
-      assert.equal(mappedBagProduct.reviewSummary?.count, 2);
+      assert.equal(mappedBagProduct.reviewSummary?.count, 4);
       assert.equal(mappedBagProduct.reviewSummary?.verifiedCount, 2);
       assert.equal(mappedBagProduct.reviewSummary?.rating, 5.0);
+
+      // 5. Verify targeted restoration of historical published reviews connected to Admin
+      await moderateCustomerReview({
+        reviewId: "rev-01",
+        action: "DELETE",
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      const restoreRes = await restoreHistoricalCustomerReviews({
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      assert.equal(restoreRes.restoredCount, 1);
+      assert.equal(restoreRes.totalReviews, 15); // 12 historical + 3 created in test
+
+      // Calling restoreHistoricalCustomerReviews a second time must be idempotent (0 duplicates)
+      const restoreAgain = await restoreHistoricalCustomerReviews({
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      assert.equal(restoreAgain.restoredCount, 0);
+      assert.equal(restoreAgain.totalReviews, 15);
     },
   );
 

@@ -71,46 +71,40 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
   },
   {
     handle: "bolsas-biodegradables-compostables-fecula-maiz",
-    title: "Bolsas Biodegradables y Compostables de Fécula de Maíz",
+    title: "Bolsas Biodegradables y Compostables en Fécula de Maíz (Rollo x 100)",
     businessLine: "ECOLOGICAL_PRODUCTS",
     category: "Bolsas y Empaques",
     variants: [
-      "Rollo Individual (1 Unidad)",
-      "Pack x 50 Rollos",
-      "Caja Mayorista x 200 Rollos",
+      "Rollo x 100 Bolsas Compostables (Mediana 30x40 cm)",
     ],
   },
   {
-    handle: "vasos-compostables-bagazo-cana-12oz",
-    title: "Vasos Compostables de Bagazo de Caña 12 oz (Bebidas Calientes y Frías)",
+    handle: "vasos-ecologicos-compostables-bagazo-12oz",
+    title: "Vasos Ecológicos Compostables en Fibra de Bagazo (12 oz)",
     businessLine: "ECOLOGICAL_PRODUCTS",
     category: "Vasos y Bebidas",
     variants: [
-      "Unidad Individual (Muestra)",
-      "Paquete x 50 Vasos",
-      "Caja Mayorista x 500 Vasos",
+      "Paquete x 50 Unidades (12 oz)",
+      "Caja Institucional x 10 Paquetes (500 Unidades)",
     ],
   },
   {
-    handle: "contenedores-bagazo-cana-biodegradables",
-    title: "Contenedores Portacomidas de Bagazo de Caña Biodegradables",
+    handle: "contenedores-ecologicos-bagazo-cana",
+    title: "Contenedores Portacomidas Ecológicos en Bagazo de Caña (9x9\")",
     businessLine: "ECOLOGICAL_PRODUCTS",
     category: "Contenedores y Vajilla",
     variants: [
-      "Unidad Individual",
-      "Pack x 50 Contenedores",
-      "Caja Mayorista x 200 Contenedores",
+      "Paquete x 50 Contenedores Clamshell",
+      "Caja Mayorista x 4 Paquetes (200 Contenedores)",
     ],
   },
   {
-    handle: "cubiertos-compostables-cpla-maiz",
-    title: "Set de Cubiertos Compostables en CPLA (Almidón de Maíz Cristalizado)",
+    handle: "cubiertos-ecologicos-compostables-cpla",
+    title: "Set de Cubiertos Ecológicos Compostables CPLA + Servilleta",
     businessLine: "ECOLOGICAL_PRODUCTS",
     category: "Cubiertos Ecológicos",
     variants: [
-      "Kit Individual (Tenedor + Cuchillo + Servilleta)",
-      "Paquete x 100 Kits",
-      "Caja Mayorista x 500 Kits",
+      "Paquete x 50 Kits (Tenedor + Cuchillo + Cuchara + Servilleta)",
     ],
   },
 ];
@@ -150,16 +144,16 @@ export const PRODUCT_METADATA_BADGES: Record<
     badge: "100% Compostable · ASTM D6400 / EN 13432",
     salesNote: "Biopolímero vegetal de fécula de maíz",
   },
-  "vasos-compostables-bagazo-cana-12oz": {
-    badge: "Bagazo de Caña · OK Compost HOME",
+  "vasos-ecologicos-compostables-bagazo-12oz": {
+    badge: "Bagazo de Caña · ASTM D6400 / EN 13432",
     salesNote: "Apto para bebidas calientes hasta 95°C",
   },
-  "contenedores-bagazo-cana-biodegradables": {
+  "contenedores-ecologicos-bagazo-cana": {
     badge: "100% Fibra de Caña · BPI Certified",
     salesNote: "Resistente a grasas, salsas y microondas",
   },
-  "cubiertos-compostables-cpla-maiz": {
-    badge: "CPLA Almidón de Maíz · DIN CERTCO",
+  "cubiertos-ecologicos-compostables-cpla": {
+    badge: "CPLA Almidón de Maíz · EN 13432",
     salesNote: "Alta resistencia térmica hasta 85°C",
   },
 };

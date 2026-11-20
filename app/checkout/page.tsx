@@ -82,7 +82,12 @@ type CheckoutDraft = {
   addressLine1: string;
   neighborhood: string;
   notes: string;
-  paymentChoice: "ONLINE_WOMPI" | "ONLINE_MP" | "COD_SHIPPING_PREPAID" | "COD_FULL_ON_DELIVERY";
+  paymentChoice:
+    | "ONLINE_WOMPI"
+    | "ONLINE_MP"
+    | "ONLINE_TRANSFER"
+    | "COD_SHIPPING_PREPAID"
+    | "COD_FULL_ON_DELIVERY";
 };
 
 export default function CheckoutPage() {
@@ -123,10 +128,15 @@ export default function CheckoutPage() {
   // Unified Payment Choice:
   // - ONLINE_WOMPI: 100% Online via Wompi -> Free Shipping ($0 COP)
   // - ONLINE_MP: 100% Online via Mercado Pago -> Free Shipping ($0 COP)
+  // - ONLINE_TRANSFER: Transferencia Bancaria Anticipada -> Free Shipping ($0 COP)
   // - COD_SHIPPING_PREPAID: "Paga el envío ahora y los productos al recibir" (Coordinadora)
   // - COD_FULL_ON_DELIVERY: "Pago total Contra Entrega al recibir" (Coordinadora)
   const [paymentChoice, setPaymentChoice] = useState<
-    "ONLINE_WOMPI" | "ONLINE_MP" | "COD_SHIPPING_PREPAID" | "COD_FULL_ON_DELIVERY"
+    | "ONLINE_WOMPI"
+    | "ONLINE_MP"
+    | "ONLINE_TRANSFER"
+    | "COD_SHIPPING_PREPAID"
+    | "COD_FULL_ON_DELIVERY"
   >("ONLINE_WOMPI");
   const [marketingConsent, setMarketingConsent] = useState(true);
 
@@ -281,10 +291,12 @@ export default function CheckoutPage() {
   }, [email, firstName, lastName, phone, marketingConsent, cart.lines]);
 
   // Financial & Shipping Calculations:
-  // - Prepaid Online Orders (ONLINE_WOMPI | ONLINE_MP): FREE SHIPPING ($0 COP) always!
+  // - Every order that is NOT Cash on Delivery (ONLINE_WOMPI | ONLINE_MP | ONLINE_TRANSFER): FREE SHIPPING ($0 COP) always!
   // - Cash on Delivery Orders (COD_SHIPPING_PREPAID | COD_FULL_ON_DELIVERY): Disclosed carrier rate (Coordinadora preferred).
   const isFullPrepaidOnline =
-    paymentChoice === "ONLINE_WOMPI" || paymentChoice === "ONLINE_MP";
+    paymentChoice === "ONLINE_WOMPI" ||
+    paymentChoice === "ONLINE_MP" ||
+    paymentChoice === "ONLINE_TRANSFER";
   const isCodShippingPrepaid = paymentChoice === "COD_SHIPPING_PREPAID";
   const isCodFullOnDelivery = paymentChoice === "COD_FULL_ON_DELIVERY";
 
@@ -360,12 +372,14 @@ export default function CheckoutPage() {
       return;
     }
 
-    const resolvedProvider: "WOMPI" | "MERCADO_PAGO" | "CASH_ON_DELIVERY" =
+    const resolvedProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY" =
       paymentChoice === "ONLINE_WOMPI"
         ? "WOMPI"
         : paymentChoice === "ONLINE_MP"
           ? "MERCADO_PAGO"
-          : "CASH_ON_DELIVERY";
+          : paymentChoice === "ONLINE_TRANSFER"
+            ? "MANUAL_TRANSFER"
+            : "CASH_ON_DELIVERY";
 
     const resolvedCodMode: CodPaymentMode = isFullPrepaidOnline
       ? "FULL_PREPAID"
@@ -378,9 +392,11 @@ export default function CheckoutPage() {
         ? "Pago 100% Online Wompi (Envío Gratis)"
         : paymentChoice === "ONLINE_MP"
           ? "Pago 100% Online Mercado Pago (Envío Gratis)"
-          : paymentChoice === "COD_SHIPPING_PREPAID"
-            ? "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir"
-            : "Contra Entrega Coordinadora · Pago total al recibir";
+          : paymentChoice === "ONLINE_TRANSFER"
+            ? "Transferencia Bancaria Anticipada (Envío Gratis)"
+            : paymentChoice === "COD_SHIPPING_PREPAID"
+              ? "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir"
+              : "Contra Entrega Coordinadora · Pago total al recibir";
 
     const normalizedDepartment =
       department === "Bogotá D.C. / Cundinamarca" ? "Cundinamarca" : department;
@@ -712,7 +728,7 @@ export default function CheckoutPage() {
                   1. Elige tu Método de Pago y Envío
                 </h2>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
-                  🚚 Envío Gratis pagando online
+                  🚚 Todo envío que no sea Contra Entrega es GRATIS ($0 COP)
                 </span>
               </div>
 
@@ -777,6 +793,36 @@ export default function CheckoutPage() {
                     </div>
                     <p className="mt-1 text-xs text-mute">
                       Cuenta Mercado Pago, Tarjetas hasta 12 cuotas, PSE o Efecty con envío 100% gratis.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Opción B2: Transferencia Bancaria / Pago Anticipado -> ENVÍO GRATIS */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
+                    paymentChoice === "ONLINE_TRANSFER"
+                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
+                      : "border-line bg-white hover:border-emerald-700/40"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentChoice"
+                    checked={paymentChoice === "ONLINE_TRANSFER"}
+                    onChange={() => setPaymentChoice("ONLINE_TRANSFER")}
+                    className="mt-1 size-4 accent-[#047857]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        Transferencia Bancaria / Pago Anticipado
+                      </span>
+                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        ENVÍO GRATIS ($0 COP)
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-mute">
+                      Transferencia directa Bancolombia / Nequi / Daviplata con reserva de inventario y envío 100% gratis.
                     </p>
                   </div>
                 </label>

@@ -44,16 +44,20 @@ const POLICIES: Record<
     ],
   },
   shipping: {
-    title: "Política de Envíos",
-    subtitle: "Alistamiento y despacho seguro de tus sistemas de purificación Quavite.",
+    title: "Política de Envíos · VIDECOL",
+    subtitle: "Envío GRATIS ($0 COP) en todo pedido que no sea Contra Entrega a nivel nacional en Colombia.",
     sections: [
       {
-        heading: "1. Despachos a Nivel Nacional",
-        body: "Los pedidos realizados en nuestra tienda en línea se despachan con empaque protector de seguridad según la modalidad de envío seleccionada en el checkout de Shopify.",
+        heading: "1. Todo Envío que No Sea Contra Entrega es GRATIS ($0 COP)",
+        body: "Todos los pedidos pagados mediante Wompi (PSE, Nequi, Botón Bancolombia, Tarjetas Débito o Crédito), Mercado Pago o Transferencia Bancaria tienen Envío 100% GRATIS ($0 COP) a cualquier municipio o ciudad de Colombia, sin monto mínimo de compra.",
       },
       {
-        heading: "2. Despachos Corporativos B2B",
-        body: "Los envíos por volumen para distribuidores, oficinas y clientes institucionales se coordinan directamente con nuestro equipo logístico tras la confirmación del pedido.",
+        heading: "2. Envíos con Pago Contra Entrega (Coordinadora)",
+        body: "Si eliges la modalidad de Pago Contra Entrega, el sistema calcula y muestra de manera transparente la tarifa de envío y recaudo de la transportadora (Coordinadora Mercantil) antes de confirmar tu pedido. También puedes elegir la opción 'Paga el envío ahora y los productos al recibir' para despacho prioritario.",
+      },
+      {
+        heading: "3. Despachos Mayoristas para Distribuidores",
+        body: "Los envíos por volumen para nuestra red de distribuidores autorizados VIDECOL se despachan desde nuestras bodegas principales en Bogotá y Medellín con seguimiento en tiempo real en /rastrear.",
       },
     ],
   },

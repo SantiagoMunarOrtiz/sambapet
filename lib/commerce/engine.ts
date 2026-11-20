@@ -17,7 +17,7 @@ import {
   validateAuthoritativeOrderPayment,
 } from "./payments";
 import { sendOrderConfirmationEmail } from "./email";
-import type { CommerceDatabaseState } from "./seed";
+import { RESTORED_PUBLISHED_REVIEWS, type CommerceDatabaseState } from "./seed";
 import type {
   BusinessLine,
   CodCarrierSettlementStatus,
@@ -3044,7 +3044,9 @@ export async function createShipmentForOrder(input: {
       dispatchedAt: cleanTracking ? now : null,
       estimatedDeliveryAt: input.estimatedDeliveryAt ?? null,
       actualDeliveryAt: null,
-      shippingCost: input.shippingCostCop ?? (order.shippingCost || 12500),
+      shippingCost:
+        input.shippingCostCop ??
+        (order.paymentProvider !== "CASH_ON_DELIVERY" ? 0 : order.shippingCost),
       declaredValue: order.total,
       syncStatus: carrierInfo.isApiConfigured ? "ACTIVE_API" : "MANUAL_MODE",
       lastSyncedAt: now,
@@ -4835,6 +4837,7 @@ export async function clearOperationalData(input: {
     db.customers = [];
     db.shipments = [];
     db.returns = [];
+    db.reviews = [];
     db.stockTransfers = [];
     db.purchaseOrders = [];
     db.reservations = [];
@@ -5316,6 +5319,32 @@ export async function importAuthenticCustomerReviews(input: {
     });
 
     return imported;
+  });
+}
+
+export async function restoreHistoricalCustomerReviews(input: {
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.reviews)) db.reviews = [];
+    let restoredCount = 0;
+    for (const hist of RESTORED_PUBLISHED_REVIEWS) {
+      const exists = db.reviews.some((r) => r.id === hist.id);
+      if (!exists) {
+        db.reviews.push({ ...hist });
+        restoredCount += 1;
+      }
+    }
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "HISTORICAL_REVIEWS_RESTORED",
+      entityType: "CustomerReview",
+      entityId: `restored-${restoredCount}`,
+      summary: `Restauradas ${restoredCount} reseñas históricas publicadas en el catálogo VIDECOL por ${input.actorEmail}.`,
+    });
+    return { restoredCount, totalReviews: db.reviews.length };
   });
 }
 

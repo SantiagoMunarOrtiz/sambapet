@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { eventBus } from "./events";
-import { createInitialSeedState, type CommerceDatabaseState } from "./seed";
+import {
+  createInitialSeedState,
+  RESTORED_PUBLISHED_REVIEWS,
+  type CommerceDatabaseState,
+} from "./seed";
 import type { AuditLogEntry, RealtimeEventName, SystemNotification, UserRole } from "./types";
 import crypto from "node:crypto";
 
@@ -48,7 +52,10 @@ class TransactionalCommerceDB {
             authorizedByEmail: null,
             authorizedAt: null,
           };
-          parsed.reviews = Array.isArray(parsed.reviews) ? parsed.reviews : [];
+          parsed.reviews =
+            Array.isArray(parsed.reviews) && parsed.reviews.length > 0
+              ? parsed.reviews
+              : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
           parsed.codSettings = parsed.codSettings ?? {
             preferredCodCarrier: "COORDINADORA",
             coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),

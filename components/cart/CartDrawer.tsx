@@ -22,9 +22,16 @@ export function CartDrawer() {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Estado para recordatorio de carrito olvidado
+  // Estado para recordatorio de carrito olvidado (persistido en sessionStorage al cerrar)
   const [showFloatingReminder, setShowFloatingReminder] = useState(false);
-  const [dismissedFloating, setDismissedFloating] = useState(false);
+  const [dismissedFloating, setDismissedFloating] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.sessionStorage.getItem("videcol_cart_toast_dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [reminderEmail, setReminderEmail] = useState("");
   const [sendingReminder, setSendingReminder] = useState(false);
   const [reminderSuccess, setReminderSuccess] = useState<string | null>(null);
@@ -302,7 +309,7 @@ export function CartDrawer() {
                   <button
                     type="submit"
                     disabled={sendingReminder}
-                    className="h-9 shrink-0 rounded-lg bg-ink px-3 text-xs font-semibold text-bone transition-colors hover:bg-sage-deep disabled:opacity-50"
+                    className="h-9 shrink-0 rounded-lg bg-[#047857] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#065F46] disabled:opacity-50"
                   >
                     {sendingReminder ? "Guardando…" : "Recordarme"}
                   </button>
@@ -323,13 +330,13 @@ export function CartDrawer() {
                 <span className="display-s tabular-nums">{formatMoney(cart.cost.subtotalAmount)}</span>
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-mute">Envío (Pago en línea)</span>
-                <span className="rounded-full bg-emerald-600/15 px-2.5 py-0.5 font-bold text-[#047857]">
+                <span className="text-mute">Envío (Pagando en línea)</span>
+                <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-bold text-[#047857]">
                   Envío gratis ($0 COP)
                 </span>
               </div>
-              <div className="rounded-xl border border-emerald-600/30 bg-emerald-600/10 px-3.5 py-2.5 text-xs text-emerald-950">
-                <strong>🚚 Envío Gratis en Pagos Online:</strong> Pagando 100% en línea (Wompi / Mercado Pago) tu envío es <strong>GRATIS ($0 COP)</strong>. También disponemos de <strong>Pago Contra Entrega</strong> con tarifa de transportadora calculada en el checkout.
+              <div className="rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2.5 text-xs text-emerald-950">
+                Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
               </div>
               {cart.checkoutUrl ? (
                 <Link
@@ -338,7 +345,7 @@ export function CartDrawer() {
                   onClick={close}
                   className="btn btn-primary w-full"
                 >
-                  Finalizar Compra
+                  Finalizar compra
                 </Link>
               ) : (
                 <Link
@@ -347,66 +354,71 @@ export function CartDrawer() {
                   onClick={close}
                   className="btn btn-primary w-full"
                 >
-                  Finalizar Compra
+                  Finalizar compra
                 </Link>
               )}
-              <button onClick={close} className="btn btn-ghost w-full">
-                Seguir Comprando
+              <button onClick={close} className="btn btn-secondary w-full">
+                Seguir comprando
               </button>
             </footer>
           </>
         )}
       </div>
 
-      {/* Recordatorio Flotante cuando el usuario deja productos olvidados en el carrito */}
+      {/* Recordatorio Flotante Discreto y Descartable cuando el usuario deja productos en el carrito */}
       {showFloatingReminder && cart.lines.length > 0 && !isOpen && (
         <div
           role="region"
           aria-label="Recordatorio de carrito pendiente"
-          className="pointer-events-auto fixed inset-x-3 bottom-3 z-[65] mx-auto max-w-md rounded-2xl border border-white/15 bg-char/95 p-3.5 text-bone shadow-2xl backdrop-blur-md sm:left-5 sm:right-auto sm:bottom-5 sm:mx-0"
+          className="pointer-events-auto fixed bottom-4 left-3 right-16 z-[55] max-w-sm rounded-2xl border border-[#047857]/30 bg-white p-3.5 text-ink shadow-xl sm:bottom-5 sm:left-5 sm:right-auto"
         >
           <div className="flex items-start gap-3">
             {cart.lines[0]?.merchandise.image && (
-              <div className="relative size-12 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-char-2">
+              <div className="relative size-11 shrink-0 overflow-hidden rounded-xl border border-[#047857]/20 bg-[#ECFDF5]">
                 <Image
                   src={cart.lines[0].merchandise.image.url}
                   alt={cart.lines[0].merchandise.product.title}
                   fill
-                  sizes="48px"
-                  className="object-cover"
+                  sizes="44px"
+                  className="object-contain p-1"
                 />
               </div>
             )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-sand/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sand">
-                  🛒 Carrito Pendiente ({cart.totalQuantity})
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                  🛒 Carrito activo ({cart.totalQuantity})
                 </span>
                 <button
                   type="button"
                   onClick={() => {
                     setShowFloatingReminder(false);
                     setDismissedFloating(true);
+                    try {
+                      window.sessionStorage.setItem("videcol_cart_toast_dismissed", "1");
+                    } catch {
+                      // Ignore storage error
+                    }
                   }}
                   aria-label="Cerrar recordatorio de carrito"
-                  className="rounded-full p-1 text-bone/60 hover:bg-white/10 hover:text-bone"
+                  className="rounded-full p-1 text-mute hover:bg-[#ECFDF5] hover:text-[#047857]"
                 >
                   <CloseIcon size={14} />
                 </button>
               </div>
-              <p className="mt-1 truncate text-xs font-semibold text-bone">
-                ¡No olvides tu {cart.lines[0]?.merchandise.product.title}!
+              <p className="mt-1 truncate text-xs font-semibold text-ink">
+                {cart.lines[0]?.merchandise.product.title}
               </p>
-              <p className="text-[11px] text-bone/75">
-                Subtotal: <strong className="text-bone">{formatMoney(cart.cost.subtotalAmount)}</strong> · Pago Contra Entrega activo
+              <p className="text-[11px] text-mute">
+                Subtotal: <strong className="text-ink">{formatMoney(cart.cost.subtotalAmount)}</strong> · Envío gratis online
               </p>
               <div className="mt-2.5 flex items-center gap-2">
                 <Link
                   href="/checkout"
-                  className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-sand px-3 text-xs font-bold text-char transition-transform active:scale-98"
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46]"
                 >
-                  <span>Finalizar Compra</span>
-                  <ArrowRight size={13} />
+                  <span>Finalizar compra</span>
+                  <ArrowRight size={12} />
                 </Link>
                 <button
                   type="button"
@@ -414,9 +426,9 @@ export function CartDrawer() {
                     setShowFloatingReminder(false);
                     open();
                   }}
-                  className="inline-flex h-8 items-center justify-center rounded-full border border-white/25 px-3 text-xs font-medium text-bone hover:bg-white/10"
+                  className="inline-flex h-8 items-center justify-center rounded-lg border border-[#047857] bg-[#ECFDF5] px-3 text-xs font-semibold text-[#047857] hover:bg-[#D1FAE5]"
                 >
-                  Ver Carrito
+                  Ver carrito
                 </button>
               </div>
             </div>

@@ -62,12 +62,14 @@ function getInitials(name: string): string {
 export function ReviewsSection({
   defaultProductHandle = "all",
   defaultBusinessLine = "ALL",
+  defaultCategory = "ALL",
   strictProductIsolation = false,
   productTitleContext,
   standalonePage = false,
 }: {
   defaultProductHandle?: ReviewProductHandle | "all";
   defaultBusinessLine?: "ALL" | BusinessLine;
+  defaultCategory?: string;
   strictProductIsolation?: boolean;
   productTitleContext?: string;
   standalonePage?: boolean;
@@ -98,7 +100,7 @@ export function ReviewsSection({
   const [selectedBusinessLine, setSelectedBusinessLine] = useState<"ALL" | BusinessLine>(
     defaultBusinessLine,
   );
-  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [selectedCategory, setSelectedCategory] = useState<string>(defaultCategory);
   const [selectedProductHandle, setSelectedProductHandle] = useState<string>(
     defaultProductHandle,
   );

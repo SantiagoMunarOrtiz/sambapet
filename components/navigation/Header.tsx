@@ -88,9 +88,9 @@ export function Header() {
             </div>
           </Link>
 
-          {/* Navegación principal visible desde Tablet (md >= 768px) y Escritorio */}
-          <nav aria-label="Principal" className="mx-auto hidden md:block">
-            <ul className="flex items-center gap-5 text-[0.85rem] lg:gap-8 lg:text-[0.9rem]">
+          {/* Navegación principal visible desde Escritorio (lg >= 1024px) */}
+          <nav aria-label="Principal" className="mx-auto hidden lg:block">
+            <ul className="flex items-center gap-4 whitespace-nowrap text-[0.82rem] xl:gap-7 xl:text-[0.88rem]">
               {site.nav.map((item) => (
                 <li key={item.href}>
                   <Link
@@ -99,9 +99,9 @@ export function Header() {
                       "link-underline py-1 transition-colors",
                       solid
                         ? pathname === item.href
-                          ? "font-medium text-ink"
-                          : "text-ink/75 hover:text-ink"
-                        : "text-bone/80 hover:text-bone",
+                          ? "font-semibold text-[#047857]"
+                          : "text-ink/80 hover:text-[#047857]"
+                        : "text-bone/85 hover:text-bone",
                     )}
                   >
                     {item.label}
@@ -111,7 +111,7 @@ export function Header() {
             </ul>
           </nav>
 
-          <div className="ml-auto flex items-center gap-1 md:ml-0">
+          <div className="ml-auto flex items-center gap-1 lg:ml-0">
             <Link
               href="/search"
               onClick={() => setMenuOpen(false)}
@@ -161,14 +161,14 @@ export function Header() {
             </button>
             <Link
               href="/products"
-              className="btn ml-2 hidden min-h-10 bg-[#047857] px-4 text-[0.82rem] text-white hover:bg-[#065f46] lg:inline-flex lg:px-5 lg:text-[0.85rem]"
+              className="btn btn-primary ml-2 hidden min-h-10 px-4 text-[0.82rem] xl:inline-flex xl:px-5"
             >
-              Ver Catálogo
+              Ver catálogo
             </Link>
             <button
               onClick={() => setMenuOpen((v) => !v)}
               className={cn(
-                "ml-0.5 grid size-10 place-items-center rounded-full transition-colors md:hidden",
+                "ml-0.5 grid size-10 place-items-center rounded-full transition-colors lg:hidden",
                 solid ? "hover:bg-ink/5" : "hover:bg-white/10",
               )}
               aria-expanded={menuOpen}
@@ -181,12 +181,12 @@ export function Header() {
         </div>
       </header>
 
-      {/* Menú Móvil (< 768px) */}
+      {/* Menú Móvil y Tablet (< 1024px) */}
       <div
         id="mobile-menu"
         inert={!menuOpen}
         className={cn(
-          "fixed inset-0 z-40 bg-bone pt-[var(--header-h)] transition-[opacity,visibility] duration-500 md:hidden",
+          "fixed inset-0 z-40 bg-bone pt-[var(--header-h)] transition-[opacity,visibility] duration-500 lg:hidden",
           menuOpen ? "visible opacity-100" : "invisible opacity-0",
         )}
       >

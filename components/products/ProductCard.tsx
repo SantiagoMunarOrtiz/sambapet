@@ -2,10 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import {
-  ArrowRight,
   CheckIcon,
   PlusIcon,
   StarIcon,
@@ -30,9 +30,11 @@ export function ProductCard({
   product: Product;
   priority?: boolean;
 }) {
+  const router = useRouter();
   const { addItem } = useCart();
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
 
   const activeVariant =
@@ -66,13 +68,23 @@ export function ProductCard({
   );
 
   const handleQuickAdd = async () => {
-    if (!activeVariant || !isAvailable || adding) return;
+    if (!activeVariant || !isAvailable || adding || buyingNow) return;
     setAdding(true);
     const ok = await addItem(activeVariant.id, 1);
     setAdding(false);
     if (ok) {
       setAdded(true);
       window.setTimeout(() => setAdded(false), 1600);
+    }
+  };
+
+  const handleBuyNow = async () => {
+    if (!activeVariant || !isAvailable || adding || buyingNow) return;
+    setBuyingNow(true);
+    const ok = await addItem(activeVariant.id, 1);
+    setBuyingNow(false);
+    if (ok) {
+      router.push("/checkout");
     }
   };
 
@@ -131,8 +143,8 @@ export function ProductCard({
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wide shadow-2xs backdrop-blur-md ${
               isEcological
-                ? "border-emerald-700/25 bg-emerald-700 text-white"
-                : "border-ink/10 bg-white/95 text-ink"
+                ? "border-[#047857] bg-[#047857] text-white"
+                : "border-[#047857]/30 bg-[#ECFDF5]/95 text-[#047857]"
             }`}
           >
             <span>{isEcological ? "🌱" : "💧"}</span>
@@ -140,15 +152,15 @@ export function ProductCard({
           </span>
 
           {ratingSummary.count > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-ink/85 px-2.5 py-1 text-[11px] font-semibold text-bone backdrop-blur-md">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-2xs backdrop-blur-md">
               <StarIcon size={12} className="text-[#EAB308]" />
               <span>
                 {ratingSummary.rating.toFixed(1)} ({ratingSummary.count})
               </span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-emerald-800 shadow-2xs backdrop-blur-md">
-              <span>Envío Gratis Online</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-[#ECFDF5]/95 px-2.5 py-1 text-[10px] font-semibold text-[#047857] shadow-2xs backdrop-blur-md">
+              <span>Envío gratis online</span>
             </span>
           )}
         </div>
@@ -233,8 +245,8 @@ export function ProductCard({
                       onClick={() => setSelectedVariantIdx(idx)}
                       className={`rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
                         selected
-                          ? "border-emerald-700 bg-emerald-700 text-white"
-                          : "border-line bg-bone/70 text-ink hover:border-emerald-700/50"
+                          ? "border-[#047857] bg-[#047857] text-white"
+                          : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
                       }`}
                     >
                       {v.title}
@@ -273,37 +285,42 @@ export function ProductCard({
             </div>
           </div>
 
-          {/* Botón Agregar al Carrito (100% ancho en móvil y escritorio) */}
-          <div className="mt-3 flex flex-col gap-2">
+          <p className="mt-1.5 text-[11px] leading-snug text-mute">
+            Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
+          </p>
+
+          {/* Botones Unificados en Verde VIDECOL: Agregar al carrito + Comprar ahora */}
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={handleQuickAdd}
-              disabled={!isAvailable || adding}
+              disabled={!isAvailable || adding || buyingNow}
               aria-label={`Agregar ${product.title} (${activeVariant?.title ?? ""}) al carrito`}
-              className="btn w-full justify-center bg-[#047857] text-white hover:bg-[#065f46] disabled:bg-slate-300 disabled:text-slate-600"
+              className="btn btn-primary min-h-11 w-full justify-center px-3 text-xs"
             >
               {added ? (
                 <>
-                  <CheckIcon size={15} />
-                  <span>¡Agregado al Carrito!</span>
+                  <CheckIcon size={14} />
+                  <span>¡Agregado!</span>
                 </>
               ) : !isAvailable ? (
-                <span>Agotado Temporalmente</span>
+                <span>Agotado</span>
               ) : (
                 <>
-                  <PlusIcon size={14} />
+                  <PlusIcon size={13} />
                   <span>{adding ? "Agregando…" : "Agregar al carrito"}</span>
                 </>
               )}
             </button>
 
-            <Link
-              href={`/products/${product.handle}`}
-              className="btn btn-ghost arrow-link min-h-9 w-full justify-center text-xs"
+            <button
+              type="button"
+              onClick={handleBuyNow}
+              disabled={!isAvailable || adding || buyingNow}
+              className="btn btn-secondary min-h-11 w-full justify-center px-3 text-xs"
             >
-              <span>Ver ficha técnica y detalles</span>
-              <ArrowRight size={13} />
-            </Link>
+              <span>{buyingNow ? "Procesando…" : "Comprar ahora"}</span>
+            </button>
           </div>
         </div>
       </div>

@@ -35,7 +35,7 @@ export function AdminLoginGate({
           <div className="mt-6">
             <Link
               href="/"
-              className="inline-block rounded-xl bg-[#2563EB] px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
+              className="inline-block rounded-xl bg-[#047857] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#065F46]"
             >
               Volver a la Tienda Pública
             </Link>
@@ -62,14 +62,14 @@ export function AdminLoginGate({
     <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 pt-[var(--header-h)] text-white">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/95 p-7 shadow-2xl sm:p-9">
         <div className="flex items-center justify-between">
-          <span className="rounded bg-[#06B6D4]/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#06B6D4]">
+          <span className="rounded bg-[#10B981]/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
             ZERO-TRUST SECURITY GATE
           </span>
           <span className="font-mono text-[11px] text-slate-400">HMAC-SHA256 + SCRYPT</span>
         </div>
 
         <h1 className="mt-4 text-xl font-bold tracking-tight text-white">
-          Centro de Operaciones Quavite
+          Centro de Operaciones VIDECOL
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
           Acceso restringido exclusivamente a personal autorizado. Protegido contra fuerza bruta (bloqueo automático tras 5 intentos fallidos) y sesión firmada <code className="font-mono">HttpOnly</code>.
@@ -85,7 +85,7 @@ export function AdminLoginGate({
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#06B6D4] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#10B981] focus:outline-none"
             />
           </div>
 
@@ -99,7 +99,7 @@ export function AdminLoginGate({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••••••"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#06B6D4] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#10B981] focus:outline-none"
             />
           </div>
 
@@ -114,7 +114,7 @@ export function AdminLoginGate({
               value={securityPin}
               onChange={(e) => setSecurityPin(e.target.value)}
               placeholder="••••••"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs tracking-widest text-white focus:border-[#06B6D4] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs tracking-widest text-white focus:border-[#10B981] focus:outline-none"
             />
           </div>
 
@@ -130,7 +130,7 @@ export function AdminLoginGate({
           <button
             type="submit"
             disabled={isPending}
-            className="w-full rounded-xl bg-[#2563EB] py-3 text-xs font-bold text-white transition-colors hover:bg-blue-600 disabled:opacity-60"
+            className="w-full rounded-xl bg-[#047857] py-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-60"
           >
             {isPending ? "Verificando Firma Criptográfica..." : "Autenticar e Ingresar al Panel"}
           </button>

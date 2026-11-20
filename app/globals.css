@@ -1,22 +1,23 @@
 @import "tailwindcss";
 
 /* ------------------------------------------------------------------
-   Quavite — Hydro-Engineering & Water Purification Design System
-   Glacial crystalline light surfaces, studio obsidian dark surfaces,
-   and hydro-cyan / oceanic azure accents.
+   VIDECOL — Unified Ecological & Water Purification Design System
+   Primary green: #047857 | Hover/pressed: #065F46 | Light green: #ECFDF5
 ------------------------------------------------------------------- */
 @theme {
-  --color-bone: #f4f8fb;
-  --color-bone-2: #e6eff6;
+  --color-bone: #f6faf8;
+  --color-bone-2: #ecf5f0;
   --color-ink: #0b1520;
-  --color-mute: #4e6375;
-  --color-char: #080d13;
-  --color-char-2: #101924;
-  --color-sage: #0ea5e9;
-  --color-sage-deep: #0284c7;
-  --color-sand: #38bdf8;
-  --color-line: rgb(11 21 32 / 0.10);
-  --color-line-dark: rgb(244 248 251 / 0.14);
+  --color-mute: #475569;
+  --color-char: #071913;
+  --color-char-2: #0c261d;
+  --color-sage: #10b981;
+  --color-sage-deep: #047857;
+  --color-sage-hover: #065f46;
+  --color-sage-light: #ecfdf5;
+  --color-sand: #34d399;
+  --color-line: rgb(11 21 32 / 0.11);
+  --color-line-dark: rgb(236 253 245 / 0.16);
 
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-inter-tight), var(--font-geist), ui-sans-serif, sans-serif;
@@ -59,15 +60,15 @@ body {
 }
 
 ::selection {
-  background: var(--color-sand);
-  color: var(--color-ink);
+  background: #d1fae5;
+  color: #065f46;
 }
 
-/* Visible, consistent keyboard focus */
+/* Visible, consistent keyboard focus in VIDECOL primary green */
 :focus-visible {
-  outline: 2px solid var(--color-sage);
-  outline-offset: 3px;
-  border-radius: 2px;
+  outline: 2px solid #047857;
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 /* ---------------- Typography (Mobile-first fluid scale) ---------------- */
@@ -128,62 +129,101 @@ body {
   max-width: 34rem;
 }
 
-/* ---------------- Buttons (Thumb-friendly mobile CTAs) ---------------- */
+/* ---------------- Unified VIDECOL Green Button System ---------------- */
 @utility btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.55rem;
-  min-height: 3.1rem;
-  padding: 0 1.35rem;
-  border-radius: 999px;
-  font-size: 0.925rem;
+  gap: 0.5rem;
+  min-height: 2.9rem;
+  padding: 0 1.25rem;
+  border-radius: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.2;
   letter-spacing: -0.005em;
   white-space: nowrap;
+  cursor: pointer;
   transition:
-    background-color 0.25s var(--ease-out-quart),
-    color 0.25s var(--ease-out-quart),
-    border-color 0.25s var(--ease-out-quart),
-    transform 0.25s var(--ease-out-quart);
+    background-color 0.2s var(--ease-out-quart),
+    color 0.2s var(--ease-out-quart),
+    border-color 0.2s var(--ease-out-quart),
+    box-shadow 0.2s var(--ease-out-quart),
+    transform 0.18s var(--ease-out-quart);
   &:active {
-    transform: scale(0.98);
+    transform: scale(0.985);
   }
   &:disabled {
-    opacity: 0.5;
+    background-color: #e2e8f0 !important;
+    border-color: #cbd5e1 !important;
+    color: #64748b !important;
+    opacity: 0.75;
     cursor: not-allowed;
+    transform: none;
   }
 }
 
 @utility btn-primary {
-  background: var(--color-ink);
-  color: var(--color-bone);
+  background-color: #047857;
+  border: 1.5px solid #047857;
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgb(4 120 87 / 0.18);
   &:hover {
-    background: var(--color-sage-deep);
+    background-color: #065f46;
+    border-color: #065f46;
+    color: #ffffff;
+  }
+  &:active {
+    background-color: #065f46;
+    border-color: #065f46;
+  }
+}
+
+@utility btn-secondary {
+  border: 1.5px solid #047857;
+  background-color: #ecfdf5;
+  color: #047857;
+  &:hover {
+    background-color: #d1fae5;
+    border-color: #065f46;
+    color: #065f46;
+  }
+  &:active {
+    background-color: #a7f3d0;
+    color: #065f46;
   }
 }
 
 @utility btn-light {
-  background: var(--color-bone);
-  color: var(--color-ink);
+  background-color: #ecfdf5;
+  border: 1.5px solid #047857;
+  color: #047857;
   &:hover {
-    background: #fff;
+    background-color: #ffffff;
+    border-color: #065f46;
+    color: #065f46;
   }
 }
 
 @utility btn-ghost {
-  border: 1px solid currentColor;
+  border: 1.5px solid #047857;
+  background-color: #ecfdf5;
+  color: #047857;
   &:hover {
-    background: rgb(23 24 22 / 0.06);
+    background-color: #d1fae5;
+    border-color: #065f46;
+    color: #065f46;
   }
 }
 
 @utility btn-ghost-light {
-  border: 1px solid rgb(246 244 239 / 0.45);
-  color: var(--color-bone);
+  border: 1.5px solid rgb(236 253 245 / 0.55);
+  background-color: rgb(4 120 87 / 0.25);
+  color: #ffffff;
   &:hover {
-    border-color: var(--color-bone);
-    background: rgb(246 244 239 / 0.08);
+    border-color: #34d399;
+    background-color: #047857;
+    color: #ffffff;
   }
 }
 

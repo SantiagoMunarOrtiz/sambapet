@@ -134,31 +134,31 @@ export function ProductsSection({
           </div>
         </div>
 
-        {/* Selector Rápido de Línea de Negocio */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        {/* Selector Consolidado de Línea de Negocio */}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs">
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="tablist" aria-label="Filtrar por línea de negocio">
             <button
               type="button"
               role="tab"
               aria-selected={selectedLine === "ALL"}
               onClick={() => setSelectedLine("ALL")}
-              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ALL"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-line bg-white text-ink hover:border-emerald-700"
+                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
               }`}
             >
-              Todas las Líneas ({products.length})
+              Todas las líneas ({products.length})
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={selectedLine === "WATER_FILTERS"}
               onClick={() => setSelectedLine("WATER_FILTERS")}
-              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "WATER_FILTERS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-line bg-white text-ink hover:border-emerald-700"
+                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
               }`}
             >
               💧 Filtros de agua ({waterCount})
@@ -168,71 +168,19 @@ export function ProductsSection({
               role="tab"
               aria-selected={selectedLine === "ECOLOGICAL_PRODUCTS"}
               onClick={() => setSelectedLine("ECOLOGICAL_PRODUCTS")}
-              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ECOLOGICAL_PRODUCTS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-line bg-white text-ink hover:border-emerald-700"
+                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
               }`}
             >
               🌱 Productos ecológicos ({ecoCount})
             </button>
           </div>
 
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto py-1">
-            {collections.map((col) => (
-              <Link
-                key={col.id}
-                href={`/collections/${col.handle}`}
-                className="shrink-0 rounded-full border border-line bg-white px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-emerald-700"
-              >
-                {col.title}
-              </Link>
-            ))}
-          </div>
-        </div>
-
-        {/* Banner de Confianza: Compra Contra Entrega en Toda Colombia (1 columna en móvil < 768px) */}
-        <div className="mt-7 h-auto w-full rounded-2xl border border-sage/35 bg-bone-2/90 p-5 shadow-sm md:mt-10 md:rounded-3xl md:p-8">
-          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-            <div className="max-w-xl">
-              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600/15 px-3 py-1 text-[11px] font-bold text-emerald-800">
-                <span>📦 PAGO CONTRA ENTREGA EN TODA COLOMBIA</span>
-              </div>
-              <h3 className="display-s mt-2.5 text-ink">
-                Pide Hoy Sin Anticipos — Pagas Solo al Recibir en Casa.
-              </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-mute sm:text-sm">
-                Ordena en 1 minuto y paga en efectivo o Nequi al mensajero de Coordinadora, Envia o Servientrega cuando recibas tu pedido.
-              </p>
-            </div>
-
-            <div className="grid w-full grid-cols-1 gap-2.5 md:grid-cols-3 lg:w-[460px] lg:shrink-0">
-              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-sage-deep">
-                  01 · Sin Tarjetas
-                </span>
-                <p className="mt-0.5 text-xs font-semibold text-ink">
-                  Elige Contra Entrega
-                </p>
-              </div>
-              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-sage-deep">
-                  02 · Envío 24–48h
-                </span>
-                <p className="mt-0.5 text-xs font-semibold text-ink">
-                  Guía de Rastreo Real
-                </p>
-              </div>
-              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                  03 · Cero Riesgo
-                </span>
-                <p className="mt-0.5 text-xs font-semibold text-ink">
-                  Pagas en tu Puerta
-                </p>
-              </div>
-            </div>
-          </div>
+          <p className="text-xs font-medium text-[#047857]">
+            🚚 Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
+          </p>
         </div>
 
         {/* Grid de Productos: 1 sola columna en móvil (<768px), 2 en tablet, 3 en escritorio */}

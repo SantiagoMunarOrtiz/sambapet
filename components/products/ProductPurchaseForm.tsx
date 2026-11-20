@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import { CheckIcon, MinusIcon, PlusIcon } from "@/components/ui/Icons";
@@ -7,12 +8,14 @@ import type { Product, ProductVariant } from "@/lib/shopify/types";
 import { cn, formatMoney } from "@/lib/utils";
 
 export function ProductPurchaseForm({ product }: { product: Product }) {
+  const router = useRouter();
   const { addItem } = useCart();
   const [selectedVariantId, setSelectedVariantId] = useState<string>(
     product.variants.find((v) => v.availableForSale)?.id ?? product.variants[0]?.id ?? "",
   );
   const [quantity, setQuantity] = useState(1);
   const [adding, setAdding] = useState(false);
+  const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
 
   const selectedVariant: ProductVariant | undefined =
@@ -20,13 +23,23 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedVariant || !selectedVariant.availableForSale || adding) return;
+    if (!selectedVariant || !selectedVariant.availableForSale || adding || buyingNow) return;
     setAdding(true);
     const ok = await addItem(selectedVariant.id, quantity);
     setAdding(false);
     if (ok) {
       setAdded(true);
       window.setTimeout(() => setAdded(false), 1800);
+    }
+  };
+
+  const handleBuyNow = async () => {
+    if (!selectedVariant || !selectedVariant.availableForSale || adding || buyingNow) return;
+    setBuyingNow(true);
+    const ok = await addItem(selectedVariant.id, quantity);
+    setBuyingNow(false);
+    if (ok) {
+      router.push("/checkout");
     }
   };
 
@@ -59,10 +72,10 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
                   onClick={() => setSelectedVariantId(variant.id)}
                   aria-pressed={active}
                   className={cn(
-                    "rounded-full border px-4 py-2 text-sm font-medium transition-colors",
+                    "rounded-xl border px-4 py-2 text-sm font-semibold transition-colors",
                     active
-                      ? "border-ink bg-ink text-bone"
-                      : "border-line bg-bone text-ink hover:border-ink/40",
+                      ? "border-[#047857] bg-[#047857] text-white"
+                      : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]",
                     !variant.availableForSale && "cursor-not-allowed opacity-40 line-through",
                   )}
                 >
@@ -99,7 +112,7 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
 
         <button
           type="submit"
-          disabled={!selectedVariant?.availableForSale || adding}
+          disabled={!selectedVariant?.availableForSale || adding || buyingNow}
           className="btn btn-primary flex-1"
         >
           {!selectedVariant?.availableForSale ? (
@@ -107,26 +120,35 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
           ) : added ? (
             <>
               <CheckIcon size={16} />
-              <span>Agregado al Carrito</span>
+              <span>Agregado al carrito</span>
             </>
           ) : adding ? (
             "Agregando…"
           ) : (
-            `Agregar al Carrito · ${formatMoney({
+            `Agregar al carrito · ${formatMoney({
               amount: String(Number(selectedVariant.price.amount) * quantity),
               currencyCode: selectedVariant.price.currencyCode,
             })}`
           )}
         </button>
+
+        <button
+          type="button"
+          onClick={handleBuyNow}
+          disabled={!selectedVariant?.availableForSale || adding || buyingNow}
+          className="btn btn-secondary sm:w-44"
+        >
+          {buyingNow ? "Procesando…" : "Comprar ahora"}
+        </button>
       </div>
 
-      {/* Sello de Confianza: Compra Contra Entrega en Toda Colombia */}
-      <div className="rounded-2xl border border-emerald-600/30 bg-emerald-600/8 p-4 text-xs">
-        <div className="flex items-center gap-2 font-bold text-emerald-900">
-          <span>📦 ¡Compra Contra Entrega Disponible en Toda Colombia!</span>
+      {/* Sello de Confianza y Política Clara de Envío */}
+      <div className="rounded-2xl border border-[#047857]/30 bg-[#ECFDF5] p-4 text-xs">
+        <div className="flex items-center gap-2 font-bold text-[#047857]">
+          <span>🚚 Política Oficial de Envío VIDECOL</span>
         </div>
-        <p className="mt-1 leading-relaxed text-ink/80">
-          Pide tu sistema Quavite hoy sin pagar por adelantado y <strong>paga en efectivo o al recibir en la puerta de tu casa</strong> con Coordinadora, Envia, Servientrega o Inter Rapidísimo. También aceptamos PSE, Nequi y Tarjetas vía Wompi.
+        <p className="mt-1 leading-relaxed text-ink/85">
+          Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
         </p>
       </div>
     </form>

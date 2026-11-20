@@ -70,10 +70,10 @@ async function SearchResults({ searchParams }: Props) {
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <Link
             href={query ? `/search?q=${encodeURIComponent(query)}` : "/search"}
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
               activeLine === "ALL"
-                ? "border-ink bg-ink text-bone"
-                : "border-line bg-white text-ink hover:border-ink"
+                ? "border-[#047857] bg-[#047857] text-white"
+                : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
             }`}
           >
             Todo el Catálogo
@@ -84,10 +84,10 @@ async function SearchResults({ searchParams }: Props) {
                 ? `/search?q=${encodeURIComponent(query)}&linea=WATER_FILTERS`
                 : "/search?linea=WATER_FILTERS"
             }
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
               activeLine === "WATER_FILTERS"
                 ? "border-[#047857] bg-[#047857] text-white"
-                : "border-line bg-white text-ink hover:border-[#047857]"
+                : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
             }`}
           >
             💧 Solo Filtros de agua
@@ -98,10 +98,10 @@ async function SearchResults({ searchParams }: Props) {
                 ? `/search?q=${encodeURIComponent(query)}&linea=ECOLOGICAL_PRODUCTS`
                 : "/search?linea=ECOLOGICAL_PRODUCTS"
             }
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
               activeLine === "ECOLOGICAL_PRODUCTS"
                 ? "border-[#047857] bg-[#047857] text-white"
-                : "border-line bg-white text-ink hover:border-[#047857]"
+                : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
             }`}
           >
             🌱 Solo Productos ecológicos

@@ -25,11 +25,12 @@
 - El botón flotante de WhatsApp se oculta automáticamente en `/checkout` y `/admin` para no obstruir jamás los controles ni la barra inferior de pago.
 - Desglose transparente de: Subtotal productos, Descuentos, Impuestos aplicables (IVA), Envío, **Valor a pagar ahora** y **Saldo pendiente al recibir**.
 
-## 5. Envío Gratis para Pedidos Prepagados Online
-- Para pedidos pagados 100% en línea (`Wompi` o `Mercado Pago`):
-  - El servidor fija el cobro de envío al cliente en **`$0 COP` ("Envío gratis")** sin importar el monto del carrito.
+## 5. Todo Envío que No Sea Contra Entrega es Gratis (`$0 COP`)
+- **Regla Universal para Todo Pedido que No Sea Contra Entrega (`WOMPI`, `MERCADO_PAGO`, `MANUAL_TRANSFER`)**:
+  - Todo envío cuyo método de pago **no sea Contra Entrega** tiene cobro de envío al cliente de **`$0 COP` ("Envío gratis")** en el servidor ([`createCheckoutOrder`](lib/commerce/engine.ts:1578) y [`createShipmentForOrder`](lib/commerce/engine.ts:3047)), sin importar el monto del carrito ni la ciudad de destino en Colombia.
+  - En [`app/checkout/page.tsx`](app/checkout/page.tsx:711), [`components/cart/CartDrawer.tsx`](components/cart/CartDrawer.tsx:325), [`components/cart/CartPageClient.tsx`](components/cart/CartPageClient.tsx:140), [`components/products/ProductPurchaseForm.tsx`](components/products/ProductPurchaseForm.tsx:124) y [`app/policies/[handle]/page.tsx`](app/policies/[handle]/page.tsx:46), se muestra explícitamente **"Todo envío que no sea Contra Entrega es GRATIS ($0 COP)"**.
   - El costo real de la transportadora se conserva internamente (`internalCarrierCostCop`) para el cálculo exacto de costos y margen de contribución en `/admin`.
-- Para pedidos **Contra Entrega**:
+- **Para pedidos Contra Entrega (`CASH_ON_DELIVERY`)**:
   - Se calcula y muestra explícitamente el valor del envío antes de confirmar, recalculando el total al instante cuando el cliente cambia de método de pago.
 
 ## 6. Contra Entrega con Controles para Pedidos Rechazados (Coordinadora)

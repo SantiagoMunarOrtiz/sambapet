@@ -27,6 +27,7 @@ import {
   adminReceivePurchaseOrderAction,
   adminReceiveTransferAction,
   adminReconcilePaymentAction,
+  adminRestoreHistoricalReviewsAction,
   adminRunAutomationRulesAction,
   adminRunFullE2EAutomationAction,
   adminSaveWompiCredentialsAction,
@@ -441,8 +442,8 @@ export function EnterpriseAdminClient({
           <div className="border-b border-slate-800 p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#06B6D4]">
-                  QUAVITE ENTERPRISE OS
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#10B981]">
+                  VIDECOL ENTERPRISE OS
                 </p>
                 <h1 className="mt-0.5 text-base font-bold tracking-tight text-white">
                   Centro de Operaciones
@@ -492,7 +493,7 @@ export function EnterpriseAdminClient({
                       onClick={() => setSection(item.id)}
                       className={`flex w-full items-center justify-between rounded-lg px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
                         active
-                          ? "bg-[#2563EB] text-white shadow-sm"
+                          ? "bg-[#047857] text-white shadow-sm"
                           : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
                       }`}
                     >
@@ -500,6 +501,11 @@ export function EnterpriseAdminClient({
                       {item.id === "orders" && (
                         <span className="ml-2 rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-200">
                           {data.orders.length}
+                        </span>
+                      )}
+                      {item.id === "reviews" && (
+                        <span className="ml-2 rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                          {(data.reviews ?? []).length}
                         </span>
                       )}
                       {item.id === "shipping" && (
@@ -535,13 +541,13 @@ export function EnterpriseAdminClient({
           </div>
         </aside>
 
-        {/* Área Principal de Trabajo */}
-        <div className="flex-1 p-4 sm:p-6 lg:p-8">
+        {/* Área Principal de Trabajo (min-w-0 evita desbordamiento horizontal en móvil 320px–430px) */}
+        <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           {/* Barra superior de estado operativo */}
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
             <div>
               <div className="flex items-center gap-2">
-                <span className="rounded bg-[#2563EB]/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2563EB]">
+                <span className="rounded bg-[#047857]/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#047857]">
                   COLOMBIA · COP
                 </span>
                 {lastRealtimeEvent && (
@@ -560,7 +566,7 @@ export function EnterpriseAdminClient({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar SKU, pedido, cliente, guía..."
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-[#047857] focus:bg-white focus:outline-none"
               />
               <button
                 type="button"
@@ -961,7 +967,7 @@ export function EnterpriseAdminClient({
                     <button
                       type="button"
                       onClick={() => setSection("inventory")}
-                      className="text-xs font-semibold text-[#2563EB] hover:underline"
+                      className="text-xs font-semibold text-[#047857] hover:underline"
                     >
                       Gestionar Inventario →
                     </button>
@@ -993,7 +999,7 @@ export function EnterpriseAdminClient({
                             return (
                               <tr key={v.id}>
                                 <td className="py-3 font-medium text-slate-900">
-                                  <span className="font-mono text-[11px] font-bold text-[#2563EB]">
+                                  <span className="font-mono text-[11px] font-bold text-[#047857]">
                                     {v.sku}
                                   </span>
                                   <span className="block text-[11px] text-slate-500">
@@ -1038,7 +1044,7 @@ export function EnterpriseAdminClient({
                     <button
                       type="button"
                       onClick={() => setSection("orders")}
-                      className="text-xs font-semibold text-[#2563EB] hover:underline"
+                      className="text-xs font-semibold text-[#047857] hover:underline"
                     >
                       Ver Pedidos ({data.orders.length}) →
                     </button>
@@ -1059,7 +1065,7 @@ export function EnterpriseAdminClient({
                           className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
                         >
                           <div>
-                            <span className="font-mono font-bold text-[#2563EB]">
+                            <span className="font-mono font-bold text-[#047857]">
                               {o.orderNumber}
                             </span>{" "}
                             · <span className="font-semibold text-slate-900">{o.customerName}</span>
@@ -1201,7 +1207,7 @@ export function EnterpriseAdminClient({
                       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-sm font-bold text-[#2563EB]">
+                            <span className="font-mono text-sm font-bold text-[#047857]">
                               {ord.orderNumber}
                             </span>
                             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
@@ -1271,7 +1277,7 @@ export function EnterpriseAdminClient({
                                     }
                                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
                                       ord.fulfillmentLifecycleStatus === fStage
-                                        ? "border-[#2563EB] bg-[#2563EB] text-white"
+                                        ? "border-[#047857] bg-[#047857] text-white"
                                         : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
                                     }`}
                                   >
@@ -1317,7 +1323,7 @@ export function EnterpriseAdminClient({
                                     setShpOrderId(ord.id);
                                     setSection("shipping");
                                   }}
-                                  className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                                  className="rounded-lg bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#065F46]"
                                 >
                                   Despachar / Crear Guía
                                 </button>
@@ -1989,7 +1995,7 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                      className="rounded-xl bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
                     >
                       💾 Guardar Llaves Wompi y Conectar en Vivo
                     </button>
@@ -2056,7 +2062,7 @@ export function EnterpriseAdminClient({
                     <tbody className="divide-y divide-slate-100">
                       {data.payments.map((tx) => (
                         <tr key={tx.id}>
-                          <td className="py-3 font-mono font-bold text-[#2563EB]">
+                          <td className="py-3 font-mono font-bold text-[#047857]">
                             {tx.reference}
                           </td>
                           <td className="py-3 font-mono text-[10px]">
@@ -2160,7 +2166,7 @@ export function EnterpriseAdminClient({
                                         }
                                       })
                                     }
-                                    className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                                    className="rounded bg-[#047857] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065F46]"
                                   >
                                     🏦 Confirmar Desembolso Banco
                                   </button>
@@ -2313,7 +2319,7 @@ export function EnterpriseAdminClient({
                       }
                     })
                   }
-                  className="rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700"
+                  className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#065F46]"
                 >
                   ✉ Ejecutar Secuencia de Recuperación Ahora
                 </button>
@@ -2333,7 +2339,7 @@ export function EnterpriseAdminClient({
                   <span className="text-xs text-slate-500">
                     Correos Programados / Entregados
                   </span>
-                  <p className="mt-1 text-2xl font-bold text-[#2563EB]">
+                  <p className="mt-1 text-2xl font-bold text-[#047857]">
                     {data.analytics.abandonedCartAnalytics.emailsDelivered} /{" "}
                     {data.analytics.abandonedCartAnalytics.recoveryEmailsScheduled}
                   </p>
@@ -3452,7 +3458,7 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                     >
                       Aplicar en Ledger
                     </button>
@@ -3535,7 +3541,7 @@ export function EnterpriseAdminClient({
                               </span>
                             </td>
                             <td className="py-3">
-                              <span className="font-mono font-semibold text-[#2563EB]">
+                              <span className="font-mono font-semibold text-[#047857]">
                                 {wh?.code ?? l.warehouseId}
                               </span>{" "}
                               <span className="text-slate-400">({l.locationCode})</span>
@@ -3634,7 +3640,7 @@ export function EnterpriseAdminClient({
                     <tbody className="divide-y divide-slate-100">
                       {data.inventoryMovements.map((m) => (
                         <tr key={m.id}>
-                          <td className="py-2.5 font-mono font-bold text-[#2563EB]">
+                          <td className="py-2.5 font-mono font-bold text-[#047857]">
                             {m.reference}
                           </td>
                           <td className="py-2.5 font-mono text-[11px] text-slate-500">
@@ -3664,7 +3670,7 @@ export function EnterpriseAdminClient({
                           <td className="py-2.5 text-slate-700">
                             {m.reason}{" "}
                             {m.relatedDocumentRef && (
-                              <span className="font-mono font-semibold text-[#2563EB]">
+                              <span className="font-mono font-semibold text-[#047857]">
                                 [{m.relatedDocumentRef}]
                               </span>
                             )}
@@ -3782,7 +3788,7 @@ export function EnterpriseAdminClient({
                         }
                       })
                     }
-                    className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                   >
                     + Crear Bodega
                   </button>
@@ -3877,7 +3883,7 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                     >
                       Despachar Traslado
                     </button>
@@ -3902,7 +3908,7 @@ export function EnterpriseAdminClient({
                         className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 p-4 text-xs"
                       >
                         <div>
-                          <span className="font-mono font-bold text-[#2563EB]">
+                          <span className="font-mono font-bold text-[#047857]">
                             {trf.reference}
                           </span>
                           <span className="ml-2 rounded bg-slate-100 px-2 py-0.5 font-mono uppercase">
@@ -3965,7 +3971,7 @@ export function EnterpriseAdminClient({
                     className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-bold text-[#2563EB]">
+                      <span className="font-mono text-xs font-bold text-[#047857]">
                         {sup.code}
                       </span>
                       <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
@@ -4079,7 +4085,7 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                     >
                       + Emitir Orden PO
                     </button>
@@ -4104,7 +4110,7 @@ export function EnterpriseAdminClient({
                         className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 p-4 text-xs"
                       >
                         <div>
-                          <span className="font-mono font-bold text-[#2563EB]">
+                          <span className="font-mono font-bold text-[#047857]">
                             {po.reference}
                           </span>
                           <span className="ml-2 rounded bg-slate-100 px-2 py-0.5 font-mono uppercase">
@@ -4246,7 +4252,7 @@ export function EnterpriseAdminClient({
                         }
                       })
                     }
-                    className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                   >
                     + Guardar Cliente en CRM
                   </button>
@@ -4305,7 +4311,7 @@ export function EnterpriseAdminClient({
                         <td className="py-3 font-semibold text-slate-900">
                           {c.firstName} {c.lastName}
                           {c.companyName && (
-                            <span className="block text-[11px] font-normal text-[#2563EB]">
+                            <span className="block text-[11px] font-normal text-[#047857]">
                               {c.companyName}
                             </span>
                           )}
@@ -4513,7 +4519,7 @@ export function EnterpriseAdminClient({
                             }
                           })
                         }
-                        className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                        className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                       >
                         + Crear Despacho y Guía
                       </button>
@@ -4640,7 +4646,7 @@ export function EnterpriseAdminClient({
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-sm font-bold text-[#2563EB]">
+                            <span className="font-mono text-sm font-bold text-[#047857]">
                               {shp.shipmentReference}
                             </span>
                             <span className="font-mono font-semibold text-slate-700">
@@ -4716,7 +4722,7 @@ export function EnterpriseAdminClient({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
-                        <span className="font-mono text-sm font-bold text-[#2563EB]">
+                        <span className="font-mono text-sm font-bold text-[#047857]">
                           {rma.rmaReference}
                         </span>
                         <span className="ml-2 font-mono font-semibold">
@@ -4893,7 +4899,7 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
                     >
                       + Crear Descuento
                     </button>
@@ -4908,7 +4914,7 @@ export function EnterpriseAdminClient({
                     className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="rounded bg-blue-50 px-2.5 py-1 font-mono text-xs font-bold text-[#2563EB]">
+                      <span className="rounded bg-blue-50 px-2.5 py-1 font-mono text-xs font-bold text-[#047857]">
                         {d.code}
                       </span>
                       <span className="text-xs font-semibold text-emerald-700">
@@ -5037,16 +5043,67 @@ export function EnterpriseAdminClient({
                       Moderación e Importación de Reseñas Auténticas (Filtros de Agua y Productos Ecológicos)
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      La insignia <strong>Compra verificada</strong> solo se otorga cuando existe una orden real pagada o entregada en el sistema. Tanto las reseñas positivas (4–5★) como las críticas legítimas (1–3★) son elegibles para publicación.
+                      100% conectado en tiempo real con la tienda pública (<code>/resenas</code>, <code>/products</code> y fichas de producto). La insignia <strong>Compra verificada</strong> solo se otorga cuando existe una orden real pagada o entregada en el sistema.
                     </p>
                   </div>
-                  <Link
-                    href="/resenas"
-                    target="_blank"
-                    className="rounded-lg bg-[#047857] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#065f46]"
-                  >
-                    Ver Página Pública /resenas ↗
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            const res = await adminRestoreHistoricalReviewsAction();
+                            await refreshSnapshot();
+                            showToast(
+                              "ok",
+                              `Restauración completada (${res.restoredCount} reseñas históricas recuperadas · Total: ${res.totalReviews}).`,
+                            );
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="rounded-lg border border-[#047857] bg-[#ECFDF5] px-3.5 py-2 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                    >
+                      ↻ Restaurar Reseñas Históricas Originales
+                    </button>
+                    <Link
+                      href="/resenas"
+                      target="_blank"
+                      className="rounded-lg bg-[#047857] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#065f46]"
+                    >
+                      Ver Página Pública /resenas ↗
+                    </Link>
+                  </div>
+                </div>
+
+                {/* KPIs de Reseñas Conectadas al Admin */}
+                <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">Total Reseñas en BD</span>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900">
+                      {(data.reviews ?? []).length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5] p-3">
+                    <span className="text-[11px] font-semibold text-[#047857]">Publicadas en Tienda</span>
+                    <p className="mt-1 font-mono text-lg font-bold text-[#047857]">
+                      {(data.reviews ?? []).filter((r) => r.status === "PUBLISHED").length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">💧 Línea Filtros de Agua</span>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900">
+                      {(data.reviews ?? []).filter((r) => r.businessLine === "WATER_FILTERS").length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">🌱 Línea Productos Ecológicos</span>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900">
+                      {(data.reviews ?? []).filter((r) => r.businessLine === "ECOLOGICAL_PRODUCTS").length}
+                    </p>
+                  </div>
                 </div>
 
                 {/* Formulario para Registrar / Importar Reseña Auténtica Suministrada por el Comercio */}
@@ -5394,7 +5451,7 @@ export function EnterpriseAdminClient({
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5">
                   <span className="text-xs text-slate-500">Movimientos de Inventario</span>
-                  <p className="mt-1 text-2xl font-bold text-[#2563EB]">
+                  <p className="mt-1 text-2xl font-bold text-[#047857]">
                     {data.inventoryMovements.length}
                   </p>
                 </div>

@@ -109,7 +109,7 @@ function PasarelaContent() {
               <span className="block text-[10px] uppercase tracking-wider text-slate-400">
                 Total a Pagar (COP)
               </span>
-              <span className="font-mono text-2xl font-extrabold text-[#06B6D4]">
+              <span className="font-mono text-2xl font-extrabold text-[#10B981]">
                 ${amountCop.toLocaleString("es-CO")} COP
               </span>
             </div>
@@ -145,7 +145,7 @@ function PasarelaContent() {
                     onClick={() => setMethod(m.id)}
                     className={`rounded-xl border p-3 text-left transition-colors ${
                       method === m.id
-                        ? "border-[#06B6D4] bg-[#2563EB]/20 text-white"
+                        ? "border-[#10B981] bg-[#047857]/30 text-white"
                         : "border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700"
                     }`}
                   >
@@ -277,7 +277,7 @@ function PasarelaContent() {
                 type="button"
                 disabled={processing || !orderId}
                 onClick={() => executePaymentWebhook("APPROVED")}
-                className="rounded-xl bg-emerald-600 px-5 py-3.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-emerald-500 disabled:opacity-50 sm:text-sm"
+                className="rounded-xl bg-[#047857] px-5 py-3.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-[#065F46] disabled:opacity-50 sm:text-sm"
               >
                 {processing
                   ? "Verificando Webhook..."
@@ -307,7 +307,7 @@ function PasarelaContent() {
               <span>
                 Webhook destino: <code className="font-mono">POST /api/v1/webhooks/payments</code>
               </span>
-              <Link href="/checkout" className="text-[#06B6D4] hover:underline">
+              <Link href="/checkout" className="text-[#10B981] hover:underline">
                 ← Volver al Checkout
               </Link>
             </div>

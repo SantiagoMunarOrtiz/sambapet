@@ -138,21 +138,21 @@ export function CartPageClient() {
           </span>
         </div>
         <div className="mt-3 flex items-center justify-between text-xs">
-          <span className="text-mute">Envío (Pago 100% Online)</span>
+          <span className="text-mute">Envío (No Contra Entrega)</span>
           <span className="rounded-full bg-emerald-600/15 px-2.5 py-0.5 font-bold text-[#047857]">
             Envío gratis ($0 COP)
           </span>
         </div>
-        <div className="mt-4 rounded-xl border border-emerald-600/30 bg-emerald-600/10 p-3.5 text-xs text-emerald-950">
-          <strong>🚚 Envío Gratis en Pagos Online:</strong> Pagando tu pedido en línea con Wompi o Mercado Pago disfrutas de <strong>Envío gratis ($0 COP)</strong> a toda Colombia. Si eliges <strong>Pago Contra Entrega</strong>, verás el valor exacto del envío con Coordinadora antes de confirmar.
+        <div className="mt-4 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] p-3.5 text-xs text-emerald-950">
+          Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
         </div>
 
         <div className="mt-6 space-y-3">
           <Link href={cart.checkoutUrl ?? "/checkout"} className="btn btn-primary w-full">
-            Finalizar Compra Segura
+            Finalizar compra
           </Link>
-          <Link href="/products" className="btn btn-ghost w-full">
-            Seguir Comprando
+          <Link href="/products" className="btn btn-secondary w-full">
+            Seguir comprando
           </Link>
         </div>
       </aside>

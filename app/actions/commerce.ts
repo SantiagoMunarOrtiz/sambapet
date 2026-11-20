@@ -62,6 +62,7 @@ import {
   receiveStockTransfer,
   recordWebhookEventLog,
   registerShipmentTrackingEvent,
+  restoreHistoricalCustomerReviews,
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
   syncPendingMercadoPagoOrdersFromApi,
@@ -1724,6 +1725,22 @@ export async function adminImportReviewsAction(input: {
   revalidatePath("/products");
   revalidatePath("/admin");
   return imported;
+}
+
+/**
+ * Admin Action: Targeted restoration of previously published historical reviews into commerceDb.reviews.
+ */
+export async function adminRestoreHistoricalReviewsAction() {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const res = await restoreHistoricalCustomerReviews({
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/resenas");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return res;
 }
 
 /**
