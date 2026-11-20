@@ -1,7 +1,11 @@
 "use server";
 
+import crypto from "node:crypto";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { checkEndpointRateLimit } from "@/lib/commerce/auth";
+import { commerceDb } from "@/lib/commerce/db";
+import { sendB2BInquiryNotificationEmail } from "@/lib/commerce/email";
 
 export type B2BFormPayload = {
   name: string;
@@ -16,6 +20,8 @@ export type B2BFormPayload = {
 export type B2BActionResult = {
   ok: boolean;
   message: string;
+  inquiryId?: string;
+  emailProvider?: string;
   fieldErrors?: Partial<Record<keyof B2BFormPayload, string>>;
 };
 
@@ -62,35 +68,113 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     };
   }
 
-  const webhookUrl = process.env.CONTACT_WEBHOOK_URL;
-  if (webhookUrl) {
-    try {
-      const res = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source: "quavite-b2b",
-          submittedAt: new Date().toISOString(),
-          ...clean,
-        }),
-      });
-      if (!res.ok) {
-        return {
-          ok: false,
-          message: "No pudimos enviar tu solicitud en este momento. Intenta nuevamente en unos minutos.",
-        };
+  const inquiryId = `B2B-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const nowIso = new Date().toISOString();
+
+  // 1. Persist B2B / Supplier / Distributor lead in Commerce DB (CRM + Admin Notification + Audit Log)
+  await commerceDb.withTransaction((db, outbox) => {
+    const emailLower = clean.email.toLowerCase();
+    const existingCustomer = db.customers.find((c) => c.email.toLowerCase() === emailLower);
+    const nameParts = clean.name.split(/\s+/);
+    const firstName = nameParts[0] || clean.name;
+    const lastName = nameParts.slice(1).join(" ") || clean.company;
+    const inquirySummaryNote = `[${inquiryId} · ${nowIso.slice(0, 10)}] Empresa: ${clean.company} | Línea: ${clean.productType} | Volumen: ${clean.volume} | Ciudad/País: ${clean.country} | Mensaje: ${clean.message}`;
+
+    if (existingCustomer) {
+      existingCustomer.companyName = clean.company;
+      existingCustomer.isWholesale = true;
+      existingCustomer.updatedAt = nowIso;
+      if (!existingCustomer.tags.includes("B2B_PROVEEDOR")) {
+        existingCustomer.tags.push("B2B_PROVEEDOR");
       }
-    } catch {
-      return {
-        ok: false,
-        message: "Error de conexión al enviar la solicitud. Por favor intenta de nuevo.",
-      };
+      if (!existingCustomer.tags.includes("MAYORISTA")) {
+        existingCustomer.tags.push("MAYORISTA");
+      }
+      existingCustomer.internalNotes = existingCustomer.internalNotes
+        ? `${inquirySummaryNote}\n${existingCustomer.internalNotes}`
+        : inquirySummaryNote;
+    } else {
+      db.customers.unshift({
+        id: `cust-b2b-${crypto.randomUUID().slice(0, 8)}`,
+        firstName,
+        lastName,
+        email: clean.email,
+        phone: clean.country,
+        documentType: "NIT",
+        documentNumber: "PENDIENTE-B2B",
+        companyName: clean.company,
+        isWholesale: true,
+        marketingConsent: true,
+        whatsappConsent: true,
+        tags: ["B2B_PROVEEDOR", "MAYORISTA"],
+        segments: ["B2B_CORPORATE"],
+        internalNotes: inquirySummaryNote,
+        totalOrders: 0,
+        totalSpentCop: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        addresses: [
+          {
+            id: `addr-b2b-${crypto.randomUUID().slice(0, 6)}`,
+            label: "Sede Corporativa",
+            recipient: clean.name,
+            phone: clean.country,
+            addressLine1: clean.company,
+            city: clean.country,
+            department: clean.country,
+            country: "CO",
+            isDefault: true,
+          },
+        ],
+      });
     }
+
+    outbox.notify({
+      idempotencyKey: `notify-${inquiryId}`,
+      channel: "EMAIL",
+      recipient: process.env.CONTACT_NOTIFICATION_EMAIL ?? "munarsantiago1@gmail.com",
+      eventTrigger: "order.created",
+      title: `Nueva Solicitud B2B / Proveedor (${inquiryId})`,
+      body: `${clean.company} (${clean.name} · ${clean.email}) solicitó cotización para ${clean.productType} (${clean.volume}).`,
+    });
+
+    outbox.audit({
+      actorEmail: clean.email,
+      actorRole: "SALES_MANAGER",
+      action: "B2B_SUPPLIER_INQUIRY_RECEIVED",
+      entityType: "B2BInquiry",
+      entityId: inquiryId,
+      summary: `Solicitud B2B/Proveedor recibida de ${clean.company} (${clean.name}, ${clean.email}) — ${clean.productType} [${clean.volume}].`,
+    });
+  });
+
+  // 2. Send notification email directly to merchant inbox (munarsantiago1@gmail.com / CONTACT_NOTIFICATION_EMAIL)
+  const emailResult = await sendB2BInquiryNotificationEmail({
+    inquiryId,
+    ...clean,
+  });
+
+  // 3. Optional external CRM webhook if configured
+  const webhookUrl = process.env.CONTACT_WEBHOOK_URL?.trim();
+  if (webhookUrl) {
+    await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: "quavite-b2b",
+        inquiryId,
+        submittedAt: nowIso,
+        ...clean,
+      }),
+    }).catch(() => undefined);
   }
+
+  revalidatePath("/admin");
 
   return {
     ok: true,
-    message:
-      "Gracias. Nuestro equipo de ingeniería comercial te contactará en menos de 24 horas hábiles.",
+    inquiryId,
+    emailProvider: emailResult.provider,
+    message: `Gracias, ${clean.name}. Tu solicitud corporativa (${inquiryId}) fue enviada al correo de dirección comercial y registrada en nuestro sistema. Te contactaremos en menos de 24 horas hábiles.`,
   };
 }

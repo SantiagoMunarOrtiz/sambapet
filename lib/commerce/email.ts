@@ -3,17 +3,22 @@ import type { AbandonedCartItem, Order, RecoveryReminderStage } from "./types";
 
 export interface TransactionalEmailInput {
   to: string;
+  replyTo?: string;
   subject: string;
   html: string;
   text: string;
   idempotencyKey: string;
-  category: "ABANDONED_CART_RECOVERY" | "ORDER_CONFIRMATION" | "SHIPMENT_UPDATE";
+  category:
+    | "ABANDONED_CART_RECOVERY"
+    | "ORDER_CONFIRMATION"
+    | "SHIPMENT_UPDATE"
+    | "B2B_INQUIRY";
   simulateFailure?: boolean;
 }
 
 export interface TransactionalEmailResult {
   ok: boolean;
-  provider: "RESEND" | "SENDGRID" | "WEBHOOK" | "OUTBOX_LEDGER";
+  provider: "RESEND" | "SENDGRID" | "FORMSUBMIT" | "WEBHOOK" | "OUTBOX_LEDGER";
   messageId: string | null;
   deliveredAt: string | null;
   error: string | null;
@@ -274,6 +279,7 @@ export async function sendTransactionalEmail(
         body: JSON.stringify({
           from: fromAddress,
           to: [input.to],
+          ...(input.replyTo ? { reply_to: input.replyTo } : {}),
           subject: input.subject,
           html: input.html,
           text: input.text,
@@ -321,6 +327,7 @@ export async function sendTransactionalEmail(
         body: JSON.stringify({
           personalizations: [{ to: [{ email: input.to }] }],
           from: { email: "notificaciones@quavite.co", name: "Quavite Colombia" },
+          ...(input.replyTo ? { reply_to: { email: input.replyTo } } : {}),
           subject: input.subject,
           content: [
             { type: "text/plain", value: input.text },
@@ -450,5 +457,169 @@ export async function sendOrderConfirmationEmail(
     text,
     idempotencyKey: `email-order-paid-${order.orderNumber}`,
     category: "ORDER_CONFIRMATION",
+  });
+}
+
+/**
+ * Sends a B2B / Wholesale / Supplier / Distributor inquiry notification email
+ * directly to the merchant inbox (`CONTACT_NOTIFICATION_EMAIL`, defaulting to `munarsantiago1@gmail.com`).
+ * Uses Resend or SendGrid when configured, and falls back to FormSubmit AJAX relay + Outbox Ledger.
+ */
+export async function sendB2BInquiryNotificationEmail(input: {
+  inquiryId: string;
+  name: string;
+  company: string;
+  email: string;
+  country: string;
+  productType: string;
+  volume: string;
+  message: string;
+}): Promise<TransactionalEmailResult> {
+  const recipientEmail = (
+    process.env.CONTACT_NOTIFICATION_EMAIL ??
+    process.env.ADMIN_NOTIFICATION_EMAIL ??
+    "munarsantiago1@gmail.com"
+  ).trim();
+
+  const subject = `[Quavite B2B / Proveedores] ${input.company} — ${input.name} (${input.volume})`;
+  const submittedAt = new Date().toLocaleString("es-CO", { timeZone: "America/Bogota" });
+
+  const html = `<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#0284c7;">
+      QUAVITE COLOMBIA · NUEVA SOLICITUD B2B / PROVEEDORES · ${escapeHtml(input.inquiryId)}
+    </div>
+    <h1 style="margin:10px 0 8px;font-size:21px;color:#0b1520;">
+      ${escapeHtml(input.company)} — ${escapeHtml(input.name)}
+    </h1>
+    <p style="margin:0 0 20px;font-size:13px;color:#4e6375;">
+      Recibido el ${escapeHtml(submittedAt)} (Hora Colombia)
+    </p>
+
+    <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:13px;">
+      <tbody>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;width:36%;"><strong>Contacto:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.name)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Empresa / Proyecto:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;"><strong>${escapeHtml(input.company)}</strong></td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Correo Corporativo:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0284c7;">
+            <a href="mailto:${escapeHtml(input.email)}" style="color:#0284c7;text-decoration:underline;">${escapeHtml(input.email)}</a>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>País / Ciudad:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.country)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Línea de Interés:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.productType)}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Volumen Estimado:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;"><strong>${escapeHtml(input.volume)}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div style="padding:16px;background:#e6eff6;border-radius:12px;margin-bottom:24px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#4e6375;margin-bottom:8px;">
+        Mensaje del Contacto:
+      </div>
+      <div style="font-size:14px;line-height:1.6;color:#0b1520;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
+    </div>
+
+    <div style="text-align:center;">
+      <a href="mailto:${escapeHtml(input.email)}?subject=${encodeURIComponent(`Re: Solicitud Quavite B2B — ${input.company}`)}" style="display:inline-block;background:#0b1520;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:999px;">
+        Responder a ${escapeHtml(input.name)} →
+      </a>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const text = `NUEVA SOLICITUD B2B / PROVEEDORES QUAVITE (${input.inquiryId})\n\nContacto: ${input.name}\nEmpresa: ${input.company}\nCorreo: ${input.email}\nPaís/Ciudad: ${input.country}\nLínea de Interés: ${input.productType}\nVolumen Estimado: ${input.volume}\n\nMensaje:\n${input.message}\n`;
+
+  // 1. If Resend or SendGrid is configured, use primary transactional email engine
+  if (process.env.RESEND_API_KEY?.trim() || process.env.SENDGRID_API_KEY?.trim()) {
+    const primaryRes = await sendTransactionalEmail({
+      to: recipientEmail,
+      replyTo: input.email,
+      subject,
+      html,
+      text,
+      idempotencyKey: `b2b-inquiry-${input.inquiryId}`,
+      category: "B2B_INQUIRY",
+    });
+
+    // Also send auto-acknowledgement to the prospective B2B client/supplier
+    await sendTransactionalEmail({
+      to: input.email,
+      subject: `Recibimos tu solicitud corporativa en Quavite Colombia (${input.company})`,
+      html: `<p>Hola <strong>${escapeHtml(input.name)}</strong>,</p><p>Hemos recibido tu solicitud corporativa para <strong>${escapeHtml(input.company)}</strong> (${escapeHtml(input.productType)} · ${escapeHtml(input.volume)}). Nuestro equipo de ingeniería comercial te responderá en menos de 24 horas hábiles.</p><p>Atentamente,<br/><strong>Quavite Colombia · Videcol Productos Ecológicos SAS</strong></p>`,
+      text: `Hola ${input.name},\n\nHemos recibido tu solicitud corporativa para ${input.company} (${input.productType} - ${input.volume}). Nuestro equipo te contactará en menos de 24 horas hábiles.\n\nQuavite Colombia`,
+      idempotencyKey: `b2b-ack-${input.inquiryId}`,
+      category: "B2B_INQUIRY",
+    }).catch(() => undefined);
+
+    return primaryRes;
+  }
+
+  // 2. Zero-config FormSubmit AJAX delivery to recipientEmail (munarsantiago1@gmail.com)
+  try {
+    const formSubmitRes = await fetch(
+      `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Origin: process.env.NEXT_PUBLIC_SITE_URL || "https://empresa-millonaria.vercel.app",
+          Referer: process.env.NEXT_PUBLIC_SITE_URL || "https://empresa-millonaria.vercel.app/",
+        },
+        body: JSON.stringify({
+          _subject: subject,
+          _replyto: input.email,
+          _template: "table",
+          Referencia: input.inquiryId,
+          Nombre: input.name,
+          Empresa: input.company,
+          Correo_Corporativo: input.email,
+          Pais_Ciudad: input.country,
+          Linea_de_Interes: input.productType,
+          Volumen_Estimado: input.volume,
+          Mensaje: input.message,
+        }),
+      },
+    );
+    if (formSubmitRes.ok) {
+      return {
+        ok: true,
+        provider: "FORMSUBMIT",
+        messageId: `fs-${input.inquiryId}`,
+        deliveredAt: new Date().toISOString(),
+        error: null,
+      };
+    }
+  } catch {
+    // Fallback to Outbox Ledger below if offline
+  }
+
+  return sendTransactionalEmail({
+    to: recipientEmail,
+    replyTo: input.email,
+    subject,
+    html,
+    text,
+    idempotencyKey: `b2b-inquiry-${input.inquiryId}`,
+    category: "B2B_INQUIRY",
   });
 }
