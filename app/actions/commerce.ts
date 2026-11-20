@@ -65,6 +65,10 @@ import {
   verifyAndSyncTransactionFromWompiApi,
 } from "@/lib/commerce/engine";
 import {
+  buildAbandonedCartRecoveryEmailTemplate,
+  sendTransactionalEmail,
+} from "@/lib/commerce/email";
+import {
   buildSignedWompiEventPayload,
   createPaymentGatewaySession,
   fetchWompiMerchantAccount,
@@ -511,6 +515,110 @@ export async function saveCheckoutCartSessionAction(input: {
     return null;
   }
   return upsertPersistentCartSession(input);
+}
+
+/**
+ * Saves the shopper's active cart and immediately sends a Cart Reminder / Recovery Email
+ * with a cryptographic 1-click restoration link (`/cart?recover=...`).
+ */
+export async function sendCartReminderEmailNowAction(input: {
+  customerEmail: string;
+  customerName?: string;
+  items: Array<{ variantId: string; quantity: number }>;
+}) {
+  const emailClean = input.customerEmail.trim().toLowerCase();
+  if (!emailClean.includes("@") || input.items.length === 0) {
+    return {
+      ok: false as const,
+      error: "Ingresa un correo electrónico válido y asegúrate de tener productos en el carrito.",
+    };
+  }
+
+  const { ip, baseUrl } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`cart-reminder:${ip}`, 10, 60_000);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false as const,
+      error: `Demasiados recordatorios solicitados. Intenta nuevamente en ${rateCheck.retryAfterSeconds} segundos.`,
+    };
+  }
+
+  const savedCart = await upsertPersistentCartSession({
+    customerEmail: emailClean,
+    customerName: input.customerName?.trim() || "Cliente Quavite",
+    marketingConsent: true,
+    items: input.items,
+  });
+
+  if (!savedCart) {
+    return {
+      ok: false as const,
+      error: "No se pudo guardar el carrito para el recordatorio.",
+    };
+  }
+
+  const effectiveBaseUrl =
+    baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
+
+  const tpl = buildAbandonedCartRecoveryEmailTemplate({
+    customerName: savedCart.customerName || "Cliente Quavite",
+    customerEmail: savedCart.customerEmail,
+    stage: 1,
+    items: savedCart.items,
+    subtotalCop: savedCart.subtotalCop,
+    recoveryToken: savedCart.recoveryToken,
+    siteBaseUrl: effectiveBaseUrl,
+  });
+
+  const emailRes = await sendTransactionalEmail({
+    to: savedCart.customerEmail,
+    subject: tpl.subject,
+    html: tpl.html,
+    text: tpl.text,
+    idempotencyKey: `manual-cart-reminder-${savedCart.id}-${Date.now()}`,
+    category: "ABANDONED_CART_RECOVERY",
+  });
+
+  await commerceDb.withTransaction((db) => {
+    const target = db.abandonedCarts.find((c) => c.id === savedCart.id);
+    if (target) {
+      const nowIso = new Date().toISOString();
+      target.status = "ABANDONED";
+      target.abandonedAt = target.abandonedAt ?? nowIso;
+      if (!target.remindersSent.includes(1)) {
+        target.remindersSent.push(1);
+      }
+      target.scheduledEmails.push({
+        id: `rem-${Date.now().toString(36)}`,
+        cartId: savedCart.id,
+        stage: 1,
+        subject: tpl.subject,
+        recipientEmail: savedCart.customerEmail,
+        status: emailRes.ok ? "DELIVERED" : "FAILED",
+        scheduledFor: nowIso,
+        sentAt: nowIso,
+        deliveredAt: emailRes.deliveredAt ?? nowIso,
+        failureReason: emailRes.error,
+        retryCount: 0,
+        messageId: emailRes.messageId,
+        idempotencyKey: `manual-cart-reminder-${savedCart.id}`,
+      });
+    }
+  });
+
+  revalidatePath("/admin");
+
+  return {
+    ok: true as const,
+    cartId: savedCart.id,
+    customerEmail: savedCart.customerEmail,
+    recoveryUrl: tpl.recoveryUrl,
+    subject: tpl.subject,
+    subtotalCop: savedCart.subtotalCop,
+    itemsSummary: savedCart.items
+      .map((i) => `${i.quantity}x ${i.productTitle} (${i.variantTitle})`)
+      .join(", "),
+  };
 }
 
 /**

@@ -72,12 +72,12 @@ export function CartPageClient() {
               )}
             </Link>
 
-            <div className="flex flex-1 flex-col justify-between">
+            <div className="flex min-w-0 flex-1 flex-col justify-between">
               <div className="flex items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0 flex-1">
                   <Link
                     href={`/products/${line.merchandise.product.handle}`}
-                    className="display-s text-ink hover:underline"
+                    className="display-s line-clamp-2 block text-ink hover:underline"
                   >
                     {line.merchandise.product.title}
                   </Link>
@@ -85,7 +85,7 @@ export function CartPageClient() {
                     <p className="mt-1 text-sm text-mute">{line.merchandise.title}</p>
                   )}
                 </div>
-                <p className="font-medium tabular-nums text-ink">
+                <p className="shrink-0 whitespace-nowrap font-bold tabular-nums text-ink">
                   {formatMoney(line.cost.totalAmount)}
                 </p>
               </div>
