@@ -2,83 +2,231 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   calculateCheckoutPreviewAction,
   saveCheckoutCartSessionAction,
   submitCheckoutOrderAction,
 } from "@/app/actions/commerce";
 import { useCart } from "@/components/cart/CartProvider";
-import { formatMoney } from "@/lib/utils";
+import { CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
 import type { CarrierQuoteResult } from "@/lib/commerce/carriers";
+import type { CodPaymentMode, CodWorkflowSettings } from "@/lib/commerce/types";
+import { formatMoney } from "@/lib/utils";
+import { site } from "@/lib/utils/site";
+
+const CHECKOUT_DRAFT_STORAGE_KEY = "videcol_checkout_draft_v2";
 
 const COLOMBIAN_DEPARTMENTS: Record<string, string[]> = {
-  Cundinamarca: ["Bogotá D.C.", "Chía", "Cajicá", "Zipaquirá", "Mosquera"],
-  Antioquia: ["Medellín", "Envigado", "Sabaneta", "Rionegro", "Bello"],
-  "Valle del Cauca": ["Cali", "Yumbo", "Palmira", "Jamundí"],
-  Atlántico: ["Barranquilla", "Puerto Colombia", "Soledad"],
-  Santander: ["Bucaramanga", "Floridablanca", "Girón"],
-  Bolívar: ["Cartagena de Indias"],
-  Risaralda: ["Pereira", "Dosquebradas"],
+  "Bogotá D.C. / Cundinamarca": [
+    "Bogotá D.C.",
+    "Chía",
+    "Cajicá",
+    "Zipaquirá",
+    "Mosquera",
+    "Funza",
+    "Madrid",
+    "Soacha",
+    "Fusagasugá",
+    "Facatativá",
+  ],
+  Antioquia: [
+    "Medellín",
+    "Envigado",
+    "Sabaneta",
+    "Itagüí",
+    "Bello",
+    "Rionegro",
+    "La Ceja",
+    "Marinilla",
+    "Apartadó",
+  ],
+  "Valle del Cauca": [
+    "Cali",
+    "Palmira",
+    "Yumbo",
+    "Jamundí",
+    "Tuluá",
+    "Buga",
+    "Cartago",
+    "Buenaventura",
+  ],
+  Atlántico: ["Barranquilla", "Soledad", "Puerto Colombia", "Sabanalarga", "Malambo"],
+  Santander: ["Bucaramanga", "Floridablanca", "Girón", "Piedecuesta", "Barrancabermeja"],
+  Bolívar: ["Cartagena de Indias", "Turbaco", "Magangué"],
+  Risaralda: ["Pereira", "Dosquebradas", "Santa Rosa de Cabal"],
+  Caldas: ["Manizales", "Villamaría", "Chinchiná"],
+  Quindío: ["Armenia", "Calarcá", "Montenegro"],
+  Tolima: ["Ibagué", "Espinal", "Melgar"],
+  Huila: ["Neiva", "Pitalito", "Garzón"],
+  Meta: ["Villavicencio", "Acacías", "Granada"],
+  Boyacá: ["Tunja", "Duitama", "Sogamoso", "Villa de Leyva"],
+  Nariño: ["Pasto", "Ipiales", "Tumaco"],
+  Cauca: ["Popayán", "Santander de Quilichao"],
+  Magdalena: ["Santa Marta", "Ciénaga"],
+  Cesar: ["Valledupar", "Aguachica"],
+  Córdoba: ["Montería", "Cereté", "Lorica"],
+  "Norte de Santander": ["Cúcuta", "Los Patios", "Villa del Rosario", "Ocaña"],
+};
+
+type CheckoutDraft = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  documentType: "CC" | "NIT" | "CE" | "Pasaporte";
+  documentNumber: string;
+  companyName: string;
+  department: string;
+  city: string;
+  addressLine1: string;
+  neighborhood: string;
+  notes: string;
+  paymentChoice: "ONLINE_WOMPI" | "ONLINE_MP" | "COD_SHIPPING_PREPAID" | "COD_FULL_ON_DELIVERY";
 };
 
 export default function CheckoutPage() {
   const { cart } = useCart();
   const [isPending, startTransition] = useTransition();
+  const submittingLockRef = useRef(false);
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("+57 ");
+  const [phone, setPhone] = useState("");
   const [documentType, setDocumentType] = useState<"CC" | "NIT" | "CE" | "Pasaporte">("CC");
   const [documentNumber, setDocumentNumber] = useState("");
   const [companyName, setCompanyName] = useState("");
-  const [department, setDepartment] = useState("Cundinamarca");
+  const [department, setDepartment] = useState("Bogotá D.C. / Cundinamarca");
   const [city, setCity] = useState("Bogotá D.C.");
   const [addressLine1, setAddressLine1] = useState("");
   const [neighborhood, setNeighborhood] = useState("");
   const [notes, setNotes] = useState("");
 
+  // Mobile expandable summary toggle
+  const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
+
+  // Discount state
   const [discountInput, setDiscountInput] = useState("");
   const [appliedDiscountCode, setAppliedDiscountCode] = useState("");
   const [discountAmountCop, setDiscountAmountCop] = useState(0);
   const [discountTitle, setDiscountTitle] = useState<string | null>(null);
   const [discountError, setDiscountError] = useState<string | null>(null);
 
+  // Carrier quotes & COD settings
   const [quotes, setQuotes] = useState<CarrierQuoteResult[]>([]);
   const [selectedCarrier, setSelectedCarrier] = useState<
     "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO"
   >("COORDINADORA");
+  const [codSettings, setCodSettings] = useState<CodWorkflowSettings | null>(null);
 
-  const [paymentProvider, setPaymentProvider] = useState<
-    "CASH_ON_DELIVERY" | "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER"
-  >("CASH_ON_DELIVERY");
-  const [paymentMethodLabel, setPaymentMethodLabel] = useState(
-    "Pago Contra Entrega · Paga al Recibir en Casa",
-  );
+  // Unified Payment Choice:
+  // - ONLINE_WOMPI: 100% Online via Wompi -> Free Shipping ($0 COP)
+  // - ONLINE_MP: 100% Online via Mercado Pago -> Free Shipping ($0 COP)
+  // - COD_SHIPPING_PREPAID: "Paga el envío ahora y los productos al recibir" (Coordinadora)
+  // - COD_FULL_ON_DELIVERY: "Pago total Contra Entrega al recibir" (Coordinadora)
+  const [paymentChoice, setPaymentChoice] = useState<
+    "ONLINE_WOMPI" | "ONLINE_MP" | "COD_SHIPPING_PREPAID" | "COD_FULL_ON_DELIVERY"
+  >("ONLINE_WOMPI");
   const [marketingConsent, setMarketingConsent] = useState(true);
 
+  // Inline field errors
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+
   const [completedOrder, setCompletedOrder] = useState<{
     orderNumber: string;
     totalCop: number;
+    shippingCostCop: number;
+    amountDueNowCop: number;
+    remainingBalanceOnDeliveryCop: number;
+    codPaymentMode: CodPaymentMode;
     paymentStatus: string;
     paymentProvider?: string;
     trackingPath: string;
     gatewayUrl?: string | null;
   } | null>(null);
 
+  // Restore saved draft from sessionStorage so customer never loses progress after errors/redirects
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.sessionStorage.getItem(CHECKOUT_DRAFT_STORAGE_KEY);
+        if (!raw) return;
+        const draft = JSON.parse(raw) as Partial<CheckoutDraft>;
+        if (draft.firstName) setFirstName(draft.firstName);
+        if (draft.lastName) setLastName(draft.lastName);
+        if (draft.email) setEmail(draft.email);
+        if (draft.phone) setPhone(draft.phone);
+        if (draft.documentType) setDocumentType(draft.documentType);
+        if (draft.documentNumber) setDocumentNumber(draft.documentNumber);
+        if (draft.companyName) setCompanyName(draft.companyName);
+        if (draft.department && COLOMBIAN_DEPARTMENTS[draft.department]) {
+          setDepartment(draft.department);
+        }
+        if (draft.city) setCity(draft.city);
+        if (draft.addressLine1) setAddressLine1(draft.addressLine1);
+        if (draft.neighborhood) setNeighborhood(draft.neighborhood);
+        if (draft.notes) setNotes(draft.notes);
+        if (draft.paymentChoice) setPaymentChoice(draft.paymentChoice);
+      } catch {
+        // Ignore storage error
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
+  // Save draft to sessionStorage whenever fields change
+  useEffect(() => {
+    try {
+      const draft: CheckoutDraft = {
+        firstName,
+        lastName,
+        email,
+        phone,
+        documentType,
+        documentNumber,
+        companyName,
+        department,
+        city,
+        addressLine1,
+        neighborhood,
+        notes,
+        paymentChoice,
+      };
+      window.sessionStorage.setItem(CHECKOUT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignore storage error
+    }
+  }, [
+    firstName,
+    lastName,
+    email,
+    phone,
+    documentType,
+    documentNumber,
+    companyName,
+    department,
+    city,
+    addressLine1,
+    neighborhood,
+    notes,
+    paymentChoice,
+  ]);
+
   const subtotalCop = Number(cart.cost.subtotalAmount.amount) || 0;
 
   useEffect(() => {
     let active = true;
+    const normalizedDepartment =
+      department === "Bogotá D.C. / Cundinamarca" ? "Cundinamarca" : department;
     calculateCheckoutPreviewAction({
       destinationCity: city,
-      destinationDepartment: department,
+      destinationDepartment: normalizedDepartment,
       discountCode: appliedDiscountCode || undefined,
       subtotalCop,
       totalQuantity: cart.totalQuantity,
-      weightGrams: Math.max(500, cart.totalQuantity * 520),
+      weightGrams: Math.max(500, cart.totalQuantity * 480),
       isWholesale: documentType === "NIT" || Boolean(companyName.trim()),
     })
       .then((res) => {
@@ -87,13 +235,31 @@ export default function CheckoutPage() {
         setDiscountAmountCop(res.discountAmountCop);
         setDiscountTitle(res.discountTitle);
         setDiscountError(res.discountError);
+        if (res.codSettings) {
+          setCodSettings(res.codSettings);
+          if (
+            !res.codSettings.allowFullCodWithoutAdvance &&
+            paymentChoice === "COD_FULL_ON_DELIVERY"
+          ) {
+            setPaymentChoice("COD_SHIPPING_PREPAID");
+          }
+        }
       })
       .catch(() => undefined);
 
     return () => {
       active = false;
     };
-  }, [city, department, appliedDiscountCode, subtotalCop, cart.totalQuantity, documentType, companyName]);
+  }, [
+    city,
+    department,
+    appliedDiscountCode,
+    subtotalCop,
+    cart.totalQuantity,
+    documentType,
+    companyName,
+    paymentChoice,
+  ]);
 
   // Persist checkout cart session for abandoned-cart recovery when email is valid
   useEffect(() => {
@@ -114,54 +280,142 @@ export default function CheckoutPage() {
     return () => window.clearTimeout(timer);
   }, [email, firstName, lastName, phone, marketingConsent, cart.lines]);
 
+  // Financial & Shipping Calculations:
+  // - Prepaid Online Orders (ONLINE_WOMPI | ONLINE_MP): FREE SHIPPING ($0 COP) always!
+  // - Cash on Delivery Orders (COD_SHIPPING_PREPAID | COD_FULL_ON_DELIVERY): Disclosed carrier rate (Coordinadora preferred).
+  const isFullPrepaidOnline =
+    paymentChoice === "ONLINE_WOMPI" || paymentChoice === "ONLINE_MP";
+  const isCodShippingPrepaid = paymentChoice === "COD_SHIPPING_PREPAID";
+  const isCodFullOnDelivery = paymentChoice === "COD_FULL_ON_DELIVERY";
+
   const netMerchandise = Math.max(0, subtotalCop - discountAmountCop);
-  const selectedQuote = quotes.find((q) => q.carrierCode === selectedCarrier) ?? quotes[0];
-  const rawShippingCost = selectedQuote?.shippingCostCop ?? 12500;
-  const finalShippingCost = netMerchandise >= 250000 ? 0 : rawShippingCost;
-  const totalCop = netMerchandise + finalShippingCost;
+  const selectedQuote =
+    quotes.find((q) => q.carrierCode === selectedCarrier) ?? quotes[0];
+  const carrierQuotedShippingCop = Math.max(9800, selectedQuote?.shippingCostCop ?? 12500);
+
+  // Requirement 5: Free shipping ($0 COP) for orders paid fully online
+  const customerShippingChargeCop = isFullPrepaidOnline ? 0 : carrierQuotedShippingCop;
+  const totalCop = netMerchandise + customerShippingChargeCop;
   const includedIvaCop = Math.round(netMerchandise - netMerchandise / 1.19);
+
+  // Requirement 4 & 6: Amount due now vs. Remaining balance on delivery
+  const amountDueNowCop = isFullPrepaidOnline
+    ? totalCop
+    : isCodShippingPrepaid
+      ? customerShippingChargeCop
+      : 0;
+  const remainingBalanceOnDeliveryCop = isFullPrepaidOnline
+    ? 0
+    : isCodShippingPrepaid
+      ? netMerchandise
+      : totalCop;
+
+  const validateFields = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (firstName.trim().length < 2) {
+      errs.firstName = "Ingresa tu nombre.";
+    }
+    if (lastName.trim().length < 2) {
+      errs.lastName = "Ingresa tus apellidos.";
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      errs.email = "Ingresa un correo electrónico válido (ej. nombre@correo.com).";
+    }
+    const cleanPhoneDigits = phone.replace(/\D+/g, "");
+    const localPhone = cleanPhoneDigits.startsWith("57")
+      ? cleanPhoneDigits.slice(2)
+      : cleanPhoneDigits;
+    if (localPhone.length < 10) {
+      errs.phone = "Ingresa un número de celular colombiano válido de 10 dígitos (ej. 3101234567).";
+    }
+    if (documentNumber.trim().replace(/\D+/g, "").length < 5) {
+      errs.documentNumber = "Ingresa un número de documento o NIT válido.";
+    }
+    if (addressLine1.trim().length < 7) {
+      errs.addressLine1 = "Ingresa tu dirección completa (Calle/Carrera, número y apto/casa).";
+    }
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const clearFieldError = (field: string) => {
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingLockRef.current || isPending) return;
     setFormError(null);
 
-    if (
-      !firstName.trim() ||
-      !lastName.trim() ||
-      !email.trim() ||
-      !documentNumber.trim() ||
-      !addressLine1.trim()
-    ) {
-      setFormError("Por favor completa todos los campos obligatorios de contacto, documento y dirección.");
+    if (!validateFields()) {
+      setFormError(
+        "Revisa los campos resaltados en rojo para continuar con tu pedido.",
+      );
       return;
     }
 
+    const resolvedProvider: "WOMPI" | "MERCADO_PAGO" | "CASH_ON_DELIVERY" =
+      paymentChoice === "ONLINE_WOMPI"
+        ? "WOMPI"
+        : paymentChoice === "ONLINE_MP"
+          ? "MERCADO_PAGO"
+          : "CASH_ON_DELIVERY";
+
+    const resolvedCodMode: CodPaymentMode = isFullPrepaidOnline
+      ? "FULL_PREPAID"
+      : isCodShippingPrepaid
+        ? "COD_SHIPPING_PREPAID"
+        : "COD_FULL_ON_DELIVERY";
+
+    const resolvedMethodLabel =
+      paymentChoice === "ONLINE_WOMPI"
+        ? "Pago 100% Online Wompi (Envío Gratis)"
+        : paymentChoice === "ONLINE_MP"
+          ? "Pago 100% Online Mercado Pago (Envío Gratis)"
+          : paymentChoice === "COD_SHIPPING_PREPAID"
+            ? "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir"
+            : "Contra Entrega Coordinadora · Pago total al recibir";
+
+    const normalizedDepartment =
+      department === "Bogotá D.C. / Cundinamarca" ? "Cundinamarca" : department;
+
+    submittingLockRef.current = true;
     startTransition(async () => {
       try {
         const result = await submitCheckoutOrderAction({
-          firstName,
-          lastName,
-          email,
-          phone,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          phone: phone.trim().startsWith("+57")
+            ? phone.trim()
+            : `+57 ${phone.trim()}`,
           documentType,
-          documentNumber,
-          companyName: companyName || undefined,
-          addressLine1,
-          neighborhood,
+          documentNumber: documentNumber.trim(),
+          companyName: companyName.trim() || undefined,
+          addressLine1: addressLine1.trim(),
+          neighborhood: neighborhood.trim() || undefined,
           city,
-          department,
-          notes,
+          department: normalizedDepartment,
+          notes: notes.trim() || undefined,
           items: cart.lines.map((l) => ({
             variantId: l.merchandise.id,
             quantity: l.quantity,
           })),
           discountCode: appliedDiscountCode || undefined,
-          carrierCode: selectedCarrier,
-          shippingCostCop: finalShippingCost,
-          paymentProvider,
-          paymentMethodLabel,
+          carrierCode: isFullPrepaidOnline ? selectedCarrier : "COORDINADORA",
+          shippingCostCop: customerShippingChargeCop,
+          paymentProvider: resolvedProvider,
+          codPaymentMode: resolvedCodMode,
+          paymentMethodLabel: resolvedMethodLabel,
           marketingConsent,
         });
+
         if (result.gatewayUrl) {
           window.location.assign(result.gatewayUrl);
           return;
@@ -172,61 +426,88 @@ export default function CheckoutPage() {
         setFormError(
           err instanceof Error
             ? err.message
-            : "Ocurrió un error al procesar tu pedido. Verifica el stock disponible.",
+            : "No fue posible procesar tu pedido. Verifica tus datos e intenta nuevamente.",
         );
+      } finally {
+        submittingLockRef.current = false;
       }
     });
   };
 
   if (completedOrder) {
     return (
-      <div className="bg-bone pb-24 pt-[calc(var(--header-h)+3rem)] text-ink">
+      <div className="bg-bone pb-24 pt-[calc(var(--header-h)+2.5rem)] text-ink">
         <div className="container-x max-w-3xl">
-          <div className="rounded-3xl border border-line bg-bone-2 p-8 shadow-lg sm:p-12">
-            <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600/15 px-4 py-1.5 text-xs font-semibold text-emerald-800">
-              <span>●</span>
-              <span>
-                {completedOrder.paymentStatus === "paid"
-                  ? "Pago Confirmado & Stock Comprometido"
-                  : completedOrder.paymentProvider === "CASH_ON_DELIVERY"
-                    ? "📦 Pedido Contra Entrega Confirmado · Stock Comprometido para Despacho"
-                    : "Pedido Reservado (30 min) · Pendiente de Pago"}
+          <div className="rounded-3xl border border-emerald-900/15 bg-white p-6 shadow-lg sm:p-10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-[#047857]">
+                <CheckIcon size={15} />
+                <span>
+                  {completedOrder.paymentStatus === "paid"
+                    ? "Pago 100% Confirmado · Envío Gratis"
+                    : completedOrder.paymentStatus === "partially_paid"
+                      ? "Envío Prepagado Confirmado · Saldo Contra Entrega"
+                      : "Pedido Contra Entrega Registrado · En Confirmación"}
+                </span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-mute">
+                {site.legalName}
               </span>
             </div>
 
-            <h1 className="display-m mt-4 text-ink">
-              ¡Gracias por tu pedido, {firstName}!
+            <h1 className="display-m mt-5 text-ink">
+              ¡Gracias por tu compra en VIDECOL, {firstName}!
             </h1>
             <p className="mt-2 text-sm text-mute sm:text-base">
-              Hemos registrado tu orden con referencia única{" "}
-              <strong className="font-mono text-ink">{completedOrder.orderNumber}</strong> por un total de{" "}
-              <strong className="text-ink">
-                ${completedOrder.totalCop.toLocaleString("es-CO")} COP
+              Tu pedido ha quedado registrado con el número{" "}
+              <strong className="font-mono text-ink">
+                {completedOrder.orderNumber}
               </strong>
               .
             </p>
 
-            <div className="mt-6 rounded-2xl border border-line bg-bone p-5 text-xs leading-relaxed text-mute sm:text-sm">
-              <p className="font-semibold text-ink">
-                {completedOrder.paymentProvider === "CASH_ON_DELIVERY"
-                  ? "Instrucciones de tu Compra Contra Entrega:"
-                  : "Estado de Reserva e Inventario en Tiempo Real:"}
-              </p>
+            {/* Desglose Financiero Transparente en Confirmación */}
+            <div className="mt-6 rounded-2xl border border-line bg-bone/60 p-5 text-xs sm:text-sm">
+              <div className="flex justify-between py-1 text-mute">
+                <span>Envío a {city}</span>
+                <span className="font-semibold text-ink">
+                  {completedOrder.shippingCostCop === 0
+                    ? "Envío gratis ($0 COP)"
+                    : `$${completedOrder.shippingCostCop.toLocaleString("es-CO")} COP`}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 text-mute">
+                <span>Total del pedido</span>
+                <span className="font-bold text-ink">
+                  ${completedOrder.totalCop.toLocaleString("es-CO")} COP
+                </span>
+              </div>
+              <div className="mt-2 flex justify-between border-t border-line pt-2.5 font-semibold text-[#047857]">
+                <span>Saldo a pagar al recibir en {addressLine1}</span>
+                <span className="font-mono text-base">
+                  ${completedOrder.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-4 text-xs leading-relaxed text-emerald-950 sm:text-sm">
+              <p className="font-bold">Estado de Confirmación y Despacho:</p>
               <p className="mt-1">
-                {completedOrder.paymentStatus === "paid"
-                  ? "Tu pago ha sido verificado criptográficamente y las unidades físicas (incluyendo componentes de kits BOM) han pasado de estado Reservado a Comprometido en nuestra bodega asignada para despacho inmediato."
-                  : completedOrder.paymentProvider === "CASH_ON_DELIVERY"
-                    ? `Tu pedido Contra Entrega ya quedó comprometido en nuestra bodega de despacho y está pasando a alistamiento con ${selectedCarrier}. No tienes que pagar nada ahora: cancelarás $${completedOrder.totalCop.toLocaleString("es-CO")} COP directamente al mensajero cuando recibas el paquete en ${addressLine1} (${city}).`
-                    : "Las unidades de tu pedido han quedado reservadas transaccionalmente en bodega durante 30 minutos mientras se confirma la transacción bancaria."}
+                {completedOrder.codPaymentMode === "COD_FULL_ON_DELIVERY"
+                  ? `Tu pedido Contra Entrega está en estado Esperando Confirmación. Verificaremos tu dirección (${addressLine1}, ${city}) y teléfono (${phone}) antes del despacho con Coordinadora. Pagarás $${completedOrder.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP al recibir.`
+                  : "Tu pedido ya cuenta con stock reservado en nuestra bodega asignada y puedes consultar su guía y trazabilidad en tiempo real."}
               </p>
             </div>
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link href={completedOrder.trackingPath} className="btn btn-primary">
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+              <Link
+                href={completedOrder.trackingPath}
+                className="btn bg-[#047857] text-white hover:bg-[#065f46]"
+              >
                 Rastrear mi Pedido ({completedOrder.orderNumber})
               </Link>
               <Link href="/products" className="btn btn-ghost">
-                Seguir Explorando Purificadores
+                Volver al Catálogo VIDECOL
               </Link>
             </div>
           </div>
@@ -238,18 +519,21 @@ export default function CheckoutPage() {
   if (cart.lines.length === 0) {
     return (
       <div className="bg-bone pb-24 pt-[calc(var(--header-h)+3rem)] text-ink">
-        <div className="container-x max-w-2xl text-center">
-          <div className="rounded-3xl border border-line bg-bone-2 p-10">
+        <div className="container-x max-w-xl text-center">
+          <div className="rounded-3xl border border-line bg-white p-8 shadow-xs sm:p-10">
             <h1 className="display-m text-ink">Tu carrito está vacío</h1>
             <p className="mt-3 text-sm text-mute">
-              Agrega un purificador de grifo Quavite o cartuchos de recambio Aragon antes de continuar al pago.
+              Explora nuestras líneas de Filtros de agua Geyser Aragon y Productos ecológicos 100% compostables VIDECOL.
             </p>
-            <div className="mt-7 flex justify-center gap-3">
-              <Link href="/products" className="btn btn-primary">
-                Explorar Catálogo
+            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                href="/products"
+                className="btn bg-[#047857] text-white hover:bg-[#065f46]"
+              >
+                Ver Catálogo VIDECOL
               </Link>
               <Link href="/rastrear" className="btn btn-ghost">
-                Rastrear un Pedido Existente
+                Rastrear un Pedido
               </Link>
             </div>
           </div>
@@ -258,139 +542,569 @@ export default function CheckoutPage() {
     );
   }
 
+  const allowFullCod = codSettings?.allowFullCodWithoutAdvance ?? true;
+
   return (
-    <div className="bg-bone pb-24 pt-[calc(var(--header-h)+2.5rem)] text-ink">
-      <div className="container-x">
-        <div className="mb-8 border-b border-line pb-6">
-          <p className="eyebrow text-sage-deep">Checkout Seguro · Quavite Colombia (COP)</p>
-          <h1 className="display-m mt-2 text-ink">Finalizar Compra y Asignación Logística</h1>
+    <div className="bg-bone pb-32 pt-[calc(var(--header-h)+1.5rem)] text-ink sm:pb-28 sm:pt-[calc(var(--header-h)+2.25rem)]">
+      <div className="container-x max-w-6xl">
+        {/* Cabecera Compacta VIDECOL */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4 sm:mb-7">
+          <div className="flex items-center gap-3">
+            <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-0.5 shadow-2xs ring-1 ring-emerald-700/20">
+              <Image
+                src={site.logo}
+                alt={site.name}
+                width={38}
+                height={38}
+                className="h-full w-full object-contain"
+              />
+            </span>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                Checkout Rápido y Seguro · {site.name}
+              </p>
+              <h1 className="text-xl font-bold text-ink sm:text-2xl">
+                Finalizar Compra en Colombia
+              </h1>
+            </div>
+          </div>
+          <Link
+            href="/cart"
+            className="text-xs font-semibold text-[#047857] underline hover:text-ink"
+          >
+            Editar carrito ({cart.totalQuantity})
+          </Link>
         </div>
 
-        <form onSubmit={handleSubmit} className="grid items-start gap-10 lg:grid-cols-12">
-          <div className="space-y-8 lg:col-span-7">
-            {/* 1. Datos del Cliente y Facturación Electrónica DIAN */}
-            <section className="rounded-2xl border border-line bg-bone-2 p-6 sm:p-8">
-              <h2 className="display-s text-ink">
-                1. Datos del Comprador y Facturación Electrónica
-              </h2>
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-medium text-ink">Nombre *</label>
+        {/* Resumen Desplegable Móvil (< 1024px) */}
+        <div className="mb-5 rounded-2xl border border-emerald-800/20 bg-white shadow-xs lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileSummaryOpen((v) => !v)}
+            aria-expanded={mobileSummaryOpen}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+          >
+            <div className="flex items-center gap-2">
+              <span className="inline-flex size-6 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-[#047857]">
+                {cart.totalQuantity}
+              </span>
+              <span className="text-xs font-semibold text-ink">
+                {mobileSummaryOpen
+                  ? "Ocultar resumen del pedido"
+                  : "Ver resumen del pedido y código de descuento"}
+              </span>
+            </div>
+            <div className="text-right">
+              <span className="block font-mono text-sm font-bold text-ink">
+                ${totalCop.toLocaleString("es-CO")} COP
+              </span>
+              <span className="block text-[10px] font-semibold text-[#047857]">
+                {isFullPrepaidOnline ? "Envío gratis" : "Contra Entrega"}
+              </span>
+            </div>
+          </button>
+
+          {mobileSummaryOpen && (
+            <div className="border-t border-line px-4 pb-4 pt-3">
+              <ul className="divide-y divide-line">
+                {cart.lines.map((line) => (
+                  <li key={line.id} className="flex items-center gap-3 py-2.5">
+                    <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bone/50">
+                      {line.merchandise.image && (
+                        <Image
+                          src={line.merchandise.image.url}
+                          alt={line.merchandise.product.title}
+                          fill
+                          sizes="48px"
+                          className="object-contain p-1"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-1 text-xs font-semibold text-ink">
+                        {line.merchandise.product.title}
+                      </p>
+                      <p className="text-[11px] text-mute">
+                        {line.merchandise.title} × {line.quantity}
+                      </p>
+                    </div>
+                    <p className="shrink-0 font-mono text-xs font-semibold text-ink">
+                      {formatMoney(line.cost.totalAmount)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Código promocional en móvil */}
+              <div className="mt-3 flex gap-2 border-t border-line pt-3">
+                <input
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value.toUpperCase())}
+                  placeholder="Código de descuento"
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-bone/40 px-3 text-base uppercase text-ink focus:border-[#047857] focus:outline-none sm:text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAppliedDiscountCode(discountInput.trim())}
+                  className="btn btn-ghost min-h-10 shrink-0 px-3.5 text-xs"
+                >
+                  Aplicar
+                </button>
+              </div>
+              {discountError && (
+                <p className="mt-1 text-xs text-red-600">{discountError}</p>
+              )}
+              {discountTitle && !discountError && (
+                <p className="mt-1 text-xs font-semibold text-[#047857]">
+                  ✓ {discountTitle} (-${discountAmountCop.toLocaleString("es-CO")} COP)
+                </p>
+              )}
+
+              <div className="mt-3 space-y-1.5 border-t border-line pt-3 text-xs">
+                <div className="flex justify-between text-mute">
+                  <span>Productos ({cart.totalQuantity})</span>
+                  <span>${subtotalCop.toLocaleString("es-CO")} COP</span>
+                </div>
+                {discountAmountCop > 0 && (
+                  <div className="flex justify-between text-[#047857]">
+                    <span>Descuento</span>
+                    <span>-${discountAmountCop.toLocaleString("es-CO")} COP</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-mute">
+                  <span>IVA incluido (19%)</span>
+                  <span>${includedIvaCop.toLocaleString("es-CO")} COP</span>
+                </div>
+                <div className="flex justify-between text-mute">
+                  <span>Envío a {city}</span>
+                  <span className="font-semibold text-[#047857]">
+                    {customerShippingChargeCop === 0
+                      ? "Envío gratis ($0 COP)"
+                      : `$${customerShippingChargeCop.toLocaleString("es-CO")} COP`}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-line pt-2 font-bold text-ink">
+                  <span>Pagar ahora</span>
+                  <span>${amountDueNowCop.toLocaleString("es-CO")} COP</span>
+                </div>
+                <div className="flex justify-between font-semibold text-[#047857]">
+                  <span>Saldo al recibir</span>
+                  <span>
+                    ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="grid items-start gap-7 lg:grid-cols-12 lg:gap-10"
+        >
+          {/* Columna Principal del Checkout (1 Columna en Móvil) */}
+          <div className="space-y-6 lg:col-span-7">
+            {/* Paso 1: Método de Pago (Con Envío Gratis destacado en Pagos Online y Control Contra Entrega) */}
+            <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-ink sm:text-lg">
+                  1. Elige tu Método de Pago y Envío
+                </h2>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
+                  🚚 Envío Gratis pagando online
+                </span>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {/* Opción A: Pago 100% Online con Wompi -> ENVÍO GRATIS */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
+                    paymentChoice === "ONLINE_WOMPI"
+                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
+                      : "border-line bg-white hover:border-emerald-700/40"
+                  }`}
+                >
                   <input
+                    type="radio"
+                    name="paymentChoice"
+                    checked={paymentChoice === "ONLINE_WOMPI"}
+                    onChange={() => setPaymentChoice("ONLINE_WOMPI")}
+                    className="mt-1 size-4 accent-[#047857]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        Pago en Línea con Wompi Bancolombia
+                      </span>
+                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        ENVÍO GRATIS ($0 COP)
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-mute">
+                      PSE, Nequi, Botón Bancolombia o Tarjetas Débito/Crédito. Ahorras{" "}
+                      <strong>
+                        ${carrierQuotedShippingCop.toLocaleString("es-CO")} COP
+                      </strong>{" "}
+                      de envío.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Opción B: Pago 100% Online con Mercado Pago -> ENVÍO GRATIS */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
+                    paymentChoice === "ONLINE_MP"
+                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
+                      : "border-line bg-white hover:border-emerald-700/40"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentChoice"
+                    checked={paymentChoice === "ONLINE_MP"}
+                    onChange={() => setPaymentChoice("ONLINE_MP")}
+                    className="mt-1 size-4 accent-[#047857]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        Pago en Línea con Mercado Pago
+                      </span>
+                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        ENVÍO GRATIS ($0 COP)
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-mute">
+                      Cuenta Mercado Pago, Tarjetas hasta 12 cuotas, PSE o Efecty con envío 100% gratis.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Opción C: Contra Entrega con Anticipo de Envío ("Paga el envío ahora y los productos al recibir") */}
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
+                    paymentChoice === "COD_SHIPPING_PREPAID"
+                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
+                      : "border-line bg-white hover:border-emerald-700/40"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentChoice"
+                    checked={paymentChoice === "COD_SHIPPING_PREPAID"}
+                    onChange={() => {
+                      setPaymentChoice("COD_SHIPPING_PREPAID");
+                      setSelectedCarrier("COORDINADORA");
+                    }}
+                    className="mt-1 size-4 accent-[#047857]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        📦 Paga el envío ahora y los productos al recibir
+                      </span>
+                      <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                        Despacho Prioritario · Coordinadora
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-mute">
+                      Pagas ahora solo el envío (
+                      <strong>
+                        ${carrierQuotedShippingCop.toLocaleString("es-CO")} COP
+                      </strong>
+                      ) para confirmar tu despacho inmediato y pagas los productos (
+                      <strong>${netMerchandise.toLocaleString("es-CO")} COP</strong>) en efectivo al recibir.
+                    </p>
+                  </div>
+                </label>
+
+                {/* Opción D: Contra Entrega Total al Recibir (Cuando está habilitado en configuración) */}
+                {allowFullCod && (
+                  <label
+                    className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
+                      paymentChoice === "COD_FULL_ON_DELIVERY"
+                        ? "border-[#047857] bg-emerald-50/60 shadow-xs"
+                        : "border-line bg-white hover:border-emerald-700/40"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="paymentChoice"
+                      checked={paymentChoice === "COD_FULL_ON_DELIVERY"}
+                      onChange={() => {
+                        setPaymentChoice("COD_FULL_ON_DELIVERY");
+                        setSelectedCarrier("COORDINADORA");
+                      }}
+                      className="mt-1 size-4 accent-[#047857]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-ink">
+                          📦 Pago Contra Entrega Total al Recibir
+                        </span>
+                        <span className="rounded-full bg-bone-2 px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                          Envío +${carrierQuotedShippingCop.toLocaleString("es-CO")} COP
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-mute">
+                        Pagas el total de productos + envío (
+                        <strong>
+                          $
+                          {(
+                            netMerchandise + carrierQuotedShippingCop
+                          ).toLocaleString("es-CO")}{" "}
+                          COP
+                        </strong>
+                        ) al mensajero de Coordinadora. Requiere confirmación telefónica previa al despacho.
+                      </p>
+                    </div>
+                  </label>
+                )}
+              </div>
+            </section>
+
+            {/* Paso 2: Datos Esenciales de Contacto */}
+            <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
+              <h2 className="text-base font-bold text-ink sm:text-lg">
+                2. Tus Datos de Contacto
+              </h2>
+              <p className="mt-0.5 text-xs text-mute">
+                Compra rápida como invitado sin necesidad de crear contraseña.
+              </p>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="co-firstName"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Nombre *
+                  </label>
+                  <input
+                    id="co-firstName"
+                    type="text"
                     required
                     autoComplete="given-name"
                     value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="Ej. Alejandro"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
+                    onChange={(e) => {
+                      setFirstName(e.target.value);
+                      clearFieldError("firstName");
+                    }}
+                    placeholder="Ej. Carolina"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.firstName
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
                   />
+                  {fieldErrors.firstName && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.firstName}
+                    </p>
+                  )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">Apellidos *</label>
+                  <label
+                    htmlFor="co-lastName"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Apellidos *
+                  </label>
                   <input
+                    id="co-lastName"
+                    type="text"
                     required
                     autoComplete="family-name"
                     value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="Ej. Mena Restrepo"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
+                    onChange={(e) => {
+                      setLastName(e.target.value);
+                      clearFieldError("lastName");
+                    }}
+                    placeholder="Ej. Gómez Restrepo"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.lastName
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
                   />
+                  {fieldErrors.lastName && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.lastName}
+                    </p>
+                  )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">
-                    Correo Electrónico (Para factura y link de rastreo) *
+                  <label
+                    htmlFor="co-phone"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Celular / WhatsApp en Colombia *
                   </label>
                   <input
-                    type="email"
-                    inputMode="email"
-                    autoComplete="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="cliente@correo.com"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink">
-                    Teléfono Celular / WhatsApp *
-                  </label>
-                  <input
+                    id="co-phone"
                     type="tel"
                     inputMode="tel"
                     autoComplete="tel"
                     required
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+57 310 000 0000"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      clearFieldError("phone");
+                    }}
+                    placeholder="310 123 4567"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.phone
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
                   />
+                  {fieldErrors.phone && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.phone}
+                    </p>
+                  )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">Tipo de Documento *</label>
+                  <label
+                    htmlFor="co-email"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Correo electrónico *
+                  </label>
+                  <input
+                    id="co-email"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearFieldError("email");
+                    }}
+                    placeholder="tucorreo@ejemplo.com"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.email
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
+                  />
+                  {fieldErrors.email && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="co-docType"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Tipo de documento *
+                  </label>
                   <select
+                    id="co-docType"
                     value={documentType}
                     onChange={(e) =>
-                      setDocumentType(e.target.value as "CC" | "NIT" | "CE" | "Pasaporte")
+                      setDocumentType(
+                        e.target.value as "CC" | "NIT" | "CE" | "Pasaporte",
+                      )
                     }
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                   >
                     <option value="CC">Cédula de Ciudadanía (CC)</option>
-                    <option value="NIT">NIT Empresarial (B2B / HORECA)</option>
+                    <option value="NIT">NIT Empresarial</option>
                     <option value="CE">Cédula de Extranjería (CE)</option>
                     <option value="Pasaporte">Pasaporte</option>
                   </select>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">
-                    Número de Documento / NIT *
+                  <label
+                    htmlFor="co-docNumber"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Número de documento / NIT *
                   </label>
                   <input
-                    required
+                    id="co-docNumber"
+                    type="text"
                     inputMode="numeric"
+                    required
                     value={documentNumber}
-                    onChange={(e) => setDocumentNumber(e.target.value)}
+                    onChange={(e) => {
+                      setDocumentNumber(e.target.value);
+                      clearFieldError("documentNumber");
+                    }}
                     placeholder="Ej. 1020765432"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-base text-ink focus:border-ink focus:outline-none sm:text-sm"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.documentNumber
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
                   />
+                  {fieldErrors.documentNumber && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.documentNumber}
+                    </p>
+                  )}
                 </div>
+
                 {documentType === "NIT" && (
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-ink">
-                      Razón Social de la Empresa
+                    <label
+                      htmlFor="co-company"
+                      className="block text-xs font-semibold text-ink"
+                    >
+                      Razón social de la empresa
                     </label>
                     <input
+                      id="co-company"
+                      type="text"
+                      autoComplete="organization"
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
                       placeholder="Ej. Inversiones Gastronómicas S.A.S."
-                      className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                      className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                     />
                   </div>
                 )}
               </div>
             </section>
 
-            {/* 2. Dirección de Entrega y Enrutamiento de Bodega */}
-            <section className="rounded-2xl border border-line bg-bone-2 p-6 sm:p-8">
-              <h2 className="display-s text-ink">
-                2. Dirección de Envío en Colombia
+            {/* Paso 3: Dirección de Entrega en Colombia */}
+            <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
+              <h2 className="text-base font-bold text-ink sm:text-lg">
+                3. Dirección de Entrega en Colombia
               </h2>
-              <p className="mt-1 text-xs text-mute">
-                El sistema asignará automáticamente la bodega más cercana con stock disponible (Bogotá BOG-01, Medellín MED-01 o Cali CAL-01).
+              <p className="mt-0.5 text-xs text-mute">
+                Selecciona tu departamento y municipio para calcular el tiempo de entrega desde nuestra bodega más cercana.
               </p>
 
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-ink">Departamento *</label>
+                  <label
+                    htmlFor="co-department"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Departamento *
+                  </label>
                   <select
+                    id="co-department"
                     value={department}
                     onChange={(e) => {
                       const dep = e.target.value;
                       setDepartment(dep);
-                      const firstCity = COLOMBIAN_DEPARTMENTS[dep]?.[0] ?? "Bogotá D.C.";
+                      const firstCity =
+                        COLOMBIAN_DEPARTMENTS[dep]?.[0] ?? "Bogotá D.C.";
                       setCity(firstCity);
                     }}
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                   >
                     {Object.keys(COLOMBIAN_DEPARTMENTS).map((dep) => (
                       <option key={dep} value={dep}>
@@ -399,244 +1113,180 @@ export default function CheckoutPage() {
                     ))}
                   </select>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">Ciudad / Municipio *</label>
+                  <label
+                    htmlFor="co-city"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Municipio / Ciudad *
+                  </label>
                   <select
+                    id="co-city"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                   >
-                    {(COLOMBIAN_DEPARTMENTS[department] ?? ["Bogotá D.C."]).map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
+                    {(COLOMBIAN_DEPARTMENTS[department] ?? ["Bogotá D.C."]).map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </div>
+
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-ink">
-                    Dirección Exacta (Calle/Carrera, Número, Apto/Torre/Oficina) *
+                  <label
+                    htmlFor="co-address"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Dirección exacta (Calle/Carrera, Número, Apto/Casa/Conjunto) *
                   </label>
                   <input
+                    id="co-address"
+                    type="text"
                     required
+                    autoComplete="street-address"
                     value={addressLine1}
-                    onChange={(e) => setAddressLine1(e.target.value)}
-                    placeholder="Ej. Carrera 11A # 93-52 Apto 602"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                    onChange={(e) => {
+                      setAddressLine1(e.target.value);
+                      clearFieldError("addressLine1");
+                    }}
+                    placeholder="Ej. Carrera 15 # 93-40 Apto 502"
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                      fieldErrors.addressLine1
+                        ? "border-red-500 bg-red-50/40"
+                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                    }`}
                   />
+                  {fieldErrors.addressLine1 && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {fieldErrors.addressLine1}
+                    </p>
+                  )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">Barrio / Sector</label>
+                  <label
+                    htmlFor="co-neighborhood"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Barrio / Sector
+                  </label>
                   <input
+                    id="co-neighborhood"
+                    type="text"
                     value={neighborhood}
                     onChange={(e) => setNeighborhood(e.target.value)}
-                    placeholder="Ej. Chicó Norte / El Poblado"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                    placeholder="Ej. Chicó / El Poblado"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-ink">
-                    Instrucciones de Entrega
+                  <label
+                    htmlFor="co-notes"
+                    className="block text-xs font-semibold text-ink"
+                  >
+                    Referencia o indicación de entrega
                   </label>
                   <input
+                    id="co-notes"
+                    type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Ej. Entregar en portería"
-                    className="mt-1.5 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                    placeholder="Ej. Dejar en portería / Casa portón blanco"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div className="mt-6 border-t border-line pt-5">
-                <p className="text-xs font-semibold uppercase tracking-wider text-mute">
-                  Selecciona Transportadora Nacional
-                </p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {quotes.map((q) => {
-                    const active = selectedCarrier === q.carrierCode;
-                    const price = netMerchandise >= 250000 ? 0 : q.shippingCostCop;
-                    return (
-                      <label
-                        key={q.carrierCode}
-                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 text-xs transition-colors ${
-                          active
-                            ? "border-ink bg-bone shadow-sm"
-                            : "border-line bg-bone/50 hover:border-ink/40"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-ink">
-                            <input
-                              type="radio"
-                              name="carrier"
-                              checked={active}
-                              onChange={() => setSelectedCarrier(q.carrierCode)}
-                              className="mr-2"
-                            />
-                            {q.carrierName}
-                          </span>
-                          <span className="font-mono font-semibold text-ink">
-                            {price === 0 ? "GRATIS" : `$${price.toLocaleString("es-CO")}`}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 pl-5 text-[11px] text-mute">
-                          {q.serviceName} · Est. {q.estimatedDaysMin}-{q.estimatedDaysMax} días hábiles
-                        </p>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-
-            {/* 3. Modalidad de Pago (Contra Entrega o Pago Online Wompi / Mercado Pago) */}
-            <section className="rounded-2xl border border-line bg-bone-2 p-6 sm:p-8">
-              <h2 className="display-s text-ink">
-                3. Elige Cómo Deseas Pagar (Contra Entrega o Pago en Línea)
-              </h2>
-              <p className="mt-1 text-xs text-mute">
-                Puedes pedir con <strong>Pago Contra Entrega</strong> (pagas al recibir en tu puerta) o pagar en línea con Wompi Bancolombia.
-              </p>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentProvider("CASH_ON_DELIVERY");
-                    setPaymentMethodLabel("Pago Contra Entrega · Paga al Recibir en Casa");
-                  }}
-                  className={`rounded-xl border-2 p-4 text-left text-xs transition-colors ${
-                    paymentProvider === "CASH_ON_DELIVERY"
-                      ? "border-emerald-700 bg-emerald-600/10 font-semibold text-ink shadow-sm"
-                      : "border-line bg-bone/50 text-mute hover:border-ink/40"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-ink">
-                      📦 Pago Contra Entrega
-                    </span>
-                    <span className="rounded-full bg-emerald-700 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                      MÁS ELEGIDO
+              {/* Resumen del Método de Envío Aplicado (Sin opciones de envío cobradas en Pago Online) */}
+              <div className="mt-5 rounded-2xl border border-emerald-700/20 bg-emerald-50/60 p-4 text-xs">
+                {isFullPrepaidOnline ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-[#047857]">
+                        ✓ Envío Gratis Aplicado Automáticamente ($0 COP)
+                      </p>
+                      <p className="mt-0.5 text-mute">
+                        Por elegir pago 100% en línea, tu envío asegurado a {city} (
+                        {selectedQuote?.estimatedDaysMin ?? 1}–
+                        {selectedQuote?.estimatedDaysMax ?? 3} días hábiles) es totalmente gratis.
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-[#047857] px-3 py-1 font-mono text-xs font-bold text-white">
+                      Envío gratis
                     </span>
                   </div>
-                  <div className="mt-1 text-[11px] text-ink/80">
-                    Pide hoy sin tarjeta y paga en efectivo o al mensajero cuando recibas tu pedido en casa.
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-ink">
+                        🚚 Transportadora Contra Entrega: Coordinadora Mercantil
+                      </p>
+                      <p className="mt-0.5 text-mute">
+                        Tarifa oficial de envío y recaudo a {city}:{" "}
+                        <strong>
+                          ${customerShippingChargeCop.toLocaleString("es-CO")} COP
+                        </strong>{" "}
+                        (Entrega estimada {selectedQuote?.estimatedDaysMin ?? 1}–
+                        {selectedQuote?.estimatedDaysMax ?? 3} días hábiles).
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-sm font-bold text-ink">
+                      ${customerShippingChargeCop.toLocaleString("es-CO")} COP
+                    </span>
                   </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentProvider("WOMPI");
-                    setPaymentMethodLabel("Wompi · PSE / Nequi / Tarjetas");
-                  }}
-                  className={`rounded-xl border p-4 text-left text-xs transition-colors ${
-                    paymentProvider === "WOMPI"
-                      ? "border-ink bg-bone font-semibold text-ink shadow-sm"
-                      : "border-line bg-bone/50 text-mute hover:border-ink/40"
-                  }`}
-                >
-                  <div className="text-sm font-semibold text-ink">Wompi Bancolombia (Online)</div>
-                  <div className="mt-1 text-[11px]">PSE, Nequi, Botón Bancolombia, Tarjetas Crédito/Débito</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentProvider("MERCADO_PAGO");
-                    setPaymentMethodLabel("Mercado Pago Colombia");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left text-xs transition-colors ${
-                    paymentProvider === "MERCADO_PAGO"
-                      ? "border-ink bg-bone font-semibold text-ink shadow-sm"
-                      : "border-line bg-bone/50 text-mute hover:border-ink/40"
-                  }`}
-                >
-                  <div className="text-sm font-semibold text-ink">Mercado Pago</div>
-                  <div className="mt-1 text-[11px]">Tarjetas hasta 12 cuotas, PSE, Efecty</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentProvider("MANUAL_TRANSFER");
-                    setPaymentMethodLabel("Transferencia Empresarial / Reserva 30m");
-                  }}
-                  className={`rounded-xl border p-3.5 text-left text-xs transition-colors ${
-                    paymentProvider === "MANUAL_TRANSFER"
-                      ? "border-ink bg-bone font-semibold text-ink shadow-sm"
-                      : "border-line bg-bone/50 text-mute hover:border-ink/40"
-                  }`}
-                >
-                  <div className="text-sm font-semibold text-ink">Transferencia Corporativa B2B</div>
-                  <div className="mt-1 text-[11px]">Reserva de stock por 30 minutos para pago por NIT</div>
-                </button>
+                )}
               </div>
 
-              {paymentProvider === "CASH_ON_DELIVERY" && (
-                <div className="mt-4 rounded-xl border border-emerald-600/35 bg-emerald-600/10 p-4 text-xs leading-relaxed text-emerald-950">
-                  <p className="font-bold">
-                    ✓ Compra Contra Entrega 100% Garantizada en {city} ({department}):
-                  </p>
-                  <p className="mt-1">
-                    Al hacer clic en confirmar, tu pedido pasa directamente a <strong>alistamiento y despacho en bodega</strong> con {selectedCarrier}. Solo pagas <strong>${totalCop.toLocaleString("es-CO")} COP</strong> cuando el transportador te entregue el paquete en tus manos.
-                  </p>
-                </div>
-              )}
-
-              {paymentProvider === "MERCADO_PAGO" && (
-                <div className="mt-4 rounded-xl border border-[#009EE3]/40 bg-[#009EE3]/10 p-4 text-xs leading-relaxed text-ink">
-                  <p className="font-bold">
-                    📱 Optimizado para Celular y App de Mercado Pago / Mercado Libre:
-                  </p>
-                  <p className="mt-1 text-ink/80">
-                    En móvil (iOS y Android) puedes pagar directamente con la <strong>App de Mercado Pago</strong>, PSE, Nequi, Efecty o Tarjetas hasta en 12 cuotas, con confirmación automática de regreso a tu pedido.
-                  </p>
-                </div>
-              )}
-
-              <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-line bg-bone p-3.5 text-xs">
+              <div className="mt-4 flex items-center gap-2.5 text-xs text-mute">
                 <input
                   id="marketing-consent"
                   type="checkbox"
                   checked={marketingConsent}
                   onChange={(e) => setMarketingConsent(e.target.checked)}
-                  className="size-4"
+                  className="size-4 accent-[#047857]"
                 />
-                <label htmlFor="marketing-consent" className="text-ink">
-                  Autorizo el envío de notificaciones transaccionales y recordatorios de recuperación de mi carrito por correo electrónico.
+                <label htmlFor="marketing-consent">
+                  Enviarme notificaciones del estado de mi pedido y guía de rastreo por correo electrónico.
                 </label>
               </div>
             </section>
           </div>
 
-          {/* Resumen de Orden y Descuentos */}
-          <aside className="rounded-2xl border border-line bg-bone-2 p-6 sm:p-8 lg:sticky lg:top-28 lg:col-span-5">
-            <h2 className="display-s text-ink">Resumen de tu Pedido</h2>
+          {/* Columna Lateral de Resumen del Pedido y Desglose Financiero */}
+          <aside className="rounded-2xl border border-line bg-white p-5 shadow-xs sm:p-7 lg:sticky lg:top-24 lg:col-span-5">
+            <h2 className="text-base font-bold text-ink sm:text-lg">
+              Resumen de tu Pedido
+            </h2>
 
-            <ul className="mt-5 divide-y divide-line border-y border-line">
+            <ul className="mt-4 divide-y divide-line border-y border-line">
               {cart.lines.map((line) => (
-                <li key={line.id} className="flex items-center gap-3.5 py-3.5">
-                  <div className="relative aspect-[4/5] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bone">
+                <li key={line.id} className="flex items-center gap-3 py-3">
+                  <div className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-bone/50">
                     {line.merchandise.image && (
                       <Image
                         src={line.merchandise.image.url}
                         alt={line.merchandise.product.title}
                         fill
                         sizes="56px"
-                        className="object-cover"
+                        className="object-contain p-1.5"
                       />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-ink">
+                    <p className="line-clamp-2 text-xs font-semibold text-ink">
                       {line.merchandise.product.title}
                     </p>
-                    <p className="text-[11px] text-mute">
+                    <p className="mt-0.5 text-[11px] text-mute">
                       {line.merchandise.title} · Cant: {line.quantity}
                     </p>
                   </div>
-                  <p className="text-xs font-semibold tabular-nums text-ink">
+                  <p className="shrink-0 font-mono text-xs font-semibold tabular-nums text-ink">
                     {formatMoney(line.cost.totalAmount)}
                   </p>
                 </li>
@@ -644,77 +1294,99 @@ export default function CheckoutPage() {
             </ul>
 
             {/* Código de Descuento */}
-            <div className="mt-5">
-              <label className="block text-xs font-medium text-ink">
-                Código Promocional (Ej: <code className="font-mono">AGUAPURA10</code> o{" "}
-                <code className="font-mono">RECAMBIO25000</code>)
+            <div className="mt-4">
+              <label className="block text-xs font-semibold text-ink">
+                Código promocional
               </label>
               <div className="mt-1.5 flex gap-2">
                 <input
                   value={discountInput}
                   onChange={(e) => setDiscountInput(e.target.value.toUpperCase())}
-                  placeholder="AGUAPURA10"
-                  className="flex-1 rounded-xl border border-line bg-bone px-3.5 py-2 text-xs uppercase text-ink focus:border-ink focus:outline-none"
+                  placeholder="Ej. AGUAPURA10"
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-bone/40 px-3 text-base uppercase text-ink focus:border-[#047857] focus:outline-none sm:text-xs"
                 />
                 <button
                   type="button"
                   onClick={() => setAppliedDiscountCode(discountInput.trim())}
-                  className="btn btn-ghost min-h-9 px-4 text-xs"
+                  className="btn btn-ghost min-h-10 shrink-0 px-4 text-xs"
                 >
                   Aplicar
                 </button>
               </div>
               {discountError && (
-                <p className="mt-1.5 text-xs text-red-700">{discountError}</p>
+                <p className="mt-1 text-xs text-red-600">{discountError}</p>
               )}
               {discountTitle && !discountError && (
-                <p className="mt-1.5 text-xs font-medium text-emerald-700">
+                <p className="mt-1 text-xs font-semibold text-[#047857]">
                   ✓ {discountTitle} (-${discountAmountCop.toLocaleString("es-CO")} COP)
                 </p>
               )}
             </div>
 
-            <div className="mt-6 space-y-2.5 border-t border-line pt-4 text-xs sm:text-sm">
+            {/* Desglose Claro: Productos, Descuento, IVA, Envío, Valor a pagar ahora y Saldo al recibir */}
+            <div className="mt-5 space-y-2.5 border-t border-line pt-4 text-xs sm:text-sm">
               <div className="flex justify-between text-mute">
-                <span>Subtotal ({cart.totalQuantity} artículos)</span>
-                <span className="tabular-nums text-ink">
+                <span>Subtotal productos ({cart.totalQuantity})</span>
+                <span className="font-mono tabular-nums text-ink">
                   ${subtotalCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
+
               {discountAmountCop > 0 && (
-                <div className="flex justify-between text-emerald-700">
+                <div className="flex justify-between font-medium text-[#047857]">
                   <span>Descuento ({appliedDiscountCode})</span>
-                  <span className="tabular-nums">
+                  <span className="font-mono tabular-nums">
                     -${discountAmountCop.toLocaleString("es-CO")} COP
                   </span>
                 </div>
               )}
-              <div className="flex justify-between text-mute">
-                <span>Envío ({selectedQuote?.carrierName ?? "Nacional"})</span>
-                <span className="tabular-nums text-ink">
-                  {finalShippingCost === 0
-                    ? "GRATIS"
-                    : `$${finalShippingCost.toLocaleString("es-CO")} COP`}
-                </span>
-              </div>
+
               <div className="flex justify-between text-[11px] text-mute">
-                <span>IVA incluido (19% Colombia)</span>
-                <span className="tabular-nums">
+                <span>Impuestos aplicables (IVA 19% incluido)</span>
+                <span className="font-mono tabular-nums">
                   ${includedIvaCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
-              <div className="flex items-baseline justify-between border-t border-line pt-3 text-base font-semibold text-ink">
-                <span>Total a Pagar</span>
-                <span className="display-s tabular-nums">
+
+              <div className="flex justify-between text-mute">
+                <span>
+                  Envío ({isFullPrepaidOnline ? "Pago en línea" : "Coordinadora COD"})
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-[#047857]">
+                  {customerShippingChargeCop === 0
+                    ? "Envío gratis"
+                    : `$${customerShippingChargeCop.toLocaleString("es-CO")} COP`}
+                </span>
+              </div>
+
+              <div className="flex items-baseline justify-between border-t border-line pt-3 text-base font-bold text-ink">
+                <span>Total del pedido</span>
+                <span className="font-mono tabular-nums">
                   ${totalCop.toLocaleString("es-CO")} COP
                 </span>
+              </div>
+
+              {/* Caja destacada de Pagar Ahora vs Saldo Pendiente al Recibir */}
+              <div className="mt-3 space-y-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3.5 text-xs">
+                <div className="flex items-center justify-between font-bold text-ink">
+                  <span>Valor a pagar ahora (Online)</span>
+                  <span className="font-mono text-sm text-[#047857]">
+                    ${amountDueNowCop.toLocaleString("es-CO")} COP
+                  </span>
+                </div>
+                <div className="flex items-center justify-between font-semibold text-mute">
+                  <span>Saldo pendiente al recibir en casa</span>
+                  <span className="font-mono text-sm text-ink">
+                    ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
+                  </span>
+                </div>
               </div>
             </div>
 
             {formError && (
               <div
                 role="alert"
-                className="mt-4 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-800"
+                className="mt-4 rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-medium text-red-800"
               >
                 {formError}
               </div>
@@ -723,47 +1395,57 @@ export default function CheckoutPage() {
             <button
               type="submit"
               disabled={isPending}
-              className="btn btn-primary mt-6 w-full"
+              className="btn mt-5 w-full bg-[#047857] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#065f46] disabled:opacity-50"
             >
               {isPending
-                ? "Confirmando Pedido y Comprometiendo Stock..."
-                : paymentProvider === "CASH_ON_DELIVERY"
-                  ? `Confirmar Pedido Contra Entrega · $${totalCop.toLocaleString("es-CO")} COP`
-                  : `Continuar al Pago Seguro · $${totalCop.toLocaleString("es-CO")} COP`}
+                ? "Procesando tu pedido de forma segura…"
+                : isFullPrepaidOnline
+                  ? `Pagar Ahora con Envío Gratis · $${amountDueNowCop.toLocaleString("es-CO")} COP`
+                  : isCodShippingPrepaid
+                    ? `Pagar Envío Ahora ($${amountDueNowCop.toLocaleString("es-CO")} COP) y Productos al Recibir`
+                    : `Confirmar Pedido Contra Entrega · $${totalCop.toLocaleString("es-CO")} COP`}
             </button>
 
-            <p className="mt-3 text-center text-[11px] text-mute">
-              Protección atómica contra sobreventa y reserva garantizada en bodega.
-            </p>
+            <div className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-mute">
+              <VerifiedBadgeIcon size={13} className="text-[#047857]" />
+              <span>
+                Transacción protegida · {site.legalName} (NIT {site.nit})
+              </span>
+            </div>
           </aside>
 
-          {/* Barra Inferior Fija para Móvil (One-Thumb Mobile Checkout) */}
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bone/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl backdrop-blur-md lg:hidden">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <span className="block text-[10px] font-semibold uppercase tracking-wider text-mute">
-                  {paymentProvider === "CASH_ON_DELIVERY"
-                    ? "Total Contra Entrega"
-                    : paymentProvider === "MERCADO_PAGO"
-                      ? "Total Mercado Pago"
-                      : "Total a Pagar"}
+          {/* Barra Inferior Fija para Móvil con Safe-Area y Sin Superposición de WhatsApp */}
+          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2.5 shadow-2xl backdrop-blur-md lg:hidden">
+            <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block truncate text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                  {isFullPrepaidOnline
+                    ? "Pagar ahora · Envío gratis"
+                    : isCodShippingPrepaid
+                      ? `Pagar envío ahora · Saldo $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")}`
+                      : "Pagar al recibir en casa"}
                 </span>
                 <span className="font-mono text-base font-bold text-ink">
-                  ${totalCop.toLocaleString("es-CO")} COP
+                  $
+                  {(isCodFullOnDelivery
+                    ? remainingBalanceOnDeliveryCop
+                    : amountDueNowCop
+                  ).toLocaleString("es-CO")}{" "}
+                  COP
                 </span>
               </div>
               <button
                 type="submit"
                 disabled={isPending}
-                className="btn btn-primary min-h-11 px-5 text-xs font-bold"
+                className="btn min-h-11 shrink-0 bg-[#047857] px-5 text-xs font-bold text-white hover:bg-[#065f46] disabled:opacity-50"
               >
                 {isPending
-                  ? "Procesando..."
-                  : paymentProvider === "CASH_ON_DELIVERY"
-                    ? "Pedir Contra Entrega"
-                    : paymentProvider === "MERCADO_PAGO"
-                      ? "Pagar con Mercado Pago"
-                      : "Continuar al Pago"}
+                  ? "Procesando…"
+                  : isFullPrepaidOnline
+                    ? "Pagar con Envío Gratis"
+                    : isCodShippingPrepaid
+                      ? "Pagar Envío Ahora"
+                      : "Confirmar Pedido"}
               </button>
             </div>
           </div>

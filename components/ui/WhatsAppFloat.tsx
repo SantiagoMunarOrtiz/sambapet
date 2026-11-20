@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { WhatsAppIcon } from "@/components/ui/Icons";
 import { site } from "@/lib/utils/site";
@@ -7,10 +8,15 @@ import { cn } from "@/lib/utils";
 
 /**
  * Botón flotante exclusivo de WhatsApp.
- * Se oculta automáticamente cuando el usuario llega al pie de página (#site-footer).
+ * Se oculta automáticamente en /checkout y /admin (para nunca obstruir los controles de pago móvil)
+ * y cuando el usuario llega al pie de página (#site-footer).
  */
 export function WhatsAppFloat() {
+  const pathname = usePathname();
   const [hiddenByFooter, setHiddenByFooter] = useState(false);
+
+  const isCheckoutOrAdmin =
+    pathname?.startsWith("/checkout") || pathname?.startsWith("/admin");
 
   useEffect(() => {
     const footer = document.getElementById("site-footer");
@@ -29,6 +35,10 @@ export function WhatsAppFloat() {
     return () => io.disconnect();
   }, []);
 
+  if (isCheckoutOrAdmin) {
+    return null;
+  }
+
   return (
     <div
       className={cn(
@@ -42,7 +52,7 @@ export function WhatsAppFloat() {
         href={site.whatsappUrl}
         target="_blank"
         rel="noopener noreferrer"
-        aria-label="Escribir por WhatsApp a Quavite"
+        aria-label="Escribir por WhatsApp a VIDECOL"
         className="group relative flex items-center rounded-full border border-white/25 bg-[#25D366] p-3.5 text-white shadow-[0_10px_28px_rgb(37_211_102/0.38)] transition-all duration-300 hover:scale-[1.05] hover:bg-[#1ebe5d] hover:shadow-[0_14px_36px_rgb(37_211_102/0.5)] active:scale-95"
       >
         <span

@@ -322,12 +322,15 @@ export function CartDrawer() {
                 <span className="text-sm text-mute">Subtotal</span>
                 <span className="display-s tabular-nums">{formatMoney(cart.cost.subtotalAmount)}</span>
               </div>
-              <div className="rounded-xl border border-emerald-600/30 bg-emerald-600/10 px-3.5 py-2.5 text-xs text-emerald-950">
-                <strong>📦 Pago Contra Entrega Disponible:</strong> Puedes pedir ahora sin tarjeta y pagar al recibir en tu casa, o pagar online con Wompi (PSE / Nequi / Tarjetas).
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-mute">Envío (Pago en línea)</span>
+                <span className="rounded-full bg-emerald-600/15 px-2.5 py-0.5 font-bold text-[#047857]">
+                  Envío gratis ($0 COP)
+                </span>
               </div>
-              <p className="text-xs text-mute">
-                Envío gratis en Colombia por compras desde $250.000 COP.
-              </p>
+              <div className="rounded-xl border border-emerald-600/30 bg-emerald-600/10 px-3.5 py-2.5 text-xs text-emerald-950">
+                <strong>🚚 Envío Gratis en Pagos Online:</strong> Pagando 100% en línea (Wompi / Mercado Pago) tu envío es <strong>GRATIS ($0 COP)</strong>. También disponemos de <strong>Pago Contra Entrega</strong> con tarifa de transportadora calculada en el checkout.
+              </div>
               {cart.checkoutUrl ? (
                 <Link
                   id="cart-checkout"

@@ -7,16 +7,16 @@ import { getCollections, getProducts } from "@/lib/shopify";
 import { absoluteUrl, site } from "@/lib/utils/site";
 
 export const metadata: Metadata = {
-  title: "Purificadores de Agua, Sistemas de Grifo y Cartuchos Aragon",
+  title: "Catálogo Oficial · Filtros de Agua y Productos Ecológicos Compostables",
   description:
-    "Explora el catálogo de Quavite: purificadores de grifo Chrome Pro y Titanium Matte, kits familiares y cartuchos de recambio Aragon de 5 etapas.",
+    "Explora el catálogo oficial de VIDECOL: filtros de agua de grifo, cartuchos originales Geyser Aragon y productos ecológicos 100% compostables (bolsas, vasos, contenedores y cubiertos).",
   alternates: { canonical: "/products" },
   openGraph: {
-    title: "Productos · Quavite",
+    title: "Catálogo Oficial · VIDECOL",
     description:
-      "Explora el catálogo de Quavite: sistemas de filtración de grifo y cartuchos purificadores Aragon.",
+      "Filtros de agua Geyser Aragon y productos ecológicos 100% compostables VIDECOL en Colombia.",
     url: "/products",
-    images: [{ url: site.ogImage, width: 1200, height: 630, alt: "Línea de purificadores de agua Quavite" }],
+    images: [{ url: site.ogImage, width: 1200, height: 630, alt: "Catálogo Oficial VIDECOL" }],
   },
 };
 
@@ -67,6 +67,21 @@ export default async function ProductsPage({
           (p) => (p.category ?? p.productType) === activeCategory,
         );
 
+  const isBagView =
+    activeCategory.toLowerCase().includes("bolsa") ||
+    (displayedProducts.length === 1 &&
+      displayedProducts[0]?.handle === "bolsas-biodegradables-compostables-fecula-maiz");
+
+  const relevantCollections = collections.filter((c) => {
+    if (activeLine === "WATER_FILTERS") {
+      return c.handle === "faucet-systems" || c.handle === "replacement-cartridges";
+    }
+    if (activeLine === "ECOLOGICAL_PRODUCTS") {
+      return c.handle === "ecological-products" || c.handle === "compostable-bags";
+    }
+    return true;
+  });
+
   const breadcrumbLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -103,18 +118,22 @@ export default async function ProductsPage({
               VIDECOL PRODUCTOS ECOLÓGICOS SAS · Catálogo Oficial
             </p>
             <h1 data-reveal className="display-l mt-2 text-ink sm:mt-3">
-              {activeLine === "WATER_FILTERS"
-                ? "Filtros de Agua y Cartuchos"
-                : activeLine === "ECOLOGICAL_PRODUCTS"
-                  ? "Productos Ecológicos y Compostables"
-                  : "Catálogo Completo VIDECOL"}
+              {isBagView
+                ? "Bolsas Biodegradables y Compostables"
+                : activeLine === "WATER_FILTERS"
+                  ? "Filtros de Agua y Cartuchos"
+                  : activeLine === "ECOLOGICAL_PRODUCTS"
+                    ? "Productos Ecológicos y Compostables"
+                    : "Catálogo Completo VIDECOL"}
             </h1>
             <p data-reveal className="lede mt-2.5 text-mute sm:mt-3">
-              {activeLine === "WATER_FILTERS"
-                ? "Purificadores de grifo en cromo quirúrgico y titanio mate con cartuchos originales Aragon de 3.000 L."
-                : activeLine === "ECOLOGICAL_PRODUCTS"
-                  ? "Vasos, platos, contenedores en bagazo de caña, cubiertos CPLA y bolsas 100% biodegradables y compostables."
-                  : "Combina en un mismo pedido filtros de agua Quavite y productos ecológicos compostables VIDECOL."}
+              {isBagView
+                ? "Bolsas 100% biodegradables y compostables fabricadas a base de fécula de maíz certificadas ASTM D6400 / EN 13432."
+                : activeLine === "WATER_FILTERS"
+                  ? "Purificadores de grifo en cromo quirúrgico y titanio mate con cartuchos originales Geyser Aragon de 3.000 L."
+                  : activeLine === "ECOLOGICAL_PRODUCTS"
+                    ? "Vasos, platos, contenedores en bagazo de caña, cubiertos CPLA y bolsas 100% biodegradables y compostables."
+                    : "Explora nuestras dos líneas especializadas: filtros de agua de alta precisión y productos ecológicos compostables VIDECOL."}
             </p>
           </div>
 
@@ -188,7 +207,7 @@ export default async function ProductsPage({
           </div>
 
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto py-1">
-            {collections.map((c) => (
+            {relevantCollections.map((c) => (
               <Link
                 key={c.id}
                 href={`/collections/${c.handle}`}
@@ -204,13 +223,31 @@ export default async function ProductsPage({
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/15 px-3 py-0.5 text-xs font-bold text-emerald-900">
-                📦 PEDIDOS MIXTOS & PAGO CONTRA ENTREGA EN TODA COLOMBIA
+                {isBagView
+                  ? "🌱 BOLSAS COMPOSTABLES CERTIFICADAS · ENVÍO GRATIS EN PAGOS ONLINE"
+                  : activeLine === "WATER_FILTERS"
+                    ? "💧 FILTRACIÓN GEYSER ARAGON · ENVÍO GRATIS EN PAGOS ONLINE"
+                    : activeLine === "ECOLOGICAL_PRODUCTS"
+                      ? "🌱 LÍNEA 100% COMPOSTABLE · ENVÍO GRATIS EN PAGOS ONLINE"
+                      : "📦 ENVÍO GRATIS EN PAGOS ONLINE & PAGO CONTRA ENTREGA"}
               </span>
               <h2 className="display-s mt-2 text-ink">
-                Combina Filtros de Agua y Productos Ecológicos en un Solo Envío.
+                {isBagView
+                  ? "Bolsas de Fécula de Maíz en Rollos Individuales, Packs x 50 y Cajas x 200."
+                  : activeLine === "WATER_FILTERS"
+                    ? "Agua Purificada Directamente de tu Grifo sin Herramientas ni Plomería."
+                    : activeLine === "ECOLOGICAL_PRODUCTS"
+                      ? "Empaques y Vajilla Biodegradable para Hogares, Restaurantes y Comercios."
+                      : "Envío Gratis Pagando en Línea con Wompi o Mercado Pago en Toda Colombia."}
               </h2>
               <p className="mt-1 text-xs text-mute sm:text-sm">
-                Agrega productos de ambas líneas de negocio a tu carrito y elige <strong>Pago Contra Entrega</strong>, <strong>Wompi</strong> o <strong>Mercado Pago</strong> al finalizar tu compra.
+                {isBagView
+                  ? "Se reintegran a la tierra en 90–180 días en compostaje sin dejar microplásticos. Disponibles con Envío Gratis pagando online o Contra Entrega."
+                  : activeLine === "WATER_FILTERS"
+                    ? "Retiene el 99.9% de cloro libre, metales pesados y sedimentos conservando los minerales naturales del agua."
+                    : activeLine === "ECOLOGICAL_PRODUCTS"
+                      ? "Selecciona presentaciones individuales, paquetes o cajas mayoristas con descuento automático de inventario."
+                      : "Elige pago 100% online con Envío Gratis ($0 COP) o Pago Contra Entrega con tarifa de transportadora transparente."}
               </p>
             </div>
             <Link
@@ -236,7 +273,25 @@ export default async function ProductsPage({
         )}
       </div>
 
-      <ReviewsSection />
+      <ReviewsSection
+        key={`${activeLine}-${activeCategory}`}
+        defaultBusinessLine={activeLine}
+        defaultProductHandle={
+          isBagView
+            ? "bolsas-biodegradables-compostables-fecula-maiz"
+            : displayedProducts.length === 1
+              ? displayedProducts[0].handle
+              : "all"
+        }
+        strictProductIsolation={isBagView || displayedProducts.length === 1}
+        productTitleContext={
+          isBagView
+            ? "Bolsas Biodegradables y Compostables de Fécula de Maíz"
+            : displayedProducts.length === 1
+              ? displayedProducts[0].title
+              : undefined
+        }
+      />
     </div>
   );
 }

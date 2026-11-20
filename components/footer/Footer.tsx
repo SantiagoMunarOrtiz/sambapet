@@ -11,23 +11,23 @@ import { CountrySelector } from "./CountrySelector";
 
 const columns = [
   {
-    title: "Explorar",
+    title: "Líneas de Negocio",
     links: [
-      { label: "Productos", href: "/products" },
-      { label: "Reseñas Verificadas", href: "/#reviews" },
-      { label: "Tecnología Aragon", href: "/#manufacturing" },
-      { label: "Certificación", href: "/#quality" },
-      { label: "Nosotros", href: "/#about" },
-      { label: "Contacto", href: "/#contact" },
+      { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
+      { label: "Productos ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
+      { label: "Bolsas compostables", href: "/products?linea=ECOLOGICAL_PRODUCTS&categoria=Bolsas%20y%20Empaques" },
+      { label: "Catálogo completo", href: "/products" },
+      { label: "Ser Distribuidores", href: "/distribuidores" },
     ],
   },
   {
-    title: "Atención y Tienda",
+    title: "Atención y Pedidos",
     links: [
-      { label: "Proyectos B2B / HORECA", href: "/#contact" },
+      { label: "Rastrear Pedido", href: "/rastrear" },
+      { label: "Reseñas de clientes", href: "/resenas" },
       { label: "Buscar Productos", href: "/search" },
-      { label: "Carrito", href: "/cart" },
-      { label: "Mi Cuenta", href: "/account" },
+      { label: "Carrito de Compras", href: "/cart" },
+      { label: "Finalizar Compra", href: "/checkout" },
     ],
   },
   {
@@ -73,20 +73,27 @@ export function Footer() {
       <div className="container-x pb-12 pt-16 sm:pt-20 md:pt-28">
         <div className="grid gap-12 md:grid-cols-12 md:gap-14">
           <div className="md:col-span-5">
-            <Link href="/" className="inline-flex items-center gap-3" aria-label="Quavite — inicio">
-              <Image
-                src={site.logo}
-                alt=""
-                width={56}
-                height={56}
-                loading="lazy"
-                decoding="async"
-                className="size-12 sm:size-14"
-              />
-              <span className="display-s">Quavite</span>
+            <Link href="/" className="inline-flex items-center gap-3" aria-label="VIDECOL — inicio">
+              <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1 shadow-sm">
+                <Image
+                  src={site.logo}
+                  alt="Logo VIDECOL Productos Ecológicos"
+                  width={56}
+                  height={56}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <div>
+                <span className="display-s block text-bone">VIDECOL</span>
+                <span className="text-xs font-semibold text-emerald-400">
+                  PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642
+                </span>
+              </div>
             </Link>
-            <p className="mt-4 max-w-sm text-sm leading-relaxed text-bone/70">
-              Purificadores de grifo y cartuchos multietapa Geyser Aragon con envío nacional y Pago Contra Entrega.
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-bone/75">
+              Filtros de agua y cartuchos Geyser Aragon, junto con nuestra línea de productos ecológicos y 100% compostables con envío a toda Colombia.
             </p>
 
             {/* Único punto estratégico de Redes Sociales con Logos Oficiales */}
@@ -119,11 +126,17 @@ export function Footer() {
             </div>
 
             <div className="mt-6 flex flex-col gap-2.5 md:flex-row md:flex-wrap">
-              <Link href="/products" className="btn btn-light w-full md:w-auto">
-                Comprar Purificadores
+              <Link
+                href="/products"
+                className="btn w-full bg-[#047857] text-white hover:bg-[#065f46] md:w-auto"
+              >
+                Explorar Catálogo
               </Link>
-              <Link href="/#contact" className="btn btn-ghost-light w-full md:w-auto">
-                Hablar con Ingeniería
+              <Link href="/distribuidores" className="btn btn-ghost-light w-full md:w-auto">
+                Ser Distribuidores
+              </Link>
+              <Link href="/resenas" className="btn btn-ghost-light w-full md:w-auto">
+                Reseñas
               </Link>
             </div>
           </div>
@@ -148,13 +161,13 @@ export function Footer() {
 
         <p
           aria-hidden
-          className="pointer-events-none mt-16 select-none whitespace-nowrap font-[family-name:var(--font-display)] text-[19vw] font-semibold leading-[0.8] tracking-[-0.06em] text-bone/[0.06] sm:mt-20 md:text-[15vw]"
+          className="pointer-events-none mt-16 select-none whitespace-nowrap font-[family-name:var(--font-display)] text-[17vw] font-semibold leading-[0.8] tracking-[-0.06em] text-bone/[0.06] sm:mt-20 md:text-[14vw]"
         >
-          Quavite
+          VIDECOL
         </p>
 
         <div className="mt-8 flex flex-col gap-5 border-t border-line-dark pt-7 text-xs text-bone/50 sm:text-sm md:flex-row md:items-center md:justify-between">
-          <p>© Quavite. Todos los derechos reservados.</p>
+          <p>© VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642). Todos los derechos reservados.</p>
           <div className="flex flex-wrap items-center gap-6">
             <Suspense fallback={null}>
               <CountrySelector />

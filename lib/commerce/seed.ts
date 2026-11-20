@@ -2,7 +2,9 @@ import type {
   AbandonedCart,
   AbandonedCartConfig,
   AuditLogEntry,
+  CodWorkflowSettings,
   Customer,
+  CustomerReview,
   Discount,
   EnterpriseProduct,
   InventoryLevel,
@@ -40,6 +42,8 @@ export interface CommerceDatabaseState {
   abandonedCarts: AbandonedCart[];
   unsubscribedEmails: string[];
   abandonedCartConfig: AbandonedCartConfig;
+  codSettings?: CodWorkflowSettings;
+  reviews?: CustomerReview[];
   shipments: Shipment[];
   returns: ReturnRequest[];
   discounts: Discount[];
@@ -855,7 +859,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
       trackInventory: true,
       allowBackorder: false,
       tags: ["ecologico", "compostable", "bolsas", "maiz", "biodegradable", "videcol"],
-      collections: ["ecological-products", "compostable-packaging"],
+      collections: ["ecological-products", "compostable-packaging", "compostable-bags"],
       cardConfig: {
         backgroundColor: "#F0FDF4",
         imageScale: 1,
@@ -1309,6 +1313,20 @@ export function createInitialSeedState(): CommerceDatabaseState {
       finalReminderHours: 72,
       maxRetries: 3,
     },
+    codSettings: {
+      preferredCodCarrier: "COORDINADORA",
+      coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
+      automatedMessagingConfigured: Boolean(
+        process.env.WHATSAPP_CLOUD_API_TOKEN?.trim() || process.env.TWILIO_AUTH_TOKEN?.trim(),
+      ),
+      requireOrderConfirmationBeforeDispatch: true,
+      allowShippingPrepaymentOption: true,
+      allowFullCodWithoutAdvance: true,
+      defaultRequireShippingAdvanceForCod: false,
+      cancellationAndAdvanceRefundPolicy:
+        "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
+    },
+    reviews: [],
     shipments: [],
     returns: [],
     discounts,

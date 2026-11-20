@@ -137,12 +137,15 @@ export function CartPageClient() {
             {formatMoney(cart.cost.subtotalAmount)}
           </span>
         </div>
-        <div className="mt-4 rounded-xl border border-emerald-600/30 bg-emerald-600/10 p-3.5 text-xs text-emerald-950">
-          <strong>📦 Compra Contra Entrega Activa:</strong> En el siguiente paso puedes elegir <strong>Pagar al Recibir en Casa (Contra Entrega)</strong> sin pagar por adelantado, o pago en línea vía Wompi.
+        <div className="mt-3 flex items-center justify-between text-xs">
+          <span className="text-mute">Envío (Pago 100% Online)</span>
+          <span className="rounded-full bg-emerald-600/15 px-2.5 py-0.5 font-bold text-[#047857]">
+            Envío gratis ($0 COP)
+          </span>
         </div>
-        <p className="mt-2 text-xs text-mute">
-          Envío nacional gratis desde $250.000 COP. Calculamos transportadora (Coordinadora, Envia, Servientrega, Inter Rapidísimo) e impuestos en el siguiente paso.
-        </p>
+        <div className="mt-4 rounded-xl border border-emerald-600/30 bg-emerald-600/10 p-3.5 text-xs text-emerald-950">
+          <strong>🚚 Envío Gratis en Pagos Online:</strong> Pagando tu pedido en línea con Wompi o Mercado Pago disfrutas de <strong>Envío gratis ($0 COP)</strong> a toda Colombia. Si eliges <strong>Pago Contra Entrega</strong>, verás el valor exacto del envío con Coordinadora antes de confirmar.
+        </div>
 
         <div className="mt-6 space-y-3">
           <Link href={cart.checkoutUrl ?? "/checkout"} className="btn btn-primary w-full">

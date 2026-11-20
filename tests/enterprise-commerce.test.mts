@@ -22,6 +22,7 @@ import {
   clearOperationalData,
   computeBusinessLineAnalytics,
   computeEnterpriseAnalytics,
+  confirmCodOrderBeforeDispatch,
   confirmOrderPayment,
   createAndDispatchTransfer,
   createCatalogProduct,
@@ -31,16 +32,21 @@ import {
   createShipmentForOrder,
   expireStaleReservations,
   getOrderCompleteTraceability,
+  getPublishedReviewsAndSummary,
   getVariantAvailableStock,
+  importAuthenticCustomerReviews,
   lookupPublicOrderTracking,
   mapEnterpriseProductToStorefrontProduct,
   markPaymentDisbursedToBank,
+  moderateCustomerReview,
   processAuthoritativePaymentTransition,
   processReturnInspection,
   receivePurchaseOrderStock,
   receiveStockTransfer,
   registerShipmentTrackingEvent,
   setMerchantLivePaymentsAuthorization,
+  submitAuthenticCustomerReview,
+  updateCodOrderDeliveryAndSettlement,
   updateOrderFulfillmentLifecycle,
 } from "../lib/commerce/engine";
 import {
@@ -1282,6 +1288,336 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       assert.ok(trace.timeline.some((e) => e.stage === "PAYMENT"));
       assert.ok(trace.timeline.some((e) => e.stage === "STOCK_RESERVATION"));
       assert.ok(trace.timeline.some((e) => e.stage === "INVENTORY_MOVEMENT"));
+    },
+  );
+
+  await t.test(
+    "18. Prepaid Free Shipping ($0 COP), COD Shipping Prepayment, Rejected-Order Controls & Authentic Customer Reviews Isolation",
+    async () => {
+      // 1. Verify Prepaid Online Order always receives $0 COP customer shipping ("Envío gratis")
+      //    while preserving actual internal carrier cost for margin reporting
+      const prepaidOnlineOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Mateo",
+          lastName: "Restrepo",
+          email: "mateo.prepaid@videcol.co",
+          phone: "+57 311 444 7788",
+          documentType: "CC",
+          documentNumber: "1030998877",
+          addressLine1: "Carrera 43A # 1-50 Apto 901",
+          city: "Medellín",
+          department: "Antioquia",
+        },
+        items: [{ variantId: "var-eco-004-r100", quantity: 2 }], // 2x Compostable Bags Roll x 100 (29,900 COP each = 59,800 COP)
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 14500, // Even for a 59,800 COP cart, online prepaid gets Free Shipping ($0 COP)
+        paymentProvider: "WOMPI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Wompi Online",
+        autoConfirmPayment: true,
+      });
+
+      assert.equal(prepaidOnlineOrder.subtotal, 59800);
+      assert.equal(
+        prepaidOnlineOrder.shippingCost,
+        0,
+        "Full online prepaid order must have $0 COP customer shipping charge",
+      );
+      assert.equal(
+        prepaidOnlineOrder.internalCarrierCostCop,
+        14500,
+        "Internal carrier expense must be preserved for margin reporting",
+      );
+      assert.equal(prepaidOnlineOrder.total, 59800);
+      assert.equal(prepaidOnlineOrder.amountDueNowCop, 59800);
+      assert.equal(prepaidOnlineOrder.remainingBalanceOnDeliveryCop, 0);
+      assert.equal(prepaidOnlineOrder.paymentStatus, "paid");
+
+      // 2. Verify Cash on Delivery with Optional Shipping Prepayment ("Paga el envío ahora y los productos al recibir")
+      const codShippingPrepaidOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Valentina",
+          lastName: "Ospina",
+          email: "valentina.cod@videcol.co",
+          phone: "+57 315 222 3344",
+          documentType: "CC",
+          documentNumber: "1040556677",
+          addressLine1: "Calle 10 # 4-25",
+          city: "Cali",
+          department: "Valle del Cauca",
+        },
+        items: [{ variantId: "var-eco-004-r100", quantity: 3 }], // 3x Rolls of Compostable Bags = 89,700 COP
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 16500,
+        paymentProvider: "CASH_ON_DELIVERY",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel: "Contra Entrega con Envío Prepagado",
+        autoConfirmPayment: false,
+      });
+
+      assert.equal(codShippingPrepaidOrder.shippingCost, 16500);
+      assert.equal(codShippingPrepaidOrder.total, 89700 + 16500);
+      assert.equal(
+        codShippingPrepaidOrder.amountDueNowCop,
+        16500,
+        "Customer pays only the disclosed shipping fee online",
+      );
+      assert.equal(
+        codShippingPrepaidOrder.remainingBalanceOnDeliveryCop,
+        89700,
+        "Remaining balance on delivery equals product total without charging shipping twice",
+      );
+      assert.equal(
+        codShippingPrepaidOrder.codControl?.codDeliveryStatus,
+        "AWAITING_SHIPPING_PAYMENT",
+      );
+      assert.equal(
+        codShippingPrepaidOrder.codControl?.customerDeliveryHistory.classification,
+        "UNKNOWN_HISTORY",
+        "New customer without prior deliveries must be classified as UNKNOWN_HISTORY",
+      );
+
+      // Process authoritative online payment of ONLY the shipping fee (16,500 COP)
+      const shippingPayRes = await processAuthoritativePaymentTransition({
+        orderId: codShippingPrepaidOrder.id,
+        reference: codShippingPrepaidOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-COD-SHIP-${codShippingPrepaidOrder.id}`,
+        externalTransactionId: "WMP-TX-COD-SHIP-01",
+        rawStatus: "APPROVED",
+        amountInCents: 16500 * 100,
+        currency: "COP",
+      });
+      assert.equal(shippingPayRes.order.paymentStatus, "partially_paid");
+      assert.equal(shippingPayRes.order.paymentLifecycleStatus, "PARTIALLY_PAID");
+      assert.equal(shippingPayRes.order.paidAmountCop, 16500);
+      assert.equal(shippingPayRes.order.remainingBalanceOnDeliveryCop, 89700);
+      assert.equal(
+        shippingPayRes.order.codControl?.codDeliveryStatus,
+        "AWAITING_CONFIRMATION",
+      );
+
+      // Admin confirms phone & address + manual Coordinadora portal probability score
+      const confirmedCod = await confirmCodOrderBeforeDispatch({
+        orderId: codShippingPrepaidOrder.id,
+        confirmationStatus: "CONFIRMED_MANUAL_ADMIN",
+        channel: "PHONE_CALL",
+        carrierPortalProbabilityScore: 95,
+        reviewNotes: "Dirección y celular confirmados con la cliente",
+        actorEmail: "admin@videcol.co",
+      });
+      assert.equal(confirmedCod.codControl?.codDeliveryStatus, "READY_FOR_DISPATCH");
+      assert.equal(
+        confirmedCod.codControl?.customerDeliveryHistory.carrierPortalProbabilityScore,
+        95,
+      );
+
+      // Track delivery -> COD collection confirmed -> Carrier settlement received
+      await updateCodOrderDeliveryAndSettlement({
+        orderId: codShippingPrepaidOrder.id,
+        codDeliveryStatus: "IN_TRANSIT",
+        actorEmail: "logistica@videcol.co",
+      });
+      const collectedCod = await updateCodOrderDeliveryAndSettlement({
+        orderId: codShippingPrepaidOrder.id,
+        codDeliveryStatus: "COD_COLLECTION_CONFIRMED",
+        actorEmail: "logistica@videcol.co",
+      });
+      assert.equal(collectedCod.paymentStatus, "paid");
+      assert.equal(collectedCod.remainingBalanceOnDeliveryCop, 0);
+      assert.equal(
+        collectedCod.codControl?.carrierSettlementStatus,
+        "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING",
+      );
+
+      const settledCod = await updateCodOrderDeliveryAndSettlement({
+        orderId: codShippingPrepaidOrder.id,
+        codDeliveryStatus: "COD_COLLECTION_CONFIRMED",
+        carrierSettlementStatus: "SETTLEMENT_RECEIVED_BY_MERCHANT",
+        carrierSettlementRef: "LIQ-COORD-2026-0091",
+        actorEmail: "finanzas@videcol.co",
+      });
+      assert.equal(
+        settledCod.codControl?.carrierSettlementStatus,
+        "SETTLEMENT_RECEIVED_BY_MERCHANT",
+      );
+
+      // 3. Test Failed / Refused COD order, return carrier cost recording, and inspected return restocking
+      const stockBeforeRefused = commerceDb.read((db) =>
+        getVariantAvailableStock(db, "var-fil-001-ind"),
+      );
+      const refusedCodOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Rechazo",
+          email: "rechazo.cod@videcol.co",
+          phone: "+57 318 777 6655",
+          documentType: "CC",
+          documentNumber: "1050667788",
+          addressLine1: "Calle 50 # 20-10",
+          city: "Barranquilla",
+          department: "Atlántico",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 18000,
+        paymentProvider: "CASH_ON_DELIVERY",
+        codPaymentMode: "COD_FULL_ON_DELIVERY",
+        paymentMethodLabel: "Contra Entrega Total",
+      });
+
+      const stockDuringTransit = commerceDb.read((db) =>
+        getVariantAvailableStock(db, "var-fil-001-ind"),
+      );
+      assert.equal(stockDuringTransit, stockBeforeRefused - 1);
+
+      await updateCodOrderDeliveryAndSettlement({
+        orderId: refusedCodOrder.id,
+        codDeliveryStatus: "REFUSED",
+        returnCarrierCostCop: 18000,
+        actorEmail: "logistica@videcol.co",
+      });
+
+      // Restock ONLY after physical return and inspection approval
+      const returnedAndRestocked = await updateCodOrderDeliveryAndSettlement({
+        orderId: refusedCodOrder.id,
+        codDeliveryStatus: "RETURNED",
+        restockReturnedGoods: true,
+        inspectionCondition: "SEALED_NEW",
+        actorEmail: "bodega@videcol.co",
+      });
+      assert.equal(returnedAndRestocked.codControl?.returnRestockApproved, true);
+      const stockAfterInspectedReturn = commerceDb.read((db) =>
+        getVariantAvailableStock(db, "var-fil-001-ind"),
+      );
+      assert.equal(
+        stockAfterInspectedReturn,
+        stockBeforeRefused,
+        "Returned goods must be restocked after receipt and inspection",
+      );
+
+      // A subsequent order from the same customer must automatically flag HAS_REFUSALS in delivery history
+      const secondOrderAfterRefusal = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Rechazo",
+          email: "rechazo.cod@videcol.co",
+          phone: "+57 318 777 6655",
+          documentType: "CC",
+          documentNumber: "1050667788",
+          addressLine1: "Calle 50 # 20-10",
+          city: "Barranquilla",
+          department: "Atlántico",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 18000,
+        paymentProvider: "CASH_ON_DELIVERY",
+        codPaymentMode: "COD_FULL_ON_DELIVERY",
+        paymentMethodLabel: "Contra Entrega Total",
+      });
+      assert.equal(
+        secondOrderAfterRefusal.codControl?.customerDeliveryHistory.classification,
+        "HAS_REFUSALS",
+        "Customer with a prior refused/returned COD order must be flagged as HAS_REFUSALS",
+      );
+
+      // 4. Verify Authentic Customer Reviews, Verified Purchase Checking & Strict Product/Line Isolation
+      // Submit a review for Compostable Bags backed by `prepaidOnlineOrder` (must get verifiedPurchase = true)
+      const verifiedBagReview = await submitAuthenticCustomerReview({
+        productIdOrHandle: "bolsas-biodegradables-compostables-fecula-maiz",
+        variantTitle: "Rollo Individual (1 Unidad)",
+        rating: 5,
+        title: "Bolsas de fécula de maíz súper resistentes",
+        comment:
+          "Las usamos en casa para residuos orgánicos y resisten humedad sin romperse. Excelente producto compostable.",
+        customerDisplayName: "Mateo Restrepo",
+        customerEmail: "mateo.prepaid@videcol.co",
+        city: "Medellín",
+        orderNumber: prepaidOnlineOrder.orderNumber,
+        autoPublish: true,
+      });
+      assert.equal(verifiedBagReview.verifiedPurchase, true);
+      assert.equal(verifiedBagReview.businessLine, "ECOLOGICAL_PRODUCTS");
+
+      // Submit a critical (2-star) review without an order (must NOT get verifiedPurchase = true, but IS eligible for publication)
+      const unverifiedFilterReview = await submitAuthenticCustomerReview({
+        productIdOrHandle: "quavite-chrome-pro",
+        rating: 2,
+        title: "Demoró la transportadora en mi municipio",
+        comment:
+          "El filtro funciona bien pero la entrega tardó un día adicional en llegar.",
+        customerDisplayName: "Carlos P.",
+        customerEmail: "carlos.sinorden@correo.co",
+        city: "Tunja",
+        autoPublish: true,
+      });
+      assert.equal(
+        unverifiedFilterReview.verifiedPurchase,
+        false,
+        "Review without a matching paid/delivered order must never be marked as Compra verificada",
+      );
+      assert.equal(
+        unverifiedFilterReview.status,
+        "PUBLISHED",
+        "Legitimate critical reviews (1-3 stars) must remain eligible for publication",
+      );
+
+      // Verify strict product and business-line isolation of review queries
+      const bagOnlyReviews = commerceDb.read((db) =>
+        getPublishedReviewsAndSummary(db, {
+          productHandle: "bolsas-biodegradables-compostables-fecula-maiz",
+        }),
+      );
+      assert.equal(bagOnlyReviews.totalCount, 1);
+      assert.equal(bagOnlyReviews.averageRating, 5.0);
+      assert.equal(bagOnlyReviews.verifiedCount, 1);
+
+      const waterFilterLineReviews = commerceDb.read((db) =>
+        getPublishedReviewsAndSummary(db, {
+          businessLine: "WATER_FILTERS",
+        }),
+      );
+      assert.equal(waterFilterLineReviews.totalCount, 1);
+      assert.equal(waterFilterLineReviews.averageRating, 2.0);
+      assert.equal(waterFilterLineReviews.verifiedCount, 0);
+
+      // Verify admin moderation and authentic review batch import
+      await moderateCustomerReview({
+        reviewId: unverifiedFilterReview.id,
+        action: "PENDING_MODERATION",
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      const importedBatch = await importAuthenticCustomerReviews({
+        reviews: [
+          {
+            productIdOrHandle: "bolsas-biodegradables-compostables-fecula-maiz",
+            variantTitle: "Pack x 50 Rollos",
+            rating: 5,
+            title: "Ideal para nuestro mercado saludable en Cali",
+            comment: "Excelente presentación en pack x 50 rollos y certificación ASTM D6400.",
+            customerDisplayName: "Valentina Ospina",
+            customerEmail: "valentina.cod@videcol.co",
+            city: "Cali",
+            orderNumber: codShippingPrepaidOrder.orderNumber,
+          },
+        ],
+        actorEmail: "admin@videcol.co",
+        actorRole: "SUPER_ADMIN",
+      });
+      assert.equal(importedBatch.length, 1);
+      assert.equal(importedBatch[0].verifiedPurchase, true);
+
+      // Verify storefront product mapping reflects exact published review summary for that product
+      const mappedBagProduct = commerceDb.read((db) => {
+        const ep = db.products.find(
+          (p) => p.handle === "bolsas-biodegradables-compostables-fecula-maiz",
+        )!;
+        return mapEnterpriseProductToStorefrontProduct(db, ep);
+      });
+      assert.equal(mappedBagProduct.reviewSummary?.count, 2);
+      assert.equal(mappedBagProduct.reviewSummary?.verifiedCount, 2);
+      assert.equal(mappedBagProduct.reviewSummary?.rating, 5.0);
     },
   );
 

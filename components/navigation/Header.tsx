@@ -60,13 +60,32 @@ export function Header() {
           <Link
             href="/"
             onClick={() => setMenuOpen(false)}
-            className="flex shrink-0 items-center gap-2 sm:gap-2.5"
-            aria-label="Quavite — inicio"
+            className="flex shrink-0 items-center gap-2.5"
+            aria-label="VIDECOL — inicio"
           >
-            <Image src={site.logo} alt="" width={44} height={44} priority className="size-9 sm:size-11" />
-            <span className="font-[family-name:var(--font-display)] text-[0.98rem] font-semibold tracking-[-0.02em] sm:text-[1.05rem]">
-              Quavite
+            <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-0.5 shadow-xs ring-1 ring-emerald-700/20 sm:size-11">
+              <Image
+                src={site.logo}
+                alt="Logo VIDECOL Productos Ecológicos"
+                width={44}
+                height={44}
+                priority
+                className="h-full w-full object-contain"
+              />
             </span>
+            <div className="flex flex-col leading-none">
+              <span className="font-[family-name:var(--font-display)] text-[1rem] font-bold tracking-[-0.02em] sm:text-[1.1rem]">
+                VIDECOL
+              </span>
+              <span
+                className={cn(
+                  "text-[9px] font-semibold uppercase tracking-wider",
+                  solid ? "text-[#047857]" : "text-emerald-300",
+                )}
+              >
+                Productos Ecológicos
+              </span>
+            </div>
           </Link>
 
           {/* Navegación principal visible desde Tablet (md >= 768px) y Escritorio */}
@@ -142,12 +161,9 @@ export function Header() {
             </button>
             <Link
               href="/products"
-              className={cn(
-                "btn ml-2 hidden min-h-10 px-4 text-[0.82rem] lg:inline-flex lg:px-5 lg:text-[0.85rem]",
-                solid ? "btn-primary" : "btn-light",
-              )}
+              className="btn ml-2 hidden min-h-10 bg-[#047857] px-4 text-[0.82rem] text-white hover:bg-[#065f46] lg:inline-flex lg:px-5 lg:text-[0.85rem]"
             >
-              Ver Purificadores
+              Ver Catálogo
             </Link>
             <button
               onClick={() => setMenuOpen((v) => !v)}
@@ -204,18 +220,26 @@ export function Header() {
           </ul>
 
           <div className="mt-6 space-y-3">
-            <div className="rounded-2xl border border-line bg-bone-2 p-4">
-              <p className="eyebrow text-sage-deep">Quavite · Ingeniería del Agua</p>
+            <div className="rounded-2xl border border-emerald-700/20 bg-emerald-50/70 p-4">
+              <p className="eyebrow text-[#047857]">VIDECOL · Productos Ecológicos SAS</p>
               <p className="mt-1 text-xs text-mute">
-                Sistemas de filtración multietapa, purificadores de grifo y cartuchos certificados Aragon.
+                Filtros de agua Geyser Aragon y productos ecológicos 100% compostables en Colombia.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              <Link href="/products" onClick={() => setMenuOpen(false)} className="btn btn-primary w-full">
-                Tienda
+              <Link
+                href="/products"
+                onClick={() => setMenuOpen(false)}
+                className="btn w-full bg-[#047857] text-white hover:bg-[#065f46]"
+              >
+                Catálogo
               </Link>
-              <Link href="/#reviews" onClick={() => setMenuOpen(false)} className="btn btn-ghost w-full">
-                Reseñas ★ 4.9
+              <Link
+                href="/distribuidores"
+                onClick={() => setMenuOpen(false)}
+                className="btn btn-ghost w-full"
+              >
+                Ser Distribuidores
               </Link>
             </div>
             <div className="flex items-center justify-between pt-2 text-xs text-mute">

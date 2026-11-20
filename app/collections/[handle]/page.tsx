@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
+import { ReviewsSection } from "@/components/sections/ReviewsSection";
 import { getCollections, getCollectionWithProducts } from "@/lib/shopify";
 import { absoluteUrl, site } from "@/lib/utils/site";
 
@@ -41,6 +42,22 @@ async function CollectionContent({ params }: Props) {
 
   if (!data) notFound();
   const { collection, products } = data;
+
+  const isEcoCollection =
+    collection.handle === "ecological-products" || collection.handle === "compostable-bags";
+  const isWaterCollection =
+    collection.handle === "faucet-systems" || collection.handle === "replacement-cartridges";
+  const isBagCollection = collection.handle === "compostable-bags";
+
+  const siblingCollections = collections.filter((c) => {
+    if (isEcoCollection) {
+      return c.handle === "ecological-products" || c.handle === "compostable-bags";
+    }
+    if (isWaterCollection) {
+      return c.handle === "faucet-systems" || c.handle === "replacement-cartridges";
+    }
+    return true;
+  });
 
   const breadcrumbLd = {
     "@context": "https://schema.org",
@@ -95,12 +112,22 @@ async function CollectionContent({ params }: Props) {
 
           <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1">
             <Link
-              href="/products"
+              href={
+                isEcoCollection
+                  ? "/products?linea=ECOLOGICAL_PRODUCTS"
+                  : isWaterCollection
+                    ? "/products?linea=WATER_FILTERS"
+                    : "/products"
+              }
               className="shrink-0 rounded-full border border-line bg-bone-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-ink"
             >
-              Todos
+              {isEcoCollection
+                ? "Línea Ecológica"
+                : isWaterCollection
+                  ? "Línea Filtros de Agua"
+                  : "Todos"}
             </Link>
-            {collections.map((c) => {
+            {siblingCollections.map((c) => {
               const active = c.handle === collection.handle;
               return (
                 <Link
@@ -109,8 +136,8 @@ async function CollectionContent({ params }: Props) {
                   aria-current={active ? "page" : undefined}
                   className={
                     active
-                      ? "shrink-0 rounded-full border border-ink bg-ink px-4 py-2 text-xs font-medium text-bone"
-                      : "shrink-0 rounded-full border border-line bg-bone-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-ink"
+                      ? "shrink-0 rounded-full border border-[#047857] bg-[#047857] px-4 py-2 text-xs font-medium text-white"
+                      : "shrink-0 rounded-full border border-line bg-bone-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-[#047857]"
                   }
                 >
                   {c.title}
@@ -125,6 +152,28 @@ async function CollectionContent({ params }: Props) {
             <ProductCard key={product.id} product={product} priority={index < 3} />
           ))}
         </div>
+      </div>
+
+      <div className="mt-16">
+        <ReviewsSection
+          key={collection.handle}
+          defaultBusinessLine={
+            isEcoCollection
+              ? "ECOLOGICAL_PRODUCTS"
+              : isWaterCollection
+                ? "WATER_FILTERS"
+                : "ALL"
+          }
+          defaultProductHandle={
+            isBagCollection
+              ? "bolsas-biodegradables-compostables-fecula-maiz"
+              : products.length === 1
+                ? products[0].handle
+                : "all"
+          }
+          strictProductIsolation={isBagCollection || products.length === 1}
+          productTitleContext={collection.title}
+        />
       </div>
     </>
   );

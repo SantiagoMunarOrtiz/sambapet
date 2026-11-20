@@ -21,8 +21,8 @@ const interTight = Inter_Tight({
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: {
-    default: "Quavite — Sistemas de Filtración y Purificación Avanzada de Agua",
-    template: "%s · Quavite",
+    default: "VIDECOL — Filtros de Agua y Productos Ecológicos Compostables",
+    template: "%s · VIDECOL",
   },
   description: site.description,
   applicationName: site.name,
@@ -32,25 +32,25 @@ export const metadata: Metadata = {
     locale: "es_CO",
     siteName: site.name,
     url: "/",
-    title: "Quavite — Pureza Molecular en Cada Gota",
+    title: "VIDECOL — Productos Ecológicos y Filtración de Agua en Colombia",
     description: site.description,
     images: [
       {
         url: site.ogImage,
-        width: 1200,
-        height: 630,
-        alt: "Sistema de filtración de agua Quavite Chrome Pro con núcleo microporoso Aragon",
+        width: 500,
+        height: 500,
+        alt: "VIDECOL Productos Ecológicos SAS — Filtros de agua y productos compostables",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Quavite — Pureza Molecular en Cada Gota",
+    title: "VIDECOL — Productos Ecológicos y Filtración de Agua",
     description: site.description,
     images: [site.ogImage],
   },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large" } },
-  icons: { icon: "/brand/icon-512.png", apple: "/brand/apple-icon.png" },
+  icons: { icon: "/brand/logo-videcol.png", apple: "/brand/logo-videcol.png" },
 };
 
 export const viewport: Viewport = {

@@ -32,6 +32,7 @@ import {
   cancelOrderAndReleaseStock,
   clearOperationalData,
   computeEnterpriseAnalytics,
+  confirmCodOrderBeforeDispatch,
   confirmOrderPayment,
   createAndDispatchTransfer,
   createCatalogProduct,
@@ -50,8 +51,11 @@ import {
   deleteWarehouseRecord,
   evaluateDiscountCode,
   getOrderCompleteTraceability,
+  getPublishedReviewsAndSummary,
+  importAuthenticCustomerReviews,
   lookupPublicOrderTracking,
   markPaymentDisbursedToBank,
+  moderateCustomerReview,
   processAuthoritativePaymentTransition,
   processReturnInspection,
   receivePurchaseOrderStock,
@@ -59,8 +63,11 @@ import {
   recordWebhookEventLog,
   registerShipmentTrackingEvent,
   setMerchantLivePaymentsAuthorization,
+  submitAuthenticCustomerReview,
   syncPendingMercadoPagoOrdersFromApi,
   updateCatalogProductAndVariant,
+  updateCodOrderDeliveryAndSettlement,
+  updateCodWorkflowSettings,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
   verifyAndSyncTransactionFromMercadoPagoApi,
@@ -80,9 +87,15 @@ import {
 import type {
   AbandonedCartConfig,
   BusinessLine,
+  CodCarrierSettlementStatus,
+  CodConfirmationStatus,
+  CodDeliveryLifecycleStatus,
+  CodPaymentMode,
+  CodWorkflowSettings,
   OrderFulfillmentLifecycleStatus,
   ProductCardVisualConfig,
   ProductSustainabilityInfo,
+  ReviewModerationStatus,
   ShipmentStatus,
   UserRole,
 } from "@/lib/commerce/types";
@@ -321,6 +334,8 @@ export async function getAdminDashboardSnapshotAction() {
     webhookEvents: (db.webhookEvents ?? []).slice(0, 60),
     abandonedCarts: db.abandonedCarts ?? [],
     abandonedCartConfig: db.abandonedCartConfig,
+    codSettings: db.codSettings,
+    reviews: db.reviews ?? [],
     shipments: db.shipments,
     returns: db.returns,
     discounts: db.discounts,
@@ -350,27 +365,29 @@ export async function calculateCheckoutPreviewAction(input: {
     declaredValueCop: input.subtotalCop,
   });
 
-  const discountCheck = commerceDb.read((db) =>
-    evaluateDiscountCode(
+  const { discountCheck, codSettings } = commerceDb.read((db) => ({
+    discountCheck: evaluateDiscountCode(
       db,
       input.discountCode,
       input.subtotalCop,
       input.totalQuantity,
       input.isWholesale ?? false,
     ),
-  );
+    codSettings: db.codSettings,
+  }));
 
   return {
     quotes,
     discountAmountCop: discountCheck.discountAmountCop,
     discountTitle: discountCheck.discount?.title ?? null,
     discountError: discountCheck.error,
+    codSettings,
   };
 }
 
 /**
  * Submits native Colombian Checkout, creates atomic inventory reservation,
- * processes payment confirmation (Wompi / Mercado Pago / Transferencia), and clears cart.
+ * processes payment confirmation (Wompi / Mercado Pago / Transferencia / Contra Entrega), and clears cart.
  */
 export async function submitCheckoutOrderAction(input: {
   firstName: string;
@@ -390,6 +407,7 @@ export async function submitCheckoutOrderAction(input: {
   carrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO";
   shippingCostCop: number;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
+  codPaymentMode?: CodPaymentMode;
   paymentMethodLabel: string;
   marketingConsent?: boolean;
 }) {
@@ -450,15 +468,21 @@ export async function submitCheckoutOrderAction(input: {
     carrierCode: input.carrierCode,
     shippingCostCop: authoritativeShippingCop,
     paymentProvider: input.paymentProvider,
+    codPaymentMode: input.codPaymentMode,
     paymentMethodLabel: input.paymentMethodLabel,
     autoConfirmPayment: false,
   });
 
   await clearCartAction();
 
-  // For Cash on Delivery (Pago Contra Entrega), no external payment gateway redirect is needed:
-  // the order is immediately confirmed and committed for warehouse dispatch.
-  if (order.paymentProvider === "CASH_ON_DELIVERY") {
+  // For full Cash on Delivery without advance shipping payment (COD_FULL_ON_DELIVERY),
+  // no external payment gateway redirect is needed.
+  // When codPaymentMode === "COD_SHIPPING_PREPAID" ("Paga el envío ahora y los productos al recibir"),
+  // we DO redirect to the payment gateway to collect `order.amountDueNowCop` (the shipping fee).
+  if (
+    order.paymentProvider === "CASH_ON_DELIVERY" &&
+    order.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID"
+  ) {
     revalidatePath("/");
     revalidatePath("/products");
     revalidatePath("/admin");
@@ -468,6 +492,10 @@ export async function submitCheckoutOrderAction(input: {
       orderNumber: order.orderNumber,
       trackingToken: order.trackingToken,
       totalCop: order.total,
+      shippingCostCop: order.shippingCost,
+      amountDueNowCop: order.amountDueNowCop ?? 0,
+      remainingBalanceOnDeliveryCop: order.remainingBalanceOnDeliveryCop ?? order.total,
+      codPaymentMode: order.codControl?.codPaymentMode ?? "COD_FULL_ON_DELIVERY",
       paymentStatus: order.paymentStatus,
       paymentProvider: order.paymentProvider,
       gatewayUrl: null,
@@ -496,6 +524,10 @@ export async function submitCheckoutOrderAction(input: {
     orderNumber: order.orderNumber,
     trackingToken: order.trackingToken,
     totalCop: order.total,
+    shippingCostCop: order.shippingCost,
+    amountDueNowCop: order.amountDueNowCop ?? order.total,
+    remainingBalanceOnDeliveryCop: order.remainingBalanceOnDeliveryCop ?? 0,
+    codPaymentMode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
     paymentStatus: order.paymentStatus,
     paymentProvider: order.paymentProvider,
     gatewayUrl: gatewaySession.redirectUrl,
@@ -1564,5 +1596,194 @@ export async function adminSaveWompiCredentialsAction(input: {
     merchantCheck,
   };
 }
+
+/**
+ * Public Action: Read published authentic customer reviews and catalog options.
+ */
+export async function getPublishedReviewsAction(filters?: {
+  productHandle?: string;
+  productId?: string;
+  businessLine?: BusinessLine | "ALL";
+  category?: string;
+  rating?: number;
+}) {
+  return commerceDb.read((db) => {
+    const summaryData = getPublishedReviewsAndSummary(db, filters);
+    const catalogProducts = db.products
+      .filter((p) => p.status === "ACTIVE")
+      .map((p) => ({
+        id: p.id,
+        handle: p.handle,
+        title: p.title,
+        businessLine: p.businessLine ?? "WATER_FILTERS",
+        category: p.category,
+        variants: p.variants.map((v) => v.title),
+      }));
+    return {
+      ...summaryData,
+      catalogProducts,
+    };
+  });
+}
+
+/**
+ * Public Action: Submit an authentic customer review (post-delivery or public customer).
+ * Marks "Compra verificada" ONLY when backed by an actual qualifying order in db.orders.
+ */
+export async function submitCustomerReviewAction(input: {
+  productHandle: string;
+  variantTitle?: string;
+  customerName: string;
+  customerEmail?: string;
+  customerCity?: string;
+  orderNumber?: string;
+  rating: number;
+  title: string;
+  comment: string;
+  photoUrl?: string;
+  photoCaption?: string;
+}) {
+  const { ip } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`review-submit:${ip}`, 10, 60_000);
+  if (!rateCheck.allowed) {
+    throw new Error(
+      `Demasiadas reseñas enviadas desde tu conexión. Intenta nuevamente en ${rateCheck.retryAfterSeconds} segundos.`,
+    );
+  }
+
+  const review = await submitAuthenticCustomerReview({
+    productIdOrHandle: input.productHandle,
+    variantTitle: input.variantTitle,
+    rating: input.rating,
+    title: input.title,
+    comment: input.comment,
+    customerDisplayName: input.customerName,
+    customerEmail: input.customerEmail?.trim() || "cliente@videcol.co",
+    city: input.customerCity?.trim() || "Colombia",
+    orderNumber: input.orderNumber,
+    photoUrl: input.photoUrl ?? null,
+    photoCaption: input.photoCaption ?? null,
+    autoPublish: true,
+  });
+
+  revalidatePath("/");
+  revalidatePath("/resenas");
+  revalidatePath(`/products/${review.productHandle}`);
+  revalidatePath("/admin");
+  return review;
+}
+
+/**
+ * Admin Action: Moderate a customer review (PUBLISHED, REJECTED, PENDING_MODERATION, or DELETE).
+ * Both positive and negative legitimate reviews remain eligible for publication.
+ */
+export async function adminModerateReviewAction(input: {
+  reviewId: string;
+  action: ReviewModerationStatus | "DELETE";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const res = await moderateCustomerReview({
+    reviewId: input.reviewId,
+    action: input.action,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/resenas");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Import authentic customer reviews supplied by the business.
+ */
+export async function adminImportReviewsAction(input: {
+  reviews: Array<{
+    productIdOrHandle: string;
+    variantTitle?: string;
+    customerDisplayName: string;
+    customerEmail?: string;
+    city?: string;
+    orderNumber?: string;
+    rating: number;
+    title: string;
+    comment: string;
+    photoUrl?: string | null;
+    createdAt?: string;
+  }>;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const imported = await importAuthenticCustomerReviews({
+    reviews: input.reviews,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/");
+  revalidatePath("/resenas");
+  revalidatePath("/products");
+  revalidatePath("/admin");
+  return imported;
+}
+
+/**
+ * Admin Action: Confirm COD order before dispatch (Address/Phone Verification + Manual Probability Score).
+ */
+export async function adminConfirmCodOrderAction(input: {
+  orderId: string;
+  confirmationStatus: "CONFIRMED_BY_CUSTOMER" | "CONFIRMED_MANUAL_ADMIN" | "CONFIRMATION_REJECTED";
+  channel?: "MANUAL_ADMIN" | "WHATSAPP_MANUAL" | "PHONE_CALL";
+  carrierPortalProbabilityScore?: number | null;
+  reviewNotes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const updated = await confirmCodOrderBeforeDispatch({
+    ...input,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  return updated;
+}
+
+/**
+ * Admin Action: Update COD 12-stage delivery lifecycle, carrier settlement status,
+ * actual return costs, and inspected return restocking.
+ */
+export async function adminUpdateCodDeliveryAndSettlementAction(input: {
+  orderId: string;
+  codDeliveryStatus: CodDeliveryLifecycleStatus;
+  carrierSettlementStatus?: CodCarrierSettlementStatus;
+  carrierSettlementRef?: string;
+  returnCarrierCostCop?: number;
+  restockReturnedGoods?: boolean;
+  inspectionCondition?: "SEALED_NEW" | "DAMAGED";
+  notes?: string;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const updated = await updateCodOrderDeliveryAndSettlement({
+    ...input,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/rastrear");
+  revalidatePath("/products");
+  return updated;
+}
+
+/**
+ * Admin Action: Update COD Workflow Settings (e.g. allowFullCodWithoutAdvance, requireShippingPrepaymentForCod).
+ */
+export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSettings>) {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const settings = await updateCodWorkflowSettings({
+    ...input,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/checkout");
+  return settings;
+}
+
 
 

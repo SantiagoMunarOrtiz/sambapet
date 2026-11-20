@@ -44,7 +44,7 @@ export function ProductCard({
     activeVariant?.image ?? product.featuredImage ?? product.images[0] ?? null;
   const secondaryImage = product.images[1] ?? null;
   const hasMultipleVariants = product.variants.length > 1;
-  const ratingSummary = getProductRatingSummary(product.handle);
+  const ratingSummary = getProductRatingSummary(product.handle, product.reviewSummary);
 
   const isEcological = product.businessLine === "ECOLOGICAL_PRODUCTS";
   const businessLineLabel = isEcological ? "Productos ecológicos" : "Filtros de agua";
@@ -139,10 +139,18 @@ export function ProductCard({
             <span>{businessLineLabel}</span>
           </span>
 
-          <span className="inline-flex items-center gap-1 rounded-full bg-ink/85 px-2.5 py-1 text-[11px] font-semibold text-bone backdrop-blur-md">
-            <StarIcon size={12} className="text-[#EAB308]" />
-            <span>{ratingSummary.rating.toFixed(1)}</span>
-          </span>
+          {ratingSummary.count > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-ink/85 px-2.5 py-1 text-[11px] font-semibold text-bone backdrop-blur-md">
+              <StarIcon size={12} className="text-[#EAB308]" />
+              <span>
+                {ratingSummary.rating.toFixed(1)} ({ratingSummary.count})
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-emerald-800 shadow-2xs backdrop-blur-md">
+              <span>Envío Gratis Online</span>
+            </span>
+          )}
         </div>
 
         {/* Estado de Stock en Esquina Inferior */}

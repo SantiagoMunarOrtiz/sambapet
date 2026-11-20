@@ -101,6 +101,7 @@ export type OrderStatus =
 
 export type PaymentStatus =
   | "pending"
+  | "partially_paid"
   | "authorized"
   | "paid"
   | "partially_refunded"
@@ -112,6 +113,7 @@ export type PaymentStatus =
 export type PaymentLifecycleStatus =
   | "CREATED"
   | "PENDING"
+  | "PARTIALLY_PAID"
   | "APPROVED"
   | "DECLINED"
   | "EXPIRED"
@@ -517,6 +519,112 @@ export interface OrderEvent {
   createdAt: string;
 }
 
+export type CodPaymentMode =
+  | "FULL_PREPAID"
+  | "COD_SHIPPING_PREPAID"
+  | "COD_FULL_ON_DELIVERY";
+
+export type CodConfirmationStatus =
+  | "AWAITING_CONFIRMATION"
+  | "CONFIRMED_BY_CUSTOMER"
+  | "CONFIRMED_MANUAL_ADMIN"
+  | "CONFIRMATION_REJECTED";
+
+export type CodDeliveryLifecycleStatus =
+  | "AWAITING_CONFIRMATION"
+  | "AWAITING_SHIPPING_PAYMENT"
+  | "READY_FOR_DISPATCH"
+  | "IN_TRANSIT"
+  | "DELIVERY_ATTEMPT_FAILED"
+  | "RESCHEDULING_REQUESTED"
+  | "REFUSED"
+  | "RETURNING_TO_SENDER"
+  | "RETURNED"
+  | "DELIVERED"
+  | "COD_COLLECTION_CONFIRMED";
+
+export type CodCarrierSettlementStatus =
+  | "NOT_APPLICABLE"
+  | "COLLECTION_PENDING"
+  | "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING"
+  | "SETTLEMENT_RECEIVED_BY_MERCHANT";
+
+export interface OrderCodControlInfo {
+  codPaymentMode: CodPaymentMode;
+  preferredCarrierCode: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO";
+  confirmationStatus: CodConfirmationStatus;
+  confirmationChannel: "MANUAL_ADMIN" | "WHATSAPP_MANUAL" | "PHONE_CALL" | "API_UNCONFIGURED";
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+  shippingPrepaymentRequired: boolean;
+  shippingPrepaidAmountCop: number;
+  shippingPrepaidAt: string | null;
+  shippingPrepaidTransactionRef: string | null;
+  amountDueNowCop: number;
+  paidAmountCop: number;
+  remainingBalanceOnDeliveryCop: number;
+  codDeliveryStatus: CodDeliveryLifecycleStatus;
+  carrierSettlementStatus: CodCarrierSettlementStatus;
+  carrierSettlementRef: string | null;
+  carrierSettledAt: string | null;
+  outboundCarrierCostCop: number;
+  returnCarrierCostCop: number;
+  codCollectionFeeCop: number;
+  customerDeliveryHistory: {
+    classification: "KNOWN_GOOD" | "HAS_REFUSALS" | "UNKNOWN_HISTORY";
+    previousDeliveredCount: number;
+    previousRefusedCount: number;
+    unresolvedIssuesCount: number;
+    carrierPortalProbabilityScore: number | null;
+    reviewedByAdmin: boolean;
+    reviewedByEmail: string | null;
+    reviewedAt: string | null;
+    reviewNotes: string | null;
+  };
+  returnRestockApproved: boolean;
+  returnInspectedAt: string | null;
+  advancePaymentRefundPolicyNote: string | null;
+}
+
+export interface CodWorkflowSettings {
+  preferredCodCarrier: "COORDINADORA";
+  coordinadoraApiConfigured: boolean;
+  automatedMessagingConfigured: boolean;
+  requireOrderConfirmationBeforeDispatch: boolean;
+  allowShippingPrepaymentOption: boolean;
+  allowFullCodWithoutAdvance: boolean;
+  defaultRequireShippingAdvanceForCod: boolean;
+  cancellationAndAdvanceRefundPolicy: string;
+}
+
+export type ReviewModerationStatus = "PUBLISHED" | "PENDING_MODERATION" | "REJECTED";
+
+export interface CustomerReview {
+  id: string;
+  productId: string;
+  productHandle: string;
+  productTitle: string;
+  variantTitle: string;
+  businessLine: BusinessLine;
+  category: string;
+  rating: number;
+  title: string;
+  comment: string;
+  customerDisplayName: string;
+  customerEmail: string;
+  city: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  /** True ONLY when an actual qualifying order in db.orders supports it */
+  verifiedPurchase: boolean;
+  status: ReviewModerationStatus;
+  photoUrl?: string | null;
+  photoCaption?: string | null;
+  helpfulCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string; // ORD-2026-000001
@@ -539,7 +647,16 @@ export interface Order {
   discountCode: string | null;
   taxTotal: number;
   shippingCost: number;
+  /** Internal carrier expense tracked even when customer gets Free Shipping ($0 COP) */
+  internalCarrierCostCop?: number;
   total: number;
+  /** Amount payable online immediately at checkout */
+  amountDueNowCop?: number;
+  /** Amount already paid online */
+  paidAmountCop?: number;
+  /** Remaining balance to collect upon delivery (0 for full prepaid orders) */
+  remainingBalanceOnDeliveryCop?: number;
+  codControl?: OrderCodControlInfo;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
   paymentMethodLabel: string;
   paymentTransactionRef: string;

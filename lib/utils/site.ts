@@ -23,39 +23,41 @@ function resolveSiteUrl(): string {
 }
 
 export const site = {
-  name: "Quavite",
-  shortName: "Quavite",
+  name: "VIDECOL",
+  shortName: "VIDECOL",
+  legalName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+  nit: "901.674.642",
   description:
-    "Quavite diseña y distribuye sistemas avanzados de filtración y purificación de agua con tecnología multietapa Geyser Aragon y acabados en cromo quirúrgico y titanio mate para el hogar y la industria.",
+    "VIDECOL PRODUCTOS ECOLÓGICOS SAS distribuye sistemas de filtración de agua y cartuchos Geyser Aragon, junto con su línea de productos ecológicos y 100% compostables (vasos, contenedores de bagazo, cubiertos y bolsas biodegradables) en toda Colombia.",
   url: resolveSiteUrl(),
-  logo: "/brand/logo.png?v=quavite-real",
-  ogImage: "/og-image.jpg",
+  logo: "/brand/logo-videcol.png",
+  ogImage: "/brand/logo-videcol.png",
   accountUrl: process.env.NEXT_PUBLIC_SHOPIFY_ACCOUNT_URL ?? "",
   whatsappUrl: `https://wa.me/${whatsappPhone}?text=${whatsappDefaultText}`,
   social: [
     {
       label: "Instagram",
-      handle: "@quavite",
+      handle: "@videcol.co",
       href: "https://www.instagram.com/",
       platform: "instagram",
       followers: "+18.4K seguidores",
-      badge: "Pruebas de pureza e instalación",
+      badge: "Productos ecológicos y purificación de agua",
     },
     {
       label: "Facebook",
-      handle: "Quavite Oficial",
+      handle: "VIDECOL Oficial",
       href: "https://www.facebook.com/",
       platform: "facebook",
       followers: "+11.6K miembros",
-      badge: "Comunidad de bienestar e hidratación",
+      badge: "Comunidad de sostenibilidad y bienestar",
     },
     {
       label: "TikTok",
-      handle: "@quavite",
+      handle: "@videcol.co",
       href: "https://www.tiktok.com/",
       platform: "tiktok",
       followers: "+31.2K likes",
-      badge: "Ingeniería hidráulica en 3D",
+      badge: "Demostraciones reales y compostabilidad",
     },
   ],
   nav: [
@@ -63,8 +65,8 @@ export const site = {
     { label: "Productos ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
     { label: "Catálogo", href: "/products" },
     { label: "Rastrear Pedido", href: "/rastrear" },
-    { label: "Reseñas", href: "/#reviews" },
-    { label: "Contacto B2B", href: "/#contact" },
+    { label: "Reseñas", href: "/resenas" },
+    { label: "Ser Distribuidores", href: "/distribuidores" },
   ],
 } as const;
 

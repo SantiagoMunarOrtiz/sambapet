@@ -1,10 +1,20 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight,
+  type ChangeEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useTransition,
+} from "react";
+import {
+  getPublishedReviewsAction,
+  submitCustomerReviewAction,
+} from "@/app/actions/commerce";
+import {
   CameraIcon,
   CheckIcon,
   CloseIcon,
@@ -12,131 +22,269 @@ import {
   ThumbUpIcon,
   VerifiedBadgeIcon,
 } from "@/components/ui/Icons";
+import type { BusinessLine, CustomerReview } from "@/lib/commerce/types";
 import {
-  BENEFIT_PRESET_TAGS,
-  INITIAL_VERIFIED_REVIEWS,
   PRODUCT_REVIEW_OPTIONS,
   type ReviewProductHandle,
-  type VerifiedReview,
 } from "@/lib/reviews/data";
 import { cn } from "@/lib/utils";
 
-const STORAGE_KEY = "quavite_verified_reviews_v4";
-const HELPFUL_STORAGE_KEY = "quavite_helpful_votes_v4";
-
-function resolveReviewPhotoUrl(photoUrl: string): string {
-  if (photoUrl.startsWith("data:") || photoUrl.includes("?")) {
-    return photoUrl;
-  }
-  return `${photoUrl}?v=2`;
-}
+const HELPFUL_STORAGE_KEY = "videcol_helpful_votes_v1";
 
 const RATING_LABELS: Record<number, string> = {
-  5: "5/5 · ¡Excelente! Agua cristalina y cero sabor a cloro",
-  4: "4/5 · Muy bueno, lo recomiendo",
-  3: "3/5 · Bueno, cumplió expectativas",
-  2: "2/5 · Regular, podría mejorar",
-  1: "1/5 · No fue lo esperado",
+  5: "5/5 · Excelente calidad y experiencia",
+  4: "4/5 · Muy bueno, cumplió lo esperado",
+  3: "3/5 · Aceptable, cumple su función",
+  2: "2/5 · Regular, tiene aspectos por mejorar",
+  1: "1/5 · No cumplió mis expectativas",
 };
 
-function loadInitialReviews(): VerifiedReview[] {
-  if (typeof window === "undefined") return INITIAL_VERIFIED_REVIEWS;
+function formatReviewDate(iso: string): string {
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as VerifiedReview[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const customOnly = parsed.filter(
-          (r) => typeof r?.id === "string" && r.id.startsWith("user-rev-"),
-        );
-        return [...customOnly, ...INITIAL_VERIFIED_REVIEWS];
-      }
-    }
+    return new Intl.DateTimeFormat("es-CO", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(iso));
   } catch {
-    // Ignore storage errors
+    return iso;
   }
-  return INITIAL_VERIFIED_REVIEWS;
 }
 
-function loadInitialVotes(): Record<string, boolean> {
-  if (typeof window === "undefined") return {};
-  try {
-    const savedVotes = window.localStorage.getItem(HELPFUL_STORAGE_KEY);
-    if (savedVotes) {
-      return JSON.parse(savedVotes) as Record<string, boolean>;
-    }
-  } catch {
-    // Ignore storage errors
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
-  return {};
+  return name.trim().slice(0, 2).toUpperCase() || "VC";
 }
 
 export function ReviewsSection({
   defaultProductHandle = "all",
+  defaultBusinessLine = "ALL",
+  strictProductIsolation = false,
   productTitleContext,
+  standalonePage = false,
 }: {
   defaultProductHandle?: ReviewProductHandle | "all";
+  defaultBusinessLine?: "ALL" | BusinessLine;
+  strictProductIsolation?: boolean;
   productTitleContext?: string;
+  standalonePage?: boolean;
 }) {
-  const [reviews, setReviews] = useState<VerifiedReview[]>(INITIAL_VERIFIED_REVIEWS);
-  const [activeFilter, setActiveFilter] = useState<ReviewProductHandle | "all" | "photos">(
+  const [isPending, startTransition] = useTransition();
+  const [reviews, setReviews] = useState<CustomerReview[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [catalogProducts, setCatalogProducts] = useState<
+    Array<{
+      id: string;
+      handle: string;
+      title: string;
+      businessLine: BusinessLine;
+      category: string;
+      variants: string[];
+    }>
+  >(
+    PRODUCT_REVIEW_OPTIONS.map((p) => ({
+      id: p.handle,
+      handle: p.handle,
+      title: p.title,
+      businessLine: p.businessLine,
+      category: p.category,
+      variants: p.variants,
+    })),
+  );
+
+  const [selectedBusinessLine, setSelectedBusinessLine] = useState<"ALL" | BusinessLine>(
+    defaultBusinessLine,
+  );
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [selectedProductHandle, setSelectedProductHandle] = useState<string>(
     defaultProductHandle,
   );
-  const [votedIds, setVotedIds] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    const rafId = window.requestAnimationFrame(() => {
-      setReviews(loadInitialReviews());
-      setVotedIds(loadInitialVotes());
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, []);
-  const [showForm, setShowForm] = useState(false);
-  const [submittedCoupon, setSubmittedCoupon] = useState<string | null>(null);
-  const [copiedCoupon, setCopiedCoupon] = useState(false);
-  const [lightboxReview, setLightboxReview] = useState<VerifiedReview | null>(null);
-  const [visibleCount, setVisibleCount] = useState(6);
   const [starFilter, setStarFilter] = useState<number | null>(null);
+  const [votedIds, setVotedIds] = useState<Record<string, boolean>>({});
+  const [visibleCount, setVisibleCount] = useState(9);
 
-  // Form state
-  const [rating, setRating] = useState(5);
-  const [hoverRating, setHoverRating] = useState<number | null>(null);
-  const [author, setAuthor] = useState("");
-  const [city, setCity] = useState("");
-  const [householdType, setHouseholdType] = useState("");
-  const [waterUsage, setWaterUsage] = useState("");
-  const [installTime, setInstallTime] = useState("");
-  const [productHandle, setProductHandle] = useState<ReviewProductHandle>(
-    defaultProductHandle === "all" ? "quavite-chrome-pro" : defaultProductHandle,
-  );
-  const [variantTitle, setVariantTitle] = useState(
-    PRODUCT_REVIEW_OPTIONS.find(
-      (p) =>
-        p.handle === (defaultProductHandle === "all" ? "quavite-chrome-pro" : defaultProductHandle),
-    )?.variants[0] ?? "Kit Individual (Filtro + Cartucho Aragon)",
-  );
-  const [orderReference, setOrderReference] = useState("");
-  const [title, setTitle] = useState("");
-  const [comment, setComment] = useState("");
-  const [selectedBenefits, setSelectedBenefits] = useState<string[]>([
-    BENEFIT_PRESET_TAGS[0],
-    BENEFIT_PRESET_TAGS[1],
-  ]);
-  const [photoPreview, setPhotoPreview] = useState<string | undefined>(undefined);
+  // Post-delivery / customer review submission modal/form
+  const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedSuccess, setSubmittedSuccess] = useState<{
+    verifiedPurchase: boolean;
+    productTitle: string;
+  } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const handleProductChange = (newHandle: ReviewProductHandle) => {
-    setProductHandle(newHandle);
-    const found = PRODUCT_REVIEW_OPTIONS.find((p) => p.handle === newHandle);
+  // Form fields
+  const [rating, setRating] = useState(5);
+  const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [customerName, setCustomerName] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [customerCity, setCustomerCity] = useState("");
+  const [orderNumber, setOrderNumber] = useState("");
+  const [formProductHandle, setFormProductHandle] = useState<string>(
+    defaultProductHandle !== "all"
+      ? defaultProductHandle
+      : PRODUCT_REVIEW_OPTIONS[0]?.handle ?? "quavite-chrome-pro",
+  );
+  const [variantTitle, setVariantTitle] = useState<string>(
+    PRODUCT_REVIEW_OPTIONS.find(
+      (p) =>
+        p.handle ===
+        (defaultProductHandle !== "all"
+          ? defaultProductHandle
+          : PRODUCT_REVIEW_OPTIONS[0]?.handle),
+    )?.variants[0] ?? "Presentación Estándar",
+  );
+  const [title, setTitle] = useState("");
+  const [comment, setComment] = useState("");
+  const [photoPreview, setPhotoPreview] = useState<string | undefined>(undefined);
+
+  const loadReviews = useCallback(() => {
+    startTransition(async () => {
+      try {
+        const res = await getPublishedReviewsAction(
+          strictProductIsolation && defaultProductHandle !== "all"
+            ? { productHandle: defaultProductHandle }
+            : undefined,
+        );
+        setReviews(res.reviews);
+        if (res.catalogProducts && res.catalogProducts.length > 0) {
+          setCatalogProducts(res.catalogProducts);
+        }
+      } catch {
+        // Fallback to empty state
+      } finally {
+        setLoaded(true);
+      }
+    });
+  }, [strictProductIsolation, defaultProductHandle]);
+
+  useEffect(() => {
+    loadReviews();
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        const saved = window.localStorage.getItem(HELPFUL_STORAGE_KEY);
+        if (saved) {
+          setVotedIds(JSON.parse(saved) as Record<string, boolean>);
+        }
+      } catch {
+        // Ignore storage error
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [loadReviews]);
+
+  const availableCategories = useMemo(() => {
+    const source =
+      selectedBusinessLine === "ALL"
+        ? catalogProducts
+        : catalogProducts.filter((p) => p.businessLine === selectedBusinessLine);
+    return Array.from(new Set(source.map((p) => p.category))).filter(Boolean);
+  }, [catalogProducts, selectedBusinessLine]);
+
+  const availableProductsForFilter = useMemo(() => {
+    return catalogProducts.filter((p) => {
+      if (selectedBusinessLine !== "ALL" && p.businessLine !== selectedBusinessLine) {
+        return false;
+      }
+      if (selectedCategory !== "ALL" && p.category !== selectedCategory) {
+        return false;
+      }
+      return true;
+    });
+  }, [catalogProducts, selectedBusinessLine, selectedCategory]);
+
+  // Filtered reviews according to current view isolation & filters
+  const filteredReviews = useMemo(() => {
+    return reviews.filter((r) => {
+      if (strictProductIsolation && defaultProductHandle !== "all") {
+        if (r.productHandle !== defaultProductHandle) return false;
+      } else {
+        if (selectedBusinessLine !== "ALL" && r.businessLine !== selectedBusinessLine) {
+          return false;
+        }
+        if (selectedCategory !== "ALL" && r.category !== selectedCategory) {
+          return false;
+        }
+        if (
+          selectedProductHandle !== "all" &&
+          selectedProductHandle !== "ALL" &&
+          r.productHandle !== selectedProductHandle
+        ) {
+          return false;
+        }
+      }
+      if (starFilter !== null && r.rating !== starFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    reviews,
+    strictProductIsolation,
+    defaultProductHandle,
+    selectedBusinessLine,
+    selectedCategory,
+    selectedProductHandle,
+    starFilter,
+  ]);
+
+  // Summary metrics calculated strictly from published reviews matching the current product/line scope
+  const scopedReviewsForSummary = useMemo(() => {
+    return reviews.filter((r) => {
+      if (strictProductIsolation && defaultProductHandle !== "all") {
+        return r.productHandle === defaultProductHandle;
+      }
+      if (selectedBusinessLine !== "ALL" && r.businessLine !== selectedBusinessLine) {
+        return false;
+      }
+      if (selectedCategory !== "ALL" && r.category !== selectedCategory) {
+        return false;
+      }
+      if (
+        selectedProductHandle !== "all" &&
+        selectedProductHandle !== "ALL" &&
+        r.productHandle !== selectedProductHandle
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    reviews,
+    strictProductIsolation,
+    defaultProductHandle,
+    selectedBusinessLine,
+    selectedCategory,
+    selectedProductHandle,
+  ]);
+
+  const summary = useMemo(() => {
+    const total = scopedReviewsForSummary.length;
+    const avg =
+      total > 0
+        ? Number(
+            (
+              scopedReviewsForSummary.reduce((acc, r) => acc + r.rating, 0) / total
+            ).toFixed(1),
+          )
+        : 0;
+    const verifiedCount = scopedReviewsForSummary.filter((r) => r.verifiedPurchase).length;
+    const distribution = [5, 4, 3, 2, 1].map((stars) => {
+      const count = scopedReviewsForSummary.filter((r) => r.rating === stars).length;
+      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+      return { stars, count, pct };
+    });
+    return { total, avg, verifiedCount, distribution };
+  }, [scopedReviewsForSummary]);
+
+  const handleFormProductChange = (newHandle: string) => {
+    setFormProductHandle(newHandle);
+    const found = catalogProducts.find((p) => p.handle === newHandle);
     if (found && found.variants[0]) {
       setVariantTitle(found.variants[0]);
     }
-  };
-
-  const toggleBenefit = (tag: string) => {
-    setSelectedBenefits((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag].slice(0, 3),
-    );
   };
 
   const handlePhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -153,1044 +301,764 @@ export function ReviewsSection({
 
   const handleVoteHelpful = (id: string) => {
     if (votedIds[id]) return;
-    const nextVotes = { ...votedIds, [id]: true };
-    setVotedIds(nextVotes);
+    const next = { ...votedIds, [id]: true };
+    setVotedIds(next);
     setReviews((prev) =>
       prev.map((r) => (r.id === id ? { ...r, helpfulCount: r.helpfulCount + 1 } : r)),
     );
     try {
-      window.localStorage.setItem(HELPFUL_STORAGE_KEY, JSON.stringify(nextVotes));
+      window.localStorage.setItem(HELPFUL_STORAGE_KEY, JSON.stringify(next));
     } catch {
-      // Ignore storage errors
+      // Ignore storage error
     }
   };
 
-  const handleSubmitReview = (e: FormEvent) => {
+  const handleSubmitReview = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSubmittedSuccess(null);
 
-    if (
-      !author.trim() ||
-      !city.trim() ||
-      !householdType.trim() ||
-      !title.trim() ||
-      !comment.trim()
-    ) {
+    if (!customerName.trim() || !customerEmail.includes("@")) {
+      setFormError("Ingresa tu nombre y el correo electrónico usado en tu pedido.");
+      return;
+    }
+    if (title.trim().length < 3 || comment.trim().length < 10) {
       setFormError(
-        "Por favor completa tu nombre, ciudad, tipo de hogar o espacio, título y reseña.",
+        "Escribe un título breve y un comentario de al menos 10 caracteres sobre el producto.",
       );
       return;
     }
 
-    const selectedProductObj =
-      PRODUCT_REVIEW_OPTIONS.find((p) => p.handle === productHandle) ?? PRODUCT_REVIEW_OPTIONS[0];
-
-    const parts = author.trim().split(/\s+/);
-    const initials =
-      parts.length >= 2
-        ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
-        : author.trim().slice(0, 2).toUpperCase();
-
-    const cleanOrder = orderReference.trim()
-      ? orderReference.trim().startsWith("#")
-        ? `Pedido ${orderReference.trim().toUpperCase()}`
-        : `Pedido #QV-${Math.floor(4900 + Math.random() * 900)}`
-      : `Pedido #QV-${Math.floor(4900 + Math.random() * 900)}`;
-
-    const newReview: VerifiedReview = {
-      id: `user-rev-${Date.now()}`,
-      author: author.trim(),
-      initials,
-      city: city.trim().includes(",") ? city.trim() : `${city.trim()}, Colombia`,
-      householdType: householdType.trim(),
-      waterUsage: waterUsage.trim() || "Agua de beber y cocción diaria",
-      installTime: installTime.trim() || "Instalado en 3 min",
-      productHandle: selectedProductObj.handle,
-      productTitle: selectedProductObj.title,
-      variantTitle,
-      rating,
-      title: title.trim(),
-      comment: comment.trim(),
-      dateLabel: "Justo ahora",
-      verifiedPurchase: true,
-      orderCode: cleanOrder,
-      highlightTag: selectedBenefits[0] ?? "Compra Verificada",
-      benefits:
-        selectedBenefits.length > 0
-          ? selectedBenefits
-          : ["Eliminó el sabor y olor a cloro desde el día 1"],
-      photoUrl: photoPreview,
-      photoCaption: photoPreview
-        ? `${selectedProductObj.title} instalado en ${householdType.trim()}`
-        : undefined,
-      helpfulCount: 1,
-      roleBadge: "Nuevo Cliente · Compra Verificada",
-    };
-
-    const nextReviews = [newReview, ...reviews];
-    setReviews(nextReviews);
-
+    setSubmitting(true);
     try {
-      const existingCustomRaw = window.localStorage.getItem(STORAGE_KEY);
-      const existingCustom = existingCustomRaw
-        ? (JSON.parse(existingCustomRaw) as VerifiedReview[])
-        : [];
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([newReview, ...existingCustom]));
-    } catch {
-      // Ignore storage errors
+      const created = await submitCustomerReviewAction({
+        productHandle:
+          strictProductIsolation && defaultProductHandle !== "all"
+            ? defaultProductHandle
+            : formProductHandle,
+        variantTitle,
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        customerCity: customerCity.trim() || "Colombia",
+        orderNumber: orderNumber.trim() || undefined,
+        rating,
+        title: title.trim(),
+        comment: comment.trim(),
+        photoUrl: photoPreview,
+      });
+
+      setSubmittedSuccess({
+        verifiedPurchase: created.verifiedPurchase,
+        productTitle: created.productTitle,
+      });
+      setShowForm(false);
+      setCustomerName("");
+      setCustomerEmail("");
+      setCustomerCity("");
+      setOrderNumber("");
+      setTitle("");
+      setComment("");
+      setPhotoPreview(undefined);
+      loadReviews();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "No fue posible registrar tu reseña.",
+      );
+    } finally {
+      setSubmitting(false);
     }
-
-    setActiveFilter("all");
-    setShowForm(false);
-    setSubmittedCoupon("QUAVITE10");
-
-    // Reset form fields
-    setAuthor("");
-    setCity("");
-    setHouseholdType("");
-    setWaterUsage("");
-    setInstallTime("");
-    setOrderReference("");
-    setTitle("");
-    setComment("");
-    setPhotoPreview(undefined);
   };
 
-  const filteredReviews = useMemo(() => {
-    let list = reviews;
-    if (activeFilter === "photos") {
-      list = list.filter((r) => Boolean(r.photoUrl));
-    } else if (activeFilter !== "all") {
-      list = list.filter((r) => r.productHandle === activeFilter);
-    }
-    if (starFilter !== null) {
-      list = list.filter((r) => r.rating === starFilter);
-    }
-    return list;
-  }, [reviews, activeFilter, starFilter]);
-
-  const displayedReviews = useMemo(
-    () => filteredReviews.slice(0, visibleCount),
-    [filteredReviews, visibleCount],
-  );
-
-  const starDistribution = useMemo(() => {
-    const total = reviews.length || 1;
-    return [5, 4, 3, 2, 1].map((stars) => {
-      const count = reviews.filter((r) => r.rating === stars).length;
-      const pct = Math.round((count / total) * 100);
-      return { stars, count, pct };
-    });
-  }, [reviews]);
-
-  const totalVerifiedCount = reviews.length;
+  const activeFormProduct =
+    catalogProducts.find(
+      (p) =>
+        p.handle ===
+        (strictProductIsolation && defaultProductHandle !== "all"
+          ? defaultProductHandle
+          : formProductHandle),
+    ) ?? catalogProducts[0];
 
   return (
     <section
       id="reviews"
       aria-labelledby="reviews-heading"
-      className="relative overflow-hidden border-t border-line bg-bone-2/60 py-16 text-ink sm:py-24 md:py-32"
+      className={cn(
+        "relative overflow-hidden bg-bone text-ink",
+        standalonePage ? "py-10 sm:py-14" : "border-t border-line py-16 sm:py-24",
+      )}
     >
       <div className="container-x">
-        {/* Encabezado de Marketing & Prueba Social */}
-        <div className="flex flex-col justify-between gap-5 border-b border-line pb-8 lg:flex-row lg:items-end lg:pb-10">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-sage/35 bg-sage/15 px-3 py-1 text-xs font-semibold text-sage-deep">
-              <VerifiedBadgeIcon size={15} />
-              <span>100% Compras Verificadas · Hogares en Colombia</span>
+        {/* Encabezado y Resumen Calculado de Reseñas Publicadas */}
+        <div className="grid gap-8 rounded-3xl border border-emerald-900/12 bg-white p-6 shadow-xs sm:p-8 lg:grid-cols-12 lg:items-center">
+          <div className="lg:col-span-7">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/20 bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#047857]">
+              <VerifiedBadgeIcon size={14} />
+              <span>
+                {strictProductIsolation && productTitleContext
+                  ? `Reseñas del Producto · ${productTitleContext}`
+                  : "Reseñas de Clientes · VIDECOL Colombia"}
+              </span>
             </div>
-            <h2 id="reviews-heading" className="display-l mt-3 text-ink">
-              {productTitleContext
+
+            <h2 id="reviews-heading" className="display-m mt-3 text-ink">
+              {strictProductIsolation && productTitleContext
                 ? `Opiniones sobre ${productTitleContext}`
-                : "Familias Reales Purificando su Agua."}
+                : "Lo que opinan nuestros clientes en Colombia"}
             </h2>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-mute">
-              Fotos e instalaciones reales de clientes que dejaron los botellones con Quavite.
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mute">
+              {strictProductIsolation
+                ? "Mostrando únicamente las reseñas reales publicadas para este producto. La insignia Compra verificada se otorga automáticamente cuando existe un pedido real asociado."
+                : "Explora reseñas reales de compradores de nuestras dos líneas: Filtros de agua Geyser Aragon y Productos ecológicos 100% compostables (bolsas biodegradables, vasos, contenedores y cubiertos)."}
             </p>
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                id="escribir-resena"
+                onClick={() => {
+                  setSubmittedSuccess(null);
+                  setShowForm((prev) => !prev);
+                }}
+                className="btn bg-[#047857] text-white hover:bg-[#065f46]"
+              >
+                {showForm ? "Cerrar formulario" : "Escribir una reseña"}
+              </button>
+              {summary.total > 0 && (
+                <span className="text-xs text-mute">
+                  {summary.total}{" "}
+                  {summary.total === 1 ? "reseña publicada" : "reseñas publicadas"} ·{" "}
+                  <strong className="text-[#047857]">
+                    {summary.verifiedCount} con compra verificada
+                  </strong>
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="flex w-full flex-col items-stretch gap-2.5 md:w-auto md:flex-row md:items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setShowForm((v) => !v);
-                setSubmittedCoupon(null);
-              }}
-              className="btn btn-primary w-full shadow-md md:w-auto"
-            >
-              <span>{showForm ? "Cerrar Formulario" : "Escribir Reseña Verificada"}</span>
-              <ArrowRight size={15} />
-            </button>
-            <Link href="/products" className="btn btn-ghost w-full md:w-auto">
-              Ver Purificadores
-            </Link>
+          {/* Tarjeta de Resumen de Calificación Real */}
+          <div className="rounded-2xl border border-line bg-bone/60 p-5 lg:col-span-5">
+            {summary.total > 0 ? (
+              <div className="grid gap-5 sm:grid-cols-12 sm:items-center">
+                <div className="text-center sm:col-span-5 sm:border-r sm:border-line sm:pr-4">
+                  <p className="font-[family-name:var(--font-display)] text-4xl font-bold text-ink">
+                    {summary.avg.toFixed(1)}
+                  </p>
+                  <div className="mt-1 flex items-center justify-center gap-0.5 text-[#EAB308]">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <StarIcon
+                        key={n}
+                        size={16}
+                        filled={n <= Math.round(summary.avg)}
+                      />
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-xs font-medium text-mute">
+                    Basado en {summary.total}{" "}
+                    {summary.total === 1 ? "reseña" : "reseñas"}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 sm:col-span-7">
+                  {summary.distribution.map((row) => (
+                    <button
+                      key={row.stars}
+                      type="button"
+                      onClick={() =>
+                        setStarFilter((prev) => (prev === row.stars ? null : row.stars))
+                      }
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg px-1.5 py-0.5 text-xs transition-colors",
+                        starFilter === row.stars
+                          ? "bg-emerald-50 font-semibold text-[#047857]"
+                          : "text-mute hover:bg-bone-2",
+                      )}
+                    >
+                      <span className="w-8 text-left font-mono">{row.stars} ★</span>
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-line">
+                        <div
+                          className="h-full rounded-full bg-[#047857]"
+                          style={{ width: `${row.pct}%` }}
+                        />
+                      </div>
+                      <span className="w-8 text-right font-mono text-[11px]">
+                        {row.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="text-center">
+                <div className="mx-auto flex size-11 items-center justify-center rounded-full bg-emerald-50 text-[#047857]">
+                  <StarIcon size={20} />
+                </div>
+                <p className="mt-2.5 text-sm font-semibold text-ink">
+                  Sin calificaciones registradas aún
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-mute">
+                  En VIDECOL solo mostramos reseñas auténticas de clientes reales. Si ya recibiste tu pedido, comparte tu experiencia.
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Cupón de recompensa al publicar reseña */}
-        {submittedCoupon && (
-          <div className="mt-8 rounded-3xl border border-[#16a34a]/40 bg-[#16a34a]/10 p-6 sm:p-8">
-            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 rounded-full bg-[#16a34a] px-3 py-1 text-xs font-semibold text-white">
-                  <VerifiedBadgeIcon size={14} />
-                  <span>¡Reseña Verificada y Publicada con Éxito!</span>
-                </div>
-                <h3 className="display-s text-ink">
-                  Gracias por compartir tu experiencia con la comunidad Quavite
-                </h3>
-                <p className="text-sm text-ink/80">
-                  Tu opinión ya aparece en el muro con el sello de <strong>Compra Verificada</strong>. Como agradecimiento, desbloqueaste un <strong>10% de descuento</strong> en tu próximo pedido de purificadores o cartuchos Aragon:
+        {/* Confirmación después de enviar reseña */}
+        {submittedSuccess && (
+          <div className="mt-6 flex items-start justify-between gap-4 rounded-2xl border border-emerald-600/30 bg-emerald-50 p-4 text-sm text-emerald-950">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-[#047857] text-white">
+                <CheckIcon size={14} />
+              </span>
+              <div>
+                <p className="font-semibold">
+                  ¡Gracias! Tu reseña para {submittedSuccess.productTitle} fue publicada.
+                </p>
+                <p className="mt-0.5 text-xs text-emerald-800">
+                  {submittedSuccess.verifiedPurchase
+                    ? "Validamos tu pedido en el sistema y tu reseña lleva la insignia oficial de Compra verificada."
+                    : "Tu reseña ha sido registrada. Recuerda que la insignia Compra verificada solo se muestra cuando coincide con un pedido entregado o pagado en el sistema."}
                 </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="rounded-2xl border border-dashed border-[#16a34a] bg-bone px-5 py-3 text-center">
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-mute">
-                    Cupón Activo
-                  </p>
-                  <p className="font-mono text-lg font-bold tracking-wider text-ink">
-                    {submittedCoupon}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(submittedCoupon);
-                    setCopiedCoupon(true);
-                    window.setTimeout(() => setCopiedCoupon(false), 2000);
-                  }}
-                  className="btn btn-primary"
-                >
-                  {copiedCoupon ? (
-                    <>
-                      <CheckIcon size={15} />
-                      <span>¡Copiado!</span>
-                    </>
-                  ) : (
-                    <span>Copiar Cupón 10% OFF</span>
-                  )}
-                </button>
-              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setSubmittedSuccess(null)}
+              className="text-emerald-800 hover:text-emerald-950"
+              aria-label="Cerrar aviso"
+            >
+              <CloseIcon size={16} />
+            </button>
           </div>
         )}
 
-        {/* Panel de Métricas y Conversión */}
-        <div className="mt-10 grid gap-6 rounded-3xl border border-line bg-bone p-6 shadow-sm sm:p-8 lg:grid-cols-12 lg:items-center">
-          {/* Calificación global */}
-          <div className="flex flex-col justify-between border-b border-line pb-6 lg:col-span-4 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-8">
-            <div className="flex items-baseline gap-3">
-              <span className="font-[family-name:var(--font-display)] text-5xl font-bold tracking-tight text-ink sm:text-6xl">
-                4.9
-              </span>
-              <div>
-                <div className="flex items-center gap-1 text-[#EAB308]" aria-label="4.9 de 5 estrellas">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <StarIcon key={n} size={20} filled />
-                  ))}
-                </div>
-                <p className="mt-1 text-xs font-medium text-mute">
-                  Basado en <strong className="text-ink">{totalVerifiedCount} compras verificadas</strong>
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-2.5 pt-2 md:grid-cols-2">
-              <div className="h-auto rounded-2xl bg-bone-2/80 p-3.5">
-                <p className="font-[family-name:var(--font-display)] text-xl font-bold text-ink">
-                  99.9%
-                </p>
-                <p className="text-xs text-mute">Sin cloro ni sabor residual</p>
-              </div>
-              <div className="h-auto rounded-2xl bg-bone-2/80 p-3.5">
-                <p className="font-[family-name:var(--font-display)] text-xl font-bold text-ink">
-                  +18,500
-                </p>
-                <p className="text-xs text-mute">Hogares con Quavite en Colombia</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Distribución de Estrellas */}
-          <div className="space-y-2 border-b border-line pb-6 lg:col-span-4 lg:border-b-0 lg:border-r lg:px-4 lg:pb-0">
-            {starDistribution.map((row) => {
-              const isSelected = starFilter === row.stars;
-              return (
-                <button
-                  key={row.stars}
-                  type="button"
-                  disabled={row.count === 0}
-                  onClick={() => {
-                    setStarFilter((prev) => (prev === row.stars ? null : row.stars));
-                    setVisibleCount(6);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-lg px-2 py-1 text-left text-xs transition-colors",
-                    row.count === 0
-                      ? "cursor-default opacity-50"
-                      : isSelected
-                        ? "bg-sage/15 font-semibold"
-                        : "hover:bg-bone-2",
-                  )}
-                >
-                  <span className="flex w-11 shrink-0 items-center gap-1 font-semibold text-ink">
-                    <span>{row.stars}</span>
-                    <StarIcon size={13} className="text-[#EAB308]" />
-                  </span>
-                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-bone-2">
-                    <div
-                      className="h-full w-full origin-left rounded-full bg-[#EAB308] transition-transform duration-500 will-change-transform"
-                      style={{ transform: `scaleX(${row.pct / 100})` }}
-                    />
-                  </div>
-                  <span className="w-16 text-right tabular-nums text-mute">
-                    {row.count} ({row.pct}%)
-                  </span>
-                </button>
-              );
-            })}
-            {starFilter !== null && (
-              <button
-                type="button"
-                onClick={() => {
-                  setStarFilter(null);
-                  setVisibleCount(6);
-                }}
-                className="mt-1 inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-sage-deep hover:underline"
-              >
-                <span>Mostrar todas las calificaciones ({reviews.length})</span>
-              </button>
-            )}
-          </div>
-
-          {/* CTA de Marketing para Dejar Reseña */}
-          <div className="flex flex-col justify-between gap-4 lg:col-span-4 lg:pl-4">
-            <div className="inline-flex w-fit items-center gap-1.5 rounded-full bg-sage/15 px-3 py-1 text-xs font-semibold text-sage-deep">
-              <span>💧 Recompensa Activa · Cupón 10% OFF en Recambios</span>
-            </div>
-            <div>
-              <h3 className="display-s text-ink">¿Ya instalaste tu Quavite en casa?</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-mute sm:text-sm">
-                Califica tu compra verificada en menos de 1 minuto. Ayudas a más hogares a dejar los botellones plásticos y recibes <strong>10% OFF inmediato</strong>.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowForm((v) => !v)}
-              className="btn btn-primary w-full justify-between"
-            >
-              <span>{showForm ? "Ocultar Formulario de Reseña" : "Calificar Mi Purificador Ahora"}</span>
-              <ArrowRight size={16} />
-            </button>
-          </div>
-        </div>
-
-        {/* Formulario Interactivo para Escribir Reseña Verificada */}
+        {/* Formulario de Recolección Post-Entrega / Reseña de Cliente */}
         {showForm && (
           <form
             onSubmit={handleSubmitReview}
-            className="mt-8 rounded-3xl border-2 border-sage/50 bg-bone p-6 shadow-xl sm:p-10"
+            className="mt-6 rounded-3xl border border-emerald-700/25 bg-white p-6 shadow-md sm:p-8"
           >
-            <div className="flex items-start justify-between gap-4 border-b border-line pb-6">
+            <div className="flex items-center justify-between gap-4 border-b border-line pb-4">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sage-deep">
-                  <VerifiedBadgeIcon size={15} />
-                  <span>Publicación con Sello de Compra Verificada</span>
-                </div>
-                <h3 className="display-m mt-1 text-ink">Escribe tu Reseña en Quavite</h3>
-                <p className="mt-1 text-sm text-mute">
-                  Tu reseña se publicará al instante y desbloqueará tu código de descuento del 10%.
-                </p>
+                <p className="eyebrow text-[#047857]">Recolección Post-Compra · VIDECOL</p>
+                <h3 className="display-s mt-1 text-ink">
+                  Comparte tu experiencia real con nuestro producto
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
-                className="grid size-10 place-items-center rounded-full border border-line text-mute hover:bg-bone-2 hover:text-ink"
+                className="grid size-9 place-items-center rounded-full border border-line text-mute hover:text-ink"
                 aria-label="Cerrar formulario"
               >
-                <CloseIcon size={18} />
+                <CloseIcon size={16} />
               </button>
             </div>
 
-            {/* Selector de Estrellas */}
-            <div className="mt-6">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                1. Calificación General *
-              </label>
-              <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1.5">
-                  {[1, 2, 3, 4, 5].map((star) => {
-                    const active = (hoverRating ?? rating) >= star;
-                    return (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setRating(star)}
-                        onMouseEnter={() => setHoverRating(star)}
-                        onMouseLeave={() => setHoverRating(null)}
-                        aria-label={`Calificar con ${star} estrellas`}
-                        className="rounded-xl border border-line bg-bone-2/60 p-2.5 transition-transform hover:scale-110"
-                      >
-                        <StarIcon
-                          size={26}
-                          filled={active}
-                          className={active ? "text-[#EAB308]" : "text-ink/25"}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="rounded-full bg-sage/15 px-3.5 py-1.5 text-xs font-semibold text-sage-deep">
-                  {RATING_LABELS[hoverRating ?? rating]}
-                </span>
+            {formError && (
+              <div className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+                {formError}
               </div>
-            </div>
+            )}
 
-            {/* Datos del Cliente, Hogar y Producto */}
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-6 grid gap-5 sm:grid-cols-2">
+              {/* Selector de Producto (Fijo si estamos en la página de un producto específico) */}
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Tu Nombre y Apellido *
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Producto reseñado *
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Ej. Carolina Méndez"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
+                {strictProductIsolation && defaultProductHandle !== "all" ? (
+                  <input
+                    type="text"
+                    readOnly
+                    value={activeFormProduct?.title ?? productTitleContext ?? defaultProductHandle}
+                    className="mt-1.5 h-11 w-full rounded-xl border border-line bg-bone-2 px-3.5 text-sm font-medium text-ink"
+                  />
+                ) : (
+                  <select
+                    value={formProductHandle}
+                    onChange={(e) => handleFormProductChange(e.target.value)}
+                    className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
+                  >
+                    <optgroup label="🌱 Productos ecológicos y compostables">
+                      {catalogProducts
+                        .filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS")
+                        .map((p) => (
+                          <option key={p.handle} value={p.handle}>
+                            {p.title}
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="💧 Filtros de agua y cartuchos">
+                      {catalogProducts
+                        .filter((p) => p.businessLine === "WATER_FILTERS")
+                        .map((p) => (
+                          <option key={p.handle} value={p.handle}>
+                            {p.title}
+                          </option>
+                        ))}
+                    </optgroup>
+                  </select>
+                )}
               </div>
 
+              {/* Presentación / Pack */}
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Ciudad *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Ej. Medellín, Bogotá, Cali…"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  # de Pedido o Correo de Compra (Verificación)
-                </label>
-                <input
-                  type="text"
-                  value={orderReference}
-                  onChange={(e) => setOrderReference(e.target.value)}
-                  placeholder="Ej. #QV-4890 o tu email"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Tipo de Hogar o Espacio *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={householdType}
-                  onChange={(e) => setHouseholdType(e.target.value)}
-                  placeholder="Ej. Familia de 4, Apartamento, Oficina…"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Uso Principal del Agua
-                </label>
-                <input
-                  type="text"
-                  value={waterUsage}
-                  onChange={(e) => setWaterUsage(e.target.value)}
-                  placeholder="Ej. Agua de beber, café de especialidad, cocina…"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Tiempo de Instalación
-                </label>
-                <input
-                  type="text"
-                  value={installTime}
-                  onChange={(e) => setInstallTime(e.target.value)}
-                  placeholder="Ej. Instalado en 3 min"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Selección de Producto y Presentación */}
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Producto Comprado *
-                </label>
-                <select
-                  value={productHandle}
-                  onChange={(e) => handleProductChange(e.target.value as ReviewProductHandle)}
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm font-medium text-ink focus:border-sage-deep focus:bg-bone focus:outline-none"
-                >
-                  {PRODUCT_REVIEW_OPTIONS.map((p) => (
-                    <option key={p.handle} value={p.handle}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Presentación *
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Presentación adquirida
                 </label>
                 <select
                   value={variantTitle}
                   onChange={(e) => setVariantTitle(e.target.value)}
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm font-medium text-ink focus:border-sage-deep focus:bg-bone focus:outline-none"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
                 >
-                  {(
-                    PRODUCT_REVIEW_OPTIONS.find((p) => p.handle === productHandle)?.variants ?? [
-                      "Kit Individual (Filtro + Cartucho Aragon)",
-                    ]
-                  ).map((v) => (
+                  {(activeFormProduct?.variants ?? ["Presentación Estándar"]).map((v) => (
                     <option key={v} value={v}>
                       {v}
                     </option>
                   ))}
                 </select>
               </div>
-            </div>
 
-            {/* Etiquetas de beneficios percibidos */}
-            <div className="mt-5">
-              <label className="mb-2 block text-xs font-semibold text-ink">
-                ¿Qué beneficios notaste con tu sistema Quavite? (Selecciona hasta 3)
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {BENEFIT_PRESET_TAGS.map((tag) => {
-                  const active = selectedBenefits.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleBenefit(tag)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
-                        active
-                          ? "border-sage-deep bg-sage-deep text-white"
-                          : "border-line bg-bone-2/60 text-ink/80 hover:border-ink/40",
-                      )}
-                    >
-                      {active && <CheckIcon size={13} />}
-                      <span>{tag}</span>
-                    </button>
-                  );
-                })}
+              {/* Calificación en Estrellas (1 a 5 elegibles por igual) */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Tu calificación general *
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = (hoverRating ?? rating) >= star;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          onMouseEnter={() => setHoverRating(star)}
+                          onMouseLeave={() => setHoverRating(null)}
+                          onClick={() => setRating(star)}
+                          className="rounded-lg p-1 transition-transform hover:scale-110"
+                          aria-label={`${star} estrellas`}
+                        >
+                          <StarIcon
+                            size={26}
+                            filled={active}
+                            className={active ? "text-[#EAB308]" : "text-line"}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-xs font-medium text-ink">
+                    {RATING_LABELS[hoverRating ?? rating]}
+                  </span>
+                </div>
               </div>
-            </div>
 
-            {/* Título y Comentario */}
-            <div className="mt-5 grid gap-4">
+              {/* Nombre del cliente */}
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Título de tu Reseña *
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Tu nombre o alias público *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Ej. Carolina Gómez / Restaurante La Huerta"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {/* Correo electrónico para validar orden */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Correo electrónico de tu compra *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="tucorreo@ejemplo.com"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {/* Ciudad */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Ciudad / Municipio
+                </label>
+                <input
+                  type="text"
+                  value={customerCity}
+                  onChange={(e) => setCustomerCity(e.target.value)}
+                  placeholder="Ej. Bogotá D.C., Medellín, Cali"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {/* Número de Pedido (opcional, para insignia Compra Verificada) */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Número de pedido (opcional para Compra Verificada)
+                </label>
+                <input
+                  type="text"
+                  value={orderNumber}
+                  onChange={(e) => setOrderNumber(e.target.value)}
+                  placeholder="Ej. ORD-2026-1001"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 font-mono text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
+                />
+              </div>
+
+              {/* Título de la reseña */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Título de tu reseña *
                 </label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ej. ¡Agua fresca sin olor a cloro y súper fácil de instalar en el grifo!"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 px-4 py-3 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
+                  placeholder="Ej. Bolsas muy resistentes y realmente compostables / Agua sin sabor a cloro"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
                 />
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  Cuéntanos tu Experiencia *
+              {/* Texto de la reseña */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                  Tu opinión detallada *
                 </label>
                 <textarea
                   rows={4}
                   required
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
-                  placeholder="¿Cómo cambió el sabor del agua en casa? ¿Qué tal fue la instalación y la presión del caudal?"
-                  className="w-full rounded-xl border border-line bg-bone-2/50 p-4 text-sm text-ink placeholder:text-mute/60 focus:border-sage-deep focus:bg-bone focus:outline-none"
+                  placeholder="Cuéntanos cómo te funcionó el producto, calidad del material, resistencia o facilidad de instalación..."
+                  className="mt-1.5 w-full rounded-xl border border-line bg-white p-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
                 />
               </div>
-            </div>
 
-            {/* Subir foto opcional */}
-            <div className="mt-5 flex flex-col justify-between gap-4 rounded-2xl border border-dashed border-line bg-bone-2/40 p-4 sm:flex-row sm:items-center">
-              <div className="flex items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-bone text-sage-deep shadow-sm">
-                  <CameraIcon size={20} />
-                </span>
-                <div>
-                  <p className="text-xs font-semibold text-ink">
-                    Agrega una foto de tu purificador Quavite instalado (Opcional)
-                  </p>
-                  <p className="text-xs text-mute">
-                    Las reseñas con foto ayudan al doble de hogares a elegir el acabado ideal.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {photoPreview && (
-                  <div className="relative size-12 overflow-hidden rounded-xl border border-line">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={photoPreview}
-                      alt="Vista previa"
-                      className="size-full object-cover"
-                    />
-                  </div>
-                )}
-                <label className="btn btn-ghost min-h-9 cursor-pointer px-4 text-xs">
-                  <span>{photoPreview ? "Cambiar Foto" : "Subir Foto"}</span>
+              {/* Fotografía opcional */}
+              <div className="sm:col-span-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-emerald-700/40 bg-emerald-50/50 px-4 py-2.5 text-xs font-semibold text-[#047857] hover:bg-emerald-50">
+                  <CameraIcon size={16} />
+                  <span>{photoPreview ? "Cambiar foto adjunta" : "Adjuntar foto real del producto (opcional)"}</span>
                   <input
                     type="file"
                     accept="image/*"
                     onChange={handlePhotoUpload}
-                    className="sr-only"
+                    className="hidden"
                   />
                 </label>
+                {photoPreview && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <div className="relative size-16 overflow-hidden rounded-xl border border-line">
+                      <Image
+                        src={photoPreview}
+                        alt="Vista previa"
+                        fill
+                        unoptimized
+                        className="object-cover"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoPreview(undefined)}
+                      className="text-xs text-red-600 underline"
+                    >
+                      Quitar foto
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
-            {formError && (
-              <p className="mt-4 rounded-xl bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-700">
-                {formError}
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
+              <p className="text-xs text-mute">
+                Publicamos reseñas auténticas tanto positivas como críticas constructivas.
               </p>
-            )}
-
-            <div className="mt-6 flex flex-col items-center justify-between gap-4 border-t border-line pt-6 sm:flex-row">
-              <div className="flex items-center gap-2 text-xs text-mute">
-                <VerifiedBadgeIcon size={16} className="text-[#16a34a]" />
-                <span>
-                  Tu reseña llevará el sello oficial de <strong>Compra Verificada Quavite</strong>
-                </span>
-              </div>
-              <button type="submit" className="btn btn-primary w-full sm:w-auto">
-                <span>Publicar Reseña y Obtener 10% OFF</span>
-                <ArrowRight size={15} />
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn bg-[#047857] text-white hover:bg-[#065f46] disabled:opacity-50"
+              >
+                {submitting ? "Enviando reseña…" : "Publicar reseña"}
               </button>
             </div>
           </form>
         )}
 
-        {/* Galería Horizontal de Fotos Reales de Clientes */}
-        <div className="mt-8 rounded-3xl border border-line bg-bone p-5 shadow-xs sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CameraIcon size={16} className="text-sage-deep" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-ink sm:text-sm">
-                Fotos Reales de Clientes Quavite ({reviews.filter((r) => Boolean(r.photoUrl)).length})
-              </h3>
-            </div>
-            <span className="text-xs text-mute">
-              Haz clic en cualquier foto para ampliar la instalación real
-            </span>
-          </div>
-
-          <div className="no-scrollbar mt-4 flex items-center gap-3 overflow-x-auto pb-1">
-            {reviews
-              .filter((r) => Boolean(r.photoUrl))
-              .map((r) => (
-                <button
-                  key={`thumb-${r.id}`}
-                  type="button"
-                  onClick={() => setLightboxReview(r)}
-                  className="group relative h-28 w-24 shrink-0 overflow-hidden rounded-2xl border border-line bg-bone-2 text-left transition-all duration-300 hover:-translate-y-0.5 hover:border-sage-deep hover:shadow-md sm:h-32 sm:w-28"
-                >
-                  {r.photoUrl && r.photoUrl.startsWith("data:") ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={r.photoUrl}
-                      alt={r.photoCaption ?? r.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
-                  ) : (
-                    r.photoUrl && (
-                      <Image
-                        src={resolveReviewPhotoUrl(r.photoUrl)}
-                        alt={r.photoCaption ?? r.title}
-                        fill
-                        loading="lazy"
-                        decoding="async"
-                        sizes="120px"
-                        className="object-cover transition-transform duration-500 group-hover:scale-105"
-                      />
-                    )
-                  )}
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-char/85 via-char/15 to-transparent" />
-                  <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-1">
-                    <span className="truncate text-[10px] font-semibold text-white">
-                      {r.author.split(" ")[0]}
-                    </span>
-                    <span className="grid size-4 shrink-0 place-items-center rounded-full bg-[#16a34a] text-white">
-                      <CheckIcon size={9} />
-                    </span>
-                  </div>
-                </button>
-              ))}
-          </div>
-        </div>
-
-        {/* Filtros por Producto */}
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
-          <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto py-1 md:w-auto">
-            {[
-              { id: "all", label: `Destacadas y Todas (${reviews.length})` },
-              {
-                id: "photos",
-                label: `Con Fotos Reales (${reviews.filter((r) => Boolean(r.photoUrl)).length})`,
-              },
-              { id: "quavite-chrome-pro", label: "Quavite Chrome Pro" },
-              { id: "quavite-titanium-matte", label: "Quavite Titanium Matte" },
-              { id: "cartucho-aragon-multietapa", label: "Cartucho Aragon 5 Etapas" },
-            ].map((tab) => {
-              const active = activeFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveFilter(tab.id as ReviewProductHandle | "all" | "photos");
-                    setVisibleCount(6);
-                  }}
-                  className={cn(
-                    "shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-all",
-                    active
-                      ? "border-ink bg-ink text-bone shadow-sm"
-                      : "border-line bg-bone text-ink/75 hover:border-ink/40 hover:text-ink",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-xs font-medium text-mute">
-            Mostrando <strong className="text-ink">{displayedReviews.length}</strong> de{" "}
-            <strong className="text-ink">{filteredReviews.length}</strong> reseñas verificadas
-          </p>
-        </div>
-
-        {/* Grid de Reseñas Reales (Muestra inicialmente solo las 6 con foto para no generar ruido visual) */}
-        <div className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {displayedReviews.map((review) => {
-            const hasVoted = Boolean(votedIds[review.id]);
-            return (
-              <article
-                key={review.id}
-                className="flex flex-col justify-between rounded-3xl border border-line bg-bone p-6 shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md"
-              >
-                <div>
-                  {/* Cabecera del comprador */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="relative grid size-11 shrink-0 place-items-center rounded-full bg-sage-deep font-[family-name:var(--font-display)] text-sm font-bold text-white">
-                        {review.initials}
-                        <span
-                          title="Compra Verificada"
-                          className="absolute -bottom-0.5 -right-0.5 grid size-4 place-items-center rounded-full bg-[#16a34a] text-white ring-2 ring-bone"
-                        >
-                          <CheckIcon size={10} />
-                        </span>
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-sm font-semibold text-ink">{review.author}</h3>
-                        </div>
-                        <p className="text-xs text-mute">{review.city}</p>
-                      </div>
-                    </div>
-
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#16a34a]/30 bg-[#16a34a]/10 px-2.5 py-1 text-[11px] font-semibold text-[#15803d]">
-                      <VerifiedBadgeIcon size={13} />
-                      <span>Compra Verificada</span>
-                    </span>
-                  </div>
-
-                  {/* Estrellas + Etiqueta de Marketing */}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 text-[#EAB308]">
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <StarIcon key={s} size={15} filled={s <= review.rating} />
-                      ))}
-                      <span className="ml-1.5 text-xs font-bold text-ink">
-                        {review.rating}.0
-                      </span>
-                    </div>
-                    <span className="rounded-full bg-bone-2 px-2.5 py-0.5 text-[11px] font-medium text-sage-deep">
-                      {review.highlightTag}
-                    </span>
-                  </div>
-
-                  {/* Ficha del Hogar y Producto Comprado */}
-                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-bone-2/60 px-3.5 py-2 text-xs">
-                    <span className="font-medium text-ink">
-                      💧 <strong>{review.householdType}</strong> · {review.waterUsage} ({review.installTime})
-                    </span>
-                    <Link
-                      href={`/products/${review.productHandle}`}
-                      className="font-semibold text-sage-deep hover:underline"
-                    >
-                      {review.productTitle} · {review.variantTitle}
-                    </Link>
-                  </div>
-
-                  {/* Foto Real del Cliente en la Reseña */}
-                  {review.photoUrl && (
+        {/* Controles de Filtro por Línea de Negocio, Categoría y Producto (cuando no estamos aislados a 1 solo producto) */}
+        {!strictProductIsolation && (
+          <div className="mt-8 space-y-4 rounded-2xl border border-line bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: "ALL", label: "Todas las líneas" },
+                    { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Productos ecológicos y bolsas" },
+                    { id: "WATER_FILTERS", label: "💧 Filtros de agua y cartuchos" },
+                  ] as const
+                ).map((tab) => {
+                  const active = selectedBusinessLine === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      onClick={() => setLightboxReview(review)}
-                      className="group/photo mt-4 block w-full overflow-hidden rounded-2xl border border-line bg-bone-2 text-left transition-all hover:border-sage-deep/60"
-                    >
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-char/5">
-                        {review.photoUrl.startsWith("data:") ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={review.photoUrl}
-                            alt={review.photoCaption ?? review.title}
-                            loading="lazy"
-                            decoding="async"
-                            className="size-full object-cover object-center transition-transform duration-500 group-hover/photo:scale-105"
-                          />
-                        ) : (
-                          <Image
-                            src={resolveReviewPhotoUrl(review.photoUrl)}
-                            alt={review.photoCaption ?? review.title}
-                            fill
-                            loading="lazy"
-                            decoding="async"
-                            sizes="(min-width: 1024px) 28vw, (min-width: 768px) 45vw, 92vw"
-                            className="object-cover object-center transition-transform duration-500 group-hover/photo:scale-105"
-                          />
-                        )}
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-char/65 to-transparent" />
-                        <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-char/75 px-2.5 py-1 text-[10px] font-semibold text-bone backdrop-blur-md">
-                          <VerifiedBadgeIcon size={11} />
-                          <span>Foto Real Verificada</span>
-                        </span>
-                        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-char/75 px-2.5 py-1 text-[10px] font-semibold text-bone backdrop-blur-md transition-colors group-hover/photo:bg-sage-deep">
-                          <CameraIcon size={11} />
-                          <span>Ampliar Foto Real</span>
-                        </span>
-                      </div>
-                      {review.photoCaption && (
-                        <p className="px-3.5 py-2.5 text-[11px] font-medium text-mute">
-                          📸 {review.photoCaption}
-                        </p>
+                      onClick={() => {
+                        setSelectedBusinessLine(tab.id);
+                        setSelectedCategory("ALL");
+                        setSelectedProductHandle("all");
+                      }}
+                      className={cn(
+                        "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                        active
+                          ? "border-[#047857] bg-[#047857] text-white"
+                          : "border-line bg-bone/60 text-ink hover:border-[#047857]/40",
                       )}
+                    >
+                      {tab.label}
                     </button>
-                  )}
+                  );
+                })}
+              </div>
 
-                  {/* Título y Texto de la Reseña (Compacto en móvil sin muros de texto) */}
-                  <h4 className="mt-4 line-clamp-2 font-[family-name:var(--font-display)] text-base font-semibold leading-snug text-ink">
-                    “{review.title}”
-                  </h4>
-                  <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-ink/80 md:line-clamp-4">
-                    {review.comment}
-                  </p>
+              {/* Filtro por Producto y Categoría */}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filtrar reseñas por categoría"
+                  value={selectedCategory}
+                  onChange={(e) => {
+                    setSelectedCategory(e.target.value);
+                    setSelectedProductHandle("all");
+                  }}
+                  className="h-9 rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
+                >
+                  <option value="ALL">Todas las categorías</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
 
-                  {/* Chips de beneficios confirmados */}
-                  <div className="mt-4 flex flex-wrap gap-1.5">
-                    {review.benefits.map((b) => (
-                      <span
-                        key={b}
-                        className="inline-flex items-center gap-1 rounded-full bg-sage/12 px-2.5 py-1 text-[11px] font-medium text-sage-deep"
-                      >
-                        <CheckIcon size={11} />
-                        <span>{b}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
+                <select
+                  aria-label="Filtrar reseñas por producto"
+                  value={selectedProductHandle}
+                  onChange={(e) => setSelectedProductHandle(e.target.value)}
+                  className="h-9 max-w-[260px] rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
+                >
+                  <option value="all">Todos los productos</option>
+                  {availableProductsForFilter.map((p) => (
+                    <option key={p.handle} value={p.handle}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
 
-                {/* Pie de tarjeta: Número de pedido verificado + Botón Útil */}
-                <div className="mt-5 flex items-center justify-between border-t border-line pt-3.5 text-xs text-mute">
-                  <div>
-                    <span className="font-mono text-[11px] text-ink/70">{review.orderCode}</span>
-                    <span className="mx-1.5">·</span>
-                    <span>{review.dateLabel}</span>
-                  </div>
-
+                {starFilter !== null && (
                   <button
                     type="button"
-                    onClick={() => handleVoteHelpful(review.id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                      hasVoted
-                        ? "border-sage-deep bg-sage/15 text-sage-deep"
-                        : "border-line bg-bone-2/60 text-mute hover:border-ink/30 hover:text-ink",
-                    )}
+                    onClick={() => setStarFilter(null)}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900"
                   >
-                    <ThumbUpIcon size={13} />
-                    <span>{hasVoted ? "Útil" : "¿Útil?"} ({review.helpfulCount})</span>
+                    <span>{starFilter} ★</span>
+                    <CloseIcon size={12} />
                   </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-
-        {/* Control limpio de paginación para mantener solo las 6 reseñas con foto visibles inicialmente sin ruido visual */}
-        {(filteredReviews.length > 6 || visibleCount > 6) && (
-          <div className="mt-10 flex flex-col items-center justify-center gap-3 rounded-3xl border border-line bg-bone p-5 text-center sm:flex-row sm:justify-between sm:px-7">
-            <div className="text-left">
-              <p className="text-xs font-semibold text-ink sm:text-sm">
-                {visibleCount <= 6
-                  ? "Vista limpia activa: mostrando las 6 reseñas destacadas con evidencia fotográfica real."
-                  : `Viendo ${displayedReviews.length} de ${filteredReviews.length} reseñas verificadas de clientes en Colombia.`}
-              </p>
-              <p className="mt-0.5 text-xs text-mute">
-                Hay {filteredReviews.length - displayedReviews.length > 0 ? `${filteredReviews.length - displayedReviews.length} opiniones verificadas adicionales disponibles` : "todas las opiniones cargadas en pantalla"}.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              {visibleCount < filteredReviews.length && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setVisibleCount((prev) => Math.min(filteredReviews.length, prev + 6))
-                  }
-                  className="btn btn-ghost text-xs font-semibold"
-                >
-                  <span>
-                    Ver 6 opiniones más ({filteredReviews.length - displayedReviews.length} restantes)
-                  </span>
-                </button>
-              )}
-
-              {visibleCount > 6 && (
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount(6)}
-                  className="btn btn-primary text-xs font-semibold"
-                >
-                  <span>Mostrar solo las 6 con foto</span>
-                </button>
-              )}
+                )}
+              </div>
             </div>
           </div>
         )}
-      </div>
 
-      {/* Modal Lightbox para ver Foto Real del Cliente en resolución completa */}
-      {lightboxReview && lightboxReview.photoUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Foto de reseña verificada de ${lightboxReview.author}`}
-          onClick={() => setLightboxReview(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-char/85 p-4 backdrop-blur-md sm:p-6"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative grid max-h-[90vh] w-full max-w-4xl overflow-hidden rounded-3xl border border-white/15 bg-bone text-ink shadow-2xl md:grid-cols-12"
-          >
-            <button
-              type="button"
-              onClick={() => setLightboxReview(null)}
-              aria-label="Cerrar vista ampliada"
-              className="absolute right-4 top-4 z-20 grid size-10 place-items-center rounded-full bg-char/80 text-bone backdrop-blur-md transition-colors hover:bg-char"
-            >
-              <CloseIcon size={18} />
-            </button>
-
-            <div className="relative min-h-[340px] bg-char sm:min-h-[460px] md:col-span-7 md:min-h-[540px]">
-              {lightboxReview.photoUrl.startsWith("data:") ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={lightboxReview.photoUrl}
-                  alt={lightboxReview.photoCaption ?? lightboxReview.title}
-                  className="size-full object-contain"
-                />
-              ) : (
-                <Image
-                  src={resolveReviewPhotoUrl(lightboxReview.photoUrl)}
-                  alt={lightboxReview.photoCaption ?? lightboxReview.title}
-                  fill
-                  sizes="(min-width: 768px) 55vw, 95vw"
-                  className="object-contain"
-                />
-              )}
+        {/* Listado de Tarjetas de Reseñas o Estado Vacío Invitador */}
+        <div className="mt-8">
+          {!loaded && isPending ? (
+            <div className="rounded-3xl border border-line bg-white p-12 text-center text-sm text-mute">
+              Cargando reseñas de clientes…
             </div>
-
-            <div className="flex flex-col justify-between overflow-y-auto p-6 sm:p-8 md:col-span-5">
-              <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#16a34a]/30 bg-[#16a34a]/10 px-3 py-1 text-xs font-semibold text-[#15803d]">
-                  <VerifiedBadgeIcon size={14} />
-                  <span>Compra Verificada · {lightboxReview.orderCode}</span>
-                </div>
-
-                <div className="mt-4 flex items-center gap-3">
-                  <div className="grid size-11 shrink-0 place-items-center rounded-full bg-sage-deep font-[family-name:var(--font-display)] text-sm font-bold text-white">
-                    {lightboxReview.initials}
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-ink">{lightboxReview.author}</p>
-                    <p className="text-xs text-mute">
-                      {lightboxReview.city} · {lightboxReview.householdType}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center gap-1 text-[#EAB308]">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <StarIcon key={s} size={16} filled={s <= lightboxReview.rating} />
-                  ))}
-                  <span className="ml-1.5 text-xs font-bold text-ink">
-                    {lightboxReview.rating}.0 / 5.0
-                  </span>
-                </div>
-
-                <h3 className="mt-3 font-[family-name:var(--font-display)] text-lg font-semibold leading-snug text-ink">
-                  “{lightboxReview.title}”
-                </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-ink/80">
-                  {lightboxReview.comment}
-                </p>
-
-                {lightboxReview.photoCaption && (
-                  <p className="mt-4 rounded-xl bg-bone-2 p-3 text-xs text-mute">
-                    📸 {lightboxReview.photoCaption}
-                  </p>
-                )}
+          ) : filteredReviews.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-emerald-800/25 bg-white p-10 text-center sm:p-14">
+              <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-emerald-50 text-[#047857]">
+                <VerifiedBadgeIcon size={28} />
               </div>
-
-              <div className="mt-6 border-t border-line pt-4">
-                <Link
-                  href={`/products/${lightboxReview.productHandle}`}
-                  onClick={() => setLightboxReview(null)}
-                  className="btn btn-primary w-full justify-between"
+              <h3 className="display-s mt-4 text-ink">
+                {strictProductIsolation && productTitleContext
+                  ? `Sé el primero en reseñar ${productTitleContext}`
+                  : "Aún no hay reseñas publicadas para este filtro"}
+              </h3>
+              <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-mute">
+                En VIDECOL nunca publicamos testimonios inventados ni calificaciones artificiales. Todas las reseñas provienen de clientes reales tras recibir sus pedidos de filtros de agua, bolsas biodegradables o empaques compostables.
+              </p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(true)}
+                  className="btn bg-[#047857] text-white hover:bg-[#065f46]"
                 >
-                  <span>Ver {lightboxReview.productTitle}</span>
-                  <ArrowRight size={15} />
-                </Link>
+                  Escribir una reseña ahora
+                </button>
+                {(selectedBusinessLine !== "ALL" ||
+                  selectedCategory !== "ALL" ||
+                  selectedProductHandle !== "all" ||
+                  starFilter !== null) &&
+                  !strictProductIsolation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBusinessLine("ALL");
+                        setSelectedCategory("ALL");
+                        setSelectedProductHandle("all");
+                        setStarFilter(null);
+                      }}
+                      className="btn btn-ghost"
+                    >
+                      Ver todas las líneas
+                    </button>
+                  )}
               </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {filteredReviews.slice(0, visibleCount).map((rev) => {
+                  const isEco = rev.businessLine === "ECOLOGICAL_PRODUCTS";
+                  return (
+                    <article
+                      key={rev.id}
+                      className="flex flex-col justify-between rounded-2xl border border-line bg-white p-5 shadow-2xs transition-shadow hover:shadow-md sm:p-6"
+                    >
+                      <div>
+                        {/* Cabecera: Estrellas, Fecha y Línea de Negocio */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-0.5 text-[#EAB308]">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <StarIcon key={n} size={15} filled={n <= rev.rating} />
+                            ))}
+                          </div>
+                          <time
+                            dateTime={rev.createdAt}
+                            className="text-[11px] font-medium text-mute"
+                          >
+                            {formatReviewDate(rev.createdAt)}
+                          </time>
+                        </div>
+
+                        {/* Producto reseñado y categoría */}
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                              isEco
+                                ? "bg-emerald-100 text-emerald-900"
+                                : "bg-sky-100 text-sky-900",
+                            )}
+                          >
+                            <span>{isEco ? "🌱" : "💧"}</span>
+                            <span>
+                              {isEco ? "Productos ecológicos" : "Filtros de agua"}
+                            </span>
+                          </span>
+                          <span className="truncate rounded-full bg-bone px-2.5 py-0.5 text-[11px] font-medium text-ink">
+                            {rev.productTitle}
+                          </span>
+                        </div>
+
+                        {rev.variantTitle && (
+                          <p className="mt-1 text-[11px] text-mute">
+                            Presentación: {rev.variantTitle}
+                          </p>
+                        )}
+
+                        <h3 className="mt-3 text-base font-semibold leading-snug text-ink">
+                          {rev.title}
+                        </h3>
+                        <p className="mt-2 text-sm leading-relaxed text-mute">
+                          {rev.comment}
+                        </p>
+
+                        {rev.photoUrl && (
+                          <div className="relative mt-4 aspect-[16/10] w-full overflow-hidden rounded-xl border border-line bg-bone">
+                            <Image
+                              src={rev.photoUrl}
+                              alt={rev.photoCaption ?? rev.title}
+                              fill
+                              unoptimized={rev.photoUrl.startsWith("data:")}
+                              className="object-cover"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Pie de Tarjeta: Cliente, Ciudad y Compra Verificada Real */}
+                      <div className="mt-5 border-t border-line pt-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-900 text-xs font-bold text-white">
+                              {getInitials(rev.customerDisplayName)}
+                            </span>
+                            <div>
+                              <p className="text-xs font-semibold text-ink">
+                                {rev.customerDisplayName}
+                              </p>
+                              <p className="text-[11px] text-mute">{rev.city}</p>
+                            </div>
+                          </div>
+
+                          {rev.verifiedPurchase && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#047857]">
+                              <VerifiedBadgeIcon size={13} />
+                              <span>Compra verificada</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-3 flex items-center justify-between text-[11px] text-mute">
+                          <span>
+                            {rev.verifiedPurchase && rev.orderNumber
+                              ? `Pedido verificado #${rev.orderNumber}`
+                              : "Opinión de cliente"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleVoteHelpful(rev.id)}
+                            disabled={Boolean(votedIds[rev.id])}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 transition-colors",
+                              votedIds[rev.id]
+                                ? "border-emerald-700/30 bg-emerald-50 text-[#047857]"
+                                : "border-line hover:border-ink/40",
+                            )}
+                          >
+                            <ThumbUpIcon size={11} />
+                            <span>Útil ({rev.helpfulCount})</span>
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {filteredReviews.length > visibleCount && (
+                <div className="mt-8 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 6)}
+                    className="btn btn-ghost"
+                  >
+                    Mostrar más reseñas ({filteredReviews.length - visibleCount} restantes)
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 }

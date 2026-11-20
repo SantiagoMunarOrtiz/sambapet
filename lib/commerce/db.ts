@@ -48,6 +48,20 @@ class TransactionalCommerceDB {
             authorizedByEmail: null,
             authorizedAt: null,
           };
+          parsed.reviews = Array.isArray(parsed.reviews) ? parsed.reviews : [];
+          parsed.codSettings = parsed.codSettings ?? {
+            preferredCodCarrier: "COORDINADORA",
+            coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
+            automatedMessagingConfigured: Boolean(
+              process.env.WHATSAPP_CLOUD_API_TOKEN?.trim() || process.env.TWILIO_AUTH_TOKEN?.trim(),
+            ),
+            requireOrderConfirmationBeforeDispatch: true,
+            allowShippingPrepaymentOption: true,
+            allowFullCodWithoutAdvance: true,
+            defaultRequireShippingAdvanceForCod: false,
+            cancellationAndAdvanceRefundPolicy:
+              "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
+          };
 
           // Non-destructive migration for two business lines (WATER_FILTERS & ECOLOGICAL_PRODUCTS)
           const seedRef = createInitialSeedState();

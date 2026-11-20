@@ -7,6 +7,7 @@ import {
   adminAdjustInventoryAction,
   adminAppendTrackingEventAction,
   adminClearOperationalDataAction,
+  adminConfirmCodOrderAction,
   adminCreateDiscountAction,
   adminCreateProductAction,
   adminCreatePurchaseOrderAction,
@@ -18,8 +19,10 @@ import {
   adminDeleteOrderAction,
   adminDeleteProductAction,
   adminDeleteWarehouseAction,
+  adminImportReviewsAction,
   adminInspectReturnAction,
   adminMarkPaymentSettledInBankAction,
+  adminModerateReviewAction,
   adminProcessAbandonedCartsAction,
   adminReceivePurchaseOrderAction,
   adminReceiveTransferAction,
@@ -29,6 +32,8 @@ import {
   adminSaveWompiCredentialsAction,
   adminSetWompiLiveAuthorizationAction,
   adminSyncTransactionWithWompiApiAction,
+  adminUpdateCodDeliveryAndSettlementAction,
+  adminUpdateCodSettingsAction,
   adminUpdateLowStockThresholdAction,
   adminUpdateOrderFulfillmentAction,
   adminUpdateOrderStatusAction,
@@ -44,6 +49,8 @@ import type { WompiMerchantAccountInfo } from "@/lib/commerce/payments";
 import {
   BUSINESS_LINE_LABELS,
   type BusinessLine,
+  type CodCarrierSettlementStatus,
+  type CodDeliveryLifecycleStatus,
   type OrderFulfillmentLifecycleStatus,
   type ShipmentStatus,
   type UserRole,
@@ -59,6 +66,7 @@ export type AdminSection =
   | "warehouses"
   | "purchasing"
   | "customers"
+  | "reviews"
   | "shipping"
   | "returns"
   | "discounts"
@@ -77,6 +85,7 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; badgeKey?: string }> =
   { id: "warehouses", label: "Bodegas y Traslados" },
   { id: "purchasing", label: "Compras y Proveedores" },
   { id: "customers", label: "Clientes y CRM" },
+  { id: "reviews", label: "Reseñas de Clientes" },
   { id: "shipping", label: "Envíos y Logística" },
   { id: "returns", label: "Devoluciones (RMA)" },
   { id: "discounts", label: "Descuentos" },
@@ -278,6 +287,20 @@ export function EnterpriseAdminClient({
   const custCompany = "";
   const [custCity, setCustCity] = useState("Bogotá D.C.");
   const custAddr = "";
+
+  // Authentic Review Import form state
+  const [revProductHandle, setRevProductHandle] = useState(
+    initialSnapshot.products[0]?.handle ?? "bolsas-biodegradables-compostables-fecula-maiz",
+  );
+  const [revVariantTitle, setRevVariantTitle] = useState("");
+  const [revCustomerName, setRevCustomerName] = useState("");
+  const [revCustomerEmail, setRevCustomerEmail] = useState("");
+  const [revCity, setRevCity] = useState("Bogotá D.C.");
+  const [revOrderNumber, setRevOrderNumber] = useState("");
+  const [revRating, setRevRating] = useState(5);
+  const [revTitle, setRevTitle] = useState("");
+  const [revComment, setRevComment] = useState("");
+  const [revPhotoUrl, setRevPhotoUrl] = useState("");
 
   const showToast = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -1107,6 +1130,60 @@ export function EnterpriseAdminClient({
                 </button>
               </div>
 
+              {/* Configuración Global de Contra Entrega (Coordinadora) y Controles de Pedidos Rechazados */}
+              <div className="rounded-2xl border border-emerald-700/25 bg-emerald-50/40 p-5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        🚚 Transportadora Preferida Contra Entrega: COORDINADORA
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                        {data.codSettings?.automatedMessagingConfigured
+                          ? "API Mensajería Automática Activa"
+                          : "Confirmación Manual Activa (Sin API de WhatsApp/SMS configurada)"}
+                      </span>
+                    </div>
+                    <h4 className="mt-2 text-sm font-bold text-slate-900">
+                      Controles Operativos para Reducción de Rechazos en Contra Entrega (COD)
+                    </h4>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Los pedidos 100% prepagados en línea tienen <strong>Envío Gratis ($0 COP)</strong> para el cliente (conservando el costo interno de transportadora). Los pedidos Contra Entrega requieren confirmación de dirección/teléfono y permiten la modalidad <em>&ldquo;Paga el envío ahora y los productos al recibir&rdquo;</em>.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-2xs">
+                      <input
+                        type="checkbox"
+                        checked={data.codSettings?.allowFullCodWithoutAdvance ?? true}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          startTransition(async () => {
+                            try {
+                              await adminUpdateCodSettingsAction({
+                                allowFullCodWithoutAdvance: nextVal,
+                              });
+                              await refreshSnapshot();
+                              showToast(
+                                "ok",
+                                nextVal
+                                  ? "Habilitado Pago Contra Entrega total sin anticipo de envío."
+                                  : "Ahora todos los pedidos Contra Entrega requieren pagar el envío por adelantado.",
+                              );
+                            } catch (err) {
+                              showToast("err", err instanceof Error ? err.message : "Error");
+                            }
+                          });
+                        }}
+                        className="size-4 accent-[#047857]"
+                      />
+                      <span>Permitir Contra Entrega total sin anticipo</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-4">
                 {data.orders
                   .filter(
@@ -1363,6 +1440,273 @@ export function EnterpriseAdminClient({
                             ))}
                           </ul>
                         </div>
+                      </div>
+
+                      {/* Panel de Controles Contra Entrega / Envío Gratis y Liquidación Coordinadora */}
+                      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-slate-800">
+                              Modalidad:{" "}
+                              {ord.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID"
+                                ? "📦 Contra Entrega con Envío Prepagado (Pago Parcial)"
+                                : ord.codControl?.codPaymentMode === "COD_FULL_ON_DELIVERY"
+                                  ? "📦 Contra Entrega Total al Recibir"
+                                  : "💳 Pago 100% Online Prepagado (Envío Gratis Cliente)"}
+                            </span>
+                            <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                              Envío Cliente: {ord.shippingCost === 0 ? "Envío gratis ($0)" : cop(ord.shippingCost)}
+                            </span>
+                            <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-slate-600">
+                              Costo Interno Transportadora: {cop(ord.internalCarrierCostCop ?? ord.shippingCost)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                            <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-900">
+                              Pagado Online: {cop(ord.paidAmountCop ?? (ord.paymentStatus === "paid" ? ord.total : 0))}
+                            </span>
+                            <span className="rounded bg-amber-100 px-2 py-0.5 font-bold text-amber-900">
+                              Saldo al Recibir: {cop(ord.remainingBalanceOnDeliveryCop ?? 0)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {ord.codControl && (
+                          <div className="mt-3 grid gap-3 lg:grid-cols-3">
+                            {/* A. Confirmación de Pedido y Teléfono/Dirección */}
+                            <div className="rounded-lg border border-slate-200 bg-white p-3">
+                              <p className="text-[11px] font-bold uppercase text-slate-500">
+                                A. Confirmación antes de Despacho
+                              </p>
+                              <p className="mt-1 font-semibold text-slate-900">
+                                Estado: {ord.codControl.confirmationStatus}
+                              </p>
+                              {ord.codControl.confirmedAt && (
+                                <p className="text-[11px] text-slate-500">
+                                  Confirmado: {new Date(ord.codControl.confirmedAt).toLocaleString("es-CO")} ({ord.codControl.confirmedBy})
+                                </p>
+                              )}
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        await adminConfirmCodOrderAction({
+                                          orderId: ord.id,
+                                          confirmationStatus: "CONFIRMED_MANUAL_ADMIN",
+                                          channel: "PHONE_CALL",
+                                          reviewNotes: "Dirección y celular verificados por operador",
+                                        });
+                                        await refreshSnapshot();
+                                        showToast("ok", `Pedido ${ord.orderNumber} confirmado para despacho.`);
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className="rounded bg-[#047857] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065f46]"
+                                >
+                                  ✓ Confirmar Dirección/Teléfono
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        await adminConfirmCodOrderAction({
+                                          orderId: ord.id,
+                                          confirmationStatus: "CONFIRMATION_REJECTED",
+                                          channel: "MANUAL_ADMIN",
+                                          reviewNotes: "No fue posible confirmar dirección/teléfono",
+                                        });
+                                        await refreshSnapshot();
+                                        showToast("ok", `Confirmación rechazada para ${ord.orderNumber}.`);
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  ✕ Rechazar
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* C. Historial de Entregas del Cliente & Puntaje Portal Coordinadora */}
+                            <div className="rounded-lg border border-slate-200 bg-white p-3">
+                              <p className="text-[11px] font-bold uppercase text-slate-500">
+                                B. Historial de Entregas del Cliente
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    ord.codControl.customerDeliveryHistory.classification === "HAS_REFUSALS"
+                                      ? "bg-red-100 text-red-800"
+                                      : ord.codControl.customerDeliveryHistory.classification === "KNOWN_GOOD"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-slate-200 text-slate-800"
+                                  }`}
+                                >
+                                  {ord.codControl.customerDeliveryHistory.classification === "UNKNOWN_HISTORY"
+                                    ? "Historial desconocido (Cliente nuevo)"
+                                    : ord.codControl.customerDeliveryHistory.classification === "HAS_REFUSALS"
+                                      ? "Alerta: Con rechazos previos"
+                                      : "Cliente con entregas exitosas"}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[11px] text-slate-600">
+                                Entregas previas: <strong>{ord.codControl.customerDeliveryHistory.previousDeliveredCount}</strong> · Rechazos:{" "}
+                                <strong className="text-red-700">{ord.codControl.customerDeliveryHistory.previousRefusedCount}</strong> · Incidencias:{" "}
+                                <strong>{ord.codControl.customerDeliveryHistory.unresolvedIssuesCount}</strong>
+                              </p>
+                              <div className="mt-2 flex items-center gap-1.5">
+                                <span className="text-[11px] text-slate-500">
+                                  Puntaje Portal Coordinadora:
+                                </span>
+                                {[95, 80, 50].map((score) => (
+                                  <button
+                                    key={score}
+                                    type="button"
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        try {
+                                          await adminConfirmCodOrderAction({
+                                            orderId: ord.id,
+                                            confirmationStatus:
+                                              ord.codControl?.confirmationStatus === "AWAITING_CONFIRMATION"
+                                                ? "CONFIRMED_MANUAL_ADMIN"
+                                                : (ord.codControl?.confirmationStatus as
+                                                    | "CONFIRMED_BY_CUSTOMER"
+                                                    | "CONFIRMED_MANUAL_ADMIN"
+                                                    | "CONFIRMATION_REJECTED"),
+                                            carrierPortalProbabilityScore: score,
+                                          });
+                                          await refreshSnapshot();
+                                          showToast("ok", `Puntaje Coordinadora (${score}%) registrado.`);
+                                        } catch (e) {
+                                          showToast("err", e instanceof Error ? e.message : "Error");
+                                        }
+                                      })
+                                    }
+                                    className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                                      ord.codControl?.customerDeliveryHistory.carrierPortalProbabilityScore === score
+                                        ? "border-[#047857] bg-[#047857] text-white"
+                                        : "border-slate-300 bg-slate-50 text-slate-700"
+                                    }`}
+                                  >
+                                    {score}%
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* D. Seguimiento de Entrega Fallida, Retorno y Liquidación de Transportadora */}
+                            <div className="rounded-lg border border-slate-200 bg-white p-3">
+                              <p className="text-[11px] font-bold uppercase text-slate-500">
+                                C. Estado Entrega COD & Liquidación
+                              </p>
+                              <p className="mt-1 text-[11px] text-slate-700">
+                                Entrega COD: <strong>{ord.codControl.codDeliveryStatus}</strong>
+                              </p>
+                              <p className="text-[11px] text-slate-700">
+                                Liquidación Transportadora: <strong>{ord.codControl.carrierSettlementStatus}</strong>
+                              </p>
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {(
+                                  [
+                                    { st: "READY_FOR_DISPATCH", lbl: "Listo Despacho" },
+                                    { st: "IN_TRANSIT", lbl: "En Tránsito" },
+                                    { st: "DELIVERY_ATTEMPT_FAILED", lbl: "Intento Fallido" },
+                                    { st: "RESCHEDULING_REQUESTED", lbl: "Reprogramar" },
+                                    { st: "REFUSED", lbl: "Rechazado" },
+                                    { st: "RETURNING_TO_SENDER", lbl: "En Retorno" },
+                                    { st: "RETURNED", lbl: "Devuelto (Inspeccionar)" },
+                                    { st: "COD_COLLECTION_CONFIRMED", lbl: "✓ Recaudado" },
+                                  ] as Array<{ st: CodDeliveryLifecycleStatus; lbl: string }>
+                                ).map((btn) => (
+                                  <button
+                                    key={btn.st}
+                                    type="button"
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        try {
+                                          await adminUpdateCodDeliveryAndSettlementAction({
+                                            orderId: ord.id,
+                                            codDeliveryStatus: btn.st,
+                                            restockReturnedGoods: btn.st === "RETURNED",
+                                            inspectionCondition: "SEALED_NEW",
+                                            returnCarrierCostCop:
+                                              btn.st === "REFUSED" ||
+                                              btn.st === "RETURNING_TO_SENDER" ||
+                                              btn.st === "RETURNED"
+                                                ? ord.internalCarrierCostCop ?? ord.shippingCost
+                                                : undefined,
+                                          });
+                                          await refreshSnapshot();
+                                          showToast("ok", `Estado COD actualizado a ${btn.st}.`);
+                                        } catch (e) {
+                                          showToast("err", e instanceof Error ? e.message : "Error");
+                                        }
+                                      })
+                                    }
+                                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                      ord.codControl?.codDeliveryStatus === btn.st
+                                        ? "border-slate-900 bg-slate-900 text-white"
+                                        : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                                    }`}
+                                  >
+                                    {btn.lbl}
+                                  </button>
+                                ))}
+                              </div>
+
+                              <div className="mt-2 flex flex-wrap gap-1 border-t border-slate-100 pt-2">
+                                {(
+                                  [
+                                    {
+                                      st: "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING",
+                                      lbl: "Recaudado · Pend. Giro",
+                                    },
+                                    {
+                                      st: "SETTLEMENT_RECEIVED_BY_MERCHANT",
+                                      lbl: "✓ Liquidación Recibida en Banco",
+                                    },
+                                  ] as Array<{ st: CodCarrierSettlementStatus; lbl: string }>
+                                ).map((sBtn) => (
+                                  <button
+                                    key={sBtn.st}
+                                    type="button"
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        try {
+                                          await adminUpdateCodDeliveryAndSettlementAction({
+                                            orderId: ord.id,
+                                            codDeliveryStatus:
+                                              ord.codControl?.codDeliveryStatus ?? "COD_COLLECTION_CONFIRMED",
+                                            carrierSettlementStatus: sBtn.st,
+                                          });
+                                          await refreshSnapshot();
+                                          showToast("ok", `Liquidación transportadora actualizada.`);
+                                        } catch (e) {
+                                          showToast("err", e instanceof Error ? e.message : "Error");
+                                        }
+                                      })
+                                    }
+                                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                      ord.codControl?.carrierSettlementStatus === sBtn.st
+                                        ? "border-[#047857] bg-[#047857] text-white"
+                                        : "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                    }`}
+                                  >
+                                    {sBtn.lbl}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -4676,6 +5020,355 @@ export function EnterpriseAdminClient({
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================================================================
+              11B. MODERACIÓN E IMPORTACIÓN DE RESEÑAS AUTÉNTICAS DE CLIENTES
+             ================================================================ */}
+          {section === "reviews" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Moderación e Importación de Reseñas Auténticas (Filtros de Agua y Productos Ecológicos)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      La insignia <strong>Compra verificada</strong> solo se otorga cuando existe una orden real pagada o entregada en el sistema. Tanto las reseñas positivas (4–5★) como las críticas legítimas (1–3★) son elegibles para publicación.
+                    </p>
+                  </div>
+                  <Link
+                    href="/resenas"
+                    target="_blank"
+                    className="rounded-lg bg-[#047857] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#065f46]"
+                  >
+                    Ver Página Pública /resenas ↗
+                  </Link>
+                </div>
+
+                {/* Formulario para Registrar / Importar Reseña Auténtica Suministrada por el Comercio */}
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <p className="text-xs font-bold text-slate-800">
+                    + Importar Reseña Auténtica de Cliente Real
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Producto Reseñado *
+                      </label>
+                      <select
+                        value={revProductHandle}
+                        onChange={(e) => setRevProductHandle(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.handle}>
+                            [
+                            {p.businessLine === "ECOLOGICAL_PRODUCTS"
+                              ? "🌱 Ecológicos"
+                              : "💧 Filtros"}
+                            ] {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Presentación / Pack
+                      </label>
+                      <input
+                        value={revVariantTitle}
+                        onChange={(e) => setRevVariantTitle(e.target.value)}
+                        placeholder="Ej. Pack x 50 Rollos"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Calificación (1 a 5 ★)
+                      </label>
+                      <select
+                        value={revRating}
+                        onChange={(e) => setRevRating(Number(e.target.value))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        {[5, 4, 3, 2, 1].map((s) => (
+                          <option key={s} value={s}>
+                            {s} Estrellas ({s} ★)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Nombre Cliente *
+                      </label>
+                      <input
+                        value={revCustomerName}
+                        onChange={(e) => setRevCustomerName(e.target.value)}
+                        placeholder="Ej. Marcela Restrepo"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Correo Cliente
+                      </label>
+                      <input
+                        value={revCustomerEmail}
+                        onChange={(e) => setRevCustomerEmail(e.target.value)}
+                        placeholder="cliente@correo.com"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Ciudad
+                      </label>
+                      <input
+                        value={revCity}
+                        onChange={(e) => setRevCity(e.target.value)}
+                        placeholder="Ej. Medellín"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        N° Orden (Para Compra Verificada)
+                      </label>
+                      <input
+                        value={revOrderNumber}
+                        onChange={(e) => setRevOrderNumber(e.target.value)}
+                        placeholder="Ej. ORD-2026-1001"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Título de la Reseña *
+                      </label>
+                      <input
+                        value={revTitle}
+                        onChange={(e) => setRevTitle(e.target.value)}
+                        placeholder="Ej. Bolsas resistentes y compostables"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        URL de Foto Real (Opcional)
+                      </label>
+                      <input
+                        value={revPhotoUrl}
+                        onChange={(e) => setRevPhotoUrl(e.target.value)}
+                        placeholder="/images/resenas/foto1-resena.jpeg"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Texto de la Reseña *
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={revComment}
+                        onChange={(e) => setRevComment(e.target.value)}
+                        placeholder="Comentario real del comprador sobre el producto..."
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            if (!revCustomerName.trim() || !revTitle.trim() || !revComment.trim()) {
+                              showToast("err", "Completa nombre del cliente, título y comentario.");
+                              return;
+                            }
+                            const imported = await adminImportReviewsAction({
+                              reviews: [
+                                {
+                                  productIdOrHandle: revProductHandle,
+                                  variantTitle: revVariantTitle.trim() || undefined,
+                                  customerDisplayName: revCustomerName.trim(),
+                                  customerEmail: revCustomerEmail.trim() || undefined,
+                                  city: revCity.trim() || "Colombia",
+                                  orderNumber: revOrderNumber.trim() || undefined,
+                                  rating: revRating,
+                                  title: revTitle.trim(),
+                                  comment: revComment.trim(),
+                                  photoUrl: revPhotoUrl.trim() || null,
+                                },
+                              ],
+                            });
+                            await refreshSnapshot();
+                            setRevCustomerName("");
+                            setRevTitle("");
+                            setRevComment("");
+                            setRevOrderNumber("");
+                            setRevPhotoUrl("");
+                            showToast(
+                              "ok",
+                              `Reseña importada y publicada (${
+                                imported[0]?.verifiedPurchase
+                                  ? "Compra verificada contra orden real"
+                                  : "Sin orden verificada asociada"
+                              }).`,
+                            );
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065f46]"
+                    >
+                      + Importar y Publicar Reseña
+                    </button>
+                  </div>
+                </div>
+
+                {/* Tabla de Moderación de Reseñas */}
+                <div className="mt-6">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Reseñas Registradas ({(data.reviews ?? []).length})
+                  </h4>
+                  {(data.reviews ?? []).length === 0 ? (
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                      No hay reseñas registradas aún. Las reseñas enviadas por clientes reales o importadas arriba aparecerán aquí para moderación.
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      {(data.reviews ?? []).map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-xs"
+                        >
+                          <div className="max-w-2xl space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-amber-600">
+                                {"★".repeat(rev.rating)} ({rev.rating}/5)
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  rev.businessLine === "ECOLOGICAL_PRODUCTS"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-sky-100 text-sky-900"
+                                }`}
+                              >
+                                {BUSINESS_LINE_LABELS[rev.businessLine]}
+                              </span>
+                              <span className="font-semibold text-slate-900">
+                                {rev.productTitle}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  rev.status === "PUBLISHED"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : rev.status === "REJECTED"
+                                      ? "bg-red-100 text-red-800"
+                                      : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {rev.status}
+                              </span>
+                              {rev.verifiedPurchase ? (
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                                  ✓ Compra verificada ({rev.orderNumber})
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600">
+                                  Sin orden verificada
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-bold text-slate-900">{rev.title}</p>
+                            <p className="text-slate-600">{rev.comment}</p>
+                            <p className="text-[11px] text-slate-400">
+                              Por <strong>{rev.customerDisplayName}</strong> ({rev.customerEmail} · {rev.city}) ·{" "}
+                              {new Date(rev.createdAt).toLocaleString("es-CO")}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {rev.status !== "PUBLISHED" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      await adminModerateReviewAction({
+                                        reviewId: rev.id,
+                                        action: "PUBLISHED",
+                                      });
+                                      await refreshSnapshot();
+                                      showToast("ok", "Reseña publicada.");
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
+                                }
+                                className="rounded bg-[#047857] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#065f46]"
+                              >
+                                Publicar
+                              </button>
+                            )}
+                            {rev.status !== "REJECTED" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      await adminModerateReviewAction({
+                                        reviewId: rev.id,
+                                        action: "REJECTED",
+                                      });
+                                      await refreshSnapshot();
+                                      showToast("ok", "Reseña rechazada.");
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
+                                }
+                                className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900"
+                              >
+                                Ocultar / Rechazar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                startTransition(async () => {
+                                  try {
+                                    await adminModerateReviewAction({
+                                      reviewId: rev.id,
+                                      action: "DELETE",
+                                    });
+                                    await refreshSnapshot();
+                                    showToast("ok", "Reseña eliminada.");
+                                  } catch (e) {
+                                    showToast("err", e instanceof Error ? e.message : "Error");
+                                  }
+                                })
+                              }
+                              className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

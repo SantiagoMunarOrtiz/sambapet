@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import {
   submitB2BInquiryAction,
@@ -7,14 +9,8 @@ import {
   type B2BFormPayload,
 } from "@/app/actions/contact";
 import { ArrowRight, CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
-import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
+import { site } from "@/lib/utils/site";
 
-/**
- * Variables de configuración para el Formulario de Proveedores / Mayoristas / B2B:
- * - NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY (ej: Web3Forms https://api.web3forms.com/submit)
- * - NEXT_PUBLIC_FORMSPREE_ENDPOINT (ej: Formspree https://formspree.io/f/xxxxxx)
- * - NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT (Endpoint personalizado o FormSubmit a munarsantiago1@gmail.com)
- */
 const SUPPLIER_WEB3FORMS_KEY = process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ?? "";
 const SUPPLIER_FORMSPREE_URL = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ?? "";
 const SUPPLIER_CUSTOM_ENDPOINT =
@@ -26,81 +22,75 @@ const INITIAL_FORM: B2BFormPayload = {
   company: "",
   email: "",
   country: "",
-  productType: "",
-  volume: "",
+  productType: "Distribución de Productos Ecológicos y Bolsas Compostables VIDECOL",
+  volume: "100 – 500 Unidades o Paquetes / Mes",
   message: "",
 };
 
-const PRODUCT_TYPES = [
-  "Purificadores de Grifo Quavite Chrome Pro / Titanium Matte (Mayorista)",
-  "Suministro Corporativo de Cartuchos Aragon 5 Etapas",
-  "Soluciones para Restaurantes, Cafés y Hoteles (HORECA)",
-  "Dotación para Proyectos Inmobiliarios y Constructoras",
-  "Distribución Autorizada / Alianza Comercial",
+const DISTRIBUTOR_LINES = [
+  "Distribución de Productos Ecológicos y Bolsas Compostables VIDECOL",
+  "Distribución de Filtros de Agua y Cartuchos Geyser Aragon",
+  "Portafolio Completo VIDECOL (Filtros de Agua + Productos Ecológicos)",
+  "Alianza para Restaurantes, Cafés, Hoteles y Supermercados (HORECA)",
+  "Comercializadora Regional / Punto de Venta Autorizado",
 ];
 
 const VOLUME_OPTIONS = [
-  "Dotación de Oficina / Piloto (10 – 25 Unidades)",
-  "25 – 100 Sistemas o Cartuchos / Mes",
-  "100 – 500 Unidades / Mes",
-  "500+ Unidades / Proyecto Institucional",
-  "Requerimiento Corporativo a Medida",
+  "Kit Inicial de Distribuidor (25 – 100 Unidades / Paquetes)",
+  "100 – 500 Unidades o Paquetes / Mes",
+  "500 – 2.000 Unidades o Cajas Mayoristas / Mes",
+  "2.000+ Unidades / Distribución Regional Exclusiva",
 ];
 
-/**
- * Sección 06 — Proyectos B2B, HORECA y Distribuidores Mayoristas de Quavite.
- */
-export function B2BSection() {
-  const sectionRef = useRef<HTMLElement>(null);
-  const formInputRef = useRef<HTMLInputElement>(null);
+const DISTRIBUTOR_TIERS = [
+  {
+    badge: "Nivel 01 · Punto de Venta & Eco-Market",
+    title: "Aliado Comercial",
+    highlight: "Pedido mínimo flexible",
+    description:
+      "Ideal para tiendas ecológicas, mercados saludables, ferreterías especializadas y emprendedores en cualquier ciudad de Colombia.",
+    perks: [
+      "Precios mayoristas por caja y pack desde la primera orden",
+      "Catálogo digital y fichas técnicas certificadas",
+      "Despacho en 24–72h desde Bogotá y Medellín",
+    ],
+  },
+  {
+    badge: "Nivel 02 · HORECA & Supermercados",
+    title: "Distribuidor Autorizado",
+    highlight: "Escala mayorista preferencial",
+    description:
+      "Diseñado para comercializadoras de empaques, cadenas gastronómicas, hoteles y distribuidores de soluciones de agua purificada.",
+    perks: [
+      "Lista de precios escalonada con margen preferencial",
+      "Certificados ASTM D6400, EN 13432, BPI y Geyser Aragon",
+      "Asesor comercial dedicado y reposición programada",
+    ],
+  },
+  {
+    badge: "Nivel 03 · Cobertura Departamental",
+    title: "Mayorista Regional",
+    highlight: "Volumen institucional",
+    description:
+      "Para operadores logísticos y distribuidores regionales que abastecen comercios, clínicas, colegios e industria.",
+    perks: [
+      "Condiciones comerciales corporativas y facturación DIAN",
+      "Prioridad de stock en bodegas principales VIDECOL",
+      "Acompañamiento técnico y material promocional de marca",
+    ],
+  },
+];
 
+export function B2BSection({ standalonePage = false }: { standalonePage?: boolean }) {
+  const formInputRef = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<B2BFormPayload>(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<B2BActionResult | null>(null);
 
-  useGSAP(
-    () => {
-      if (prefersReducedMotion()) return;
-      const q = gsap.utils.selector(sectionRef);
-
-      gsap.fromTo(
-        q("[data-b2b-heading]"),
-        { yPercent: 108, opacity: 0 },
-        {
-          yPercent: 0,
-          opacity: 1,
-          duration: 0.95,
-          stagger: 0.09,
-          ease: EASE.expo,
-          scrollTrigger: {
-            trigger: sectionRef.current,
-            start: "top 78%",
-            once: true,
-          },
-        },
-      );
-
-      gsap.fromTo(
-        q("[data-b2b-reveal]"),
-        { opacity: 0, y: 28 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.85,
-          stagger: 0.1,
-          ease: EASE.out,
-          scrollTrigger: {
-            trigger: sectionRef.current,
-            start: "top 72%",
-            once: true,
-          },
-        },
-      );
-    },
-    { scope: sectionRef },
-  );
-
-  const updateField = <K extends keyof B2BFormPayload>(key: K, val: B2BFormPayload[K]) => {
+  const updateField = <K extends keyof B2BFormPayload>(
+    key: K,
+    val: B2BFormPayload[K],
+  ) => {
     setValues((prev) => ({ ...prev, [key]: val }));
     if (result?.fieldErrors?.[key]) {
       setResult((prev) =>
@@ -123,7 +113,6 @@ export function B2BSection() {
       const res = await submitB2BInquiryAction(values);
       setResult(res);
       if (res.ok) {
-        // Dispatch browser-side webhook/relay (Web3Forms / Formspree / FormSubmit endpoint)
         const targetUrl = SUPPLIER_WEB3FORMS_KEY
           ? "https://api.web3forms.com/submit"
           : SUPPLIER_FORMSPREE_URL || SUPPLIER_CUSTOM_ENDPOINT;
@@ -140,23 +129,23 @@ export function B2BSection() {
                 SUPPLIER_WEB3FORMS_KEY
                   ? {
                       access_key: SUPPLIER_WEB3FORMS_KEY,
-                      subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
-                      from_name: "Quavite Colombia B2B",
+                      subject: `[VIDECOL · Ser Distribuidor] ${values.company} — ${values.name}`,
+                      from_name: "VIDECOL Distribuidores",
                       replyto: values.email,
-                      Referencia: res.inquiryId ?? "B2B",
+                      Referencia: res.inquiryId ?? "DIST",
                       ...values,
                     }
                   : {
-                      _subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
+                      _subject: `[VIDECOL · Ser Distribuidor] ${values.company} — ${values.name}`,
                       _replyto: values.email,
                       _template: "table",
-                      Referencia: res.inquiryId ?? "B2B",
+                      Referencia: res.inquiryId ?? "DIST",
                       Nombre: values.name,
                       Empresa: values.company,
-                      Correo_Corporativo: values.email,
-                      Pais_Ciudad: values.country,
-                      Linea_de_Interes: values.productType,
-                      Volumen_Estimado: values.volume,
+                      Correo: values.email,
+                      Ciudad_Departamento: values.country,
+                      Linea_Distribucion: values.productType,
+                      Volumen_Mensual: values.volume,
                       Mensaje: values.message,
                     },
               ),
@@ -172,292 +161,395 @@ export function B2BSection() {
 
   return (
     <section
-      ref={sectionRef}
-      id="contact"
-      aria-labelledby="b2b-heading"
-      className="grain relative overflow-hidden bg-char py-16 text-bone sm:py-24 md:py-32"
+      id="distribuidores"
+      aria-labelledby="distribuidores-heading"
+      className={`relative overflow-hidden bg-gradient-to-b from-[#062E22] via-[#0B231C] to-[#0F172A] text-bone ${
+        standalonePage ? "py-12 sm:py-16" : "py-16 sm:py-24 md:py-28"
+      }`}
     >
+      {/* Efectos sutiles de iluminación */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-40 left-1/4 size-[32rem] rounded-full bg-emerald-500/10 blur-3xl"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -bottom-40 right-1/4 size-[30rem] rounded-full bg-teal-400/10 blur-3xl"
+      />
+
       <div className="container-x relative z-10">
-        <div className="grid items-start gap-10 sm:gap-14 lg:grid-cols-12 lg:gap-16">
-          <div className="lg:sticky lg:top-28 lg:col-span-5">
-            <p data-b2b-reveal className="eyebrow text-sand">
-              04 · Empresas, HORECA y Mayoristas
-            </p>
-            <h2 id="b2b-heading" className="display-l mt-2.5 text-bone sm:mt-4">
-              <span className="block overflow-hidden pb-1">
-                <span data-b2b-heading className="block">
-                  AGUA PURIFICADA
-                </span>
-              </span>
-              <span className="block overflow-hidden pb-1">
-                <span data-b2b-heading className="block">
-                  PARA TU EMPRESA.
-                </span>
-              </span>
-            </h2>
-            <p data-b2b-reveal className="lede mt-3 text-bone/75 sm:mt-4">
-              Precios mayoristas para oficinas, restaurantes, hoteles y distribuidores con despacho prioritario en Colombia.
-            </p>
+        {/* Cabecera Hero de "Ser Distribuidores" */}
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="inline-flex items-center gap-2.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-1.5 text-xs font-semibold text-emerald-300 backdrop-blur-md">
+            <span className="relative flex size-6 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
+              <Image
+                src={site.logo}
+                alt="VIDECOL"
+                width={22}
+                height={22}
+                className="h-full w-full object-contain"
+              />
+            </span>
+            <span>Programa Oficial de Alianzas · VIDECOL PRODUCTOS ECOLÓGICOS SAS</span>
+          </div>
 
-            <ul data-b2b-reveal className="mt-4 space-y-1.5 text-xs text-bone/85 sm:text-sm">
-              <li>✓ Descuentos por volumen desde 10 unidades</li>
-              <li>✓ Facturación electrónica y soporte técnico directo</li>
-              <li>✓ Suministro programado de cartuchos Aragon</li>
-            </ul>
+          <h2
+            id="distribuidores-heading"
+            className="display-l mt-4 text-balance text-white"
+          >
+            Conviértete en Distribuidor Autorizado VIDECOL
+          </h2>
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-bone/80">
+            Distribuye en tu ciudad nuestras dos líneas de alta rotación: <strong className="text-emerald-300">Productos ecológicos 100% compostables</strong> (bolsas de fécula de maíz, vasos, contenedores de bagazo y cubiertos CPLA) y <strong className="text-sky-300">Filtros de agua con tecnología Geyser Aragon</strong>.
+          </p>
 
-            <div data-b2b-reveal className="mt-5 sm:mt-7">
-              <button
-                type="button"
-                onClick={() => formInputRef.current?.focus()}
-                className="btn btn-light arrow-link w-full md:w-auto"
-              >
-                Cotizar Proyecto Mayorista <ArrowRight />
-              </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => formInputRef.current?.focus()}
+              className="btn bg-[#10B981] text-[#052E16] font-bold hover:bg-[#34D399]"
+            >
+              <span>Postularme como Distribuidor</span>
+              <ArrowRight size={16} />
+            </button>
+            <Link
+              href="/products?linea=ECOLOGICAL_PRODUCTS"
+              className="btn border border-white/20 bg-white/5 text-white hover:bg-white/10"
+            >
+              Ver Línea Ecológica
+            </Link>
+            <Link
+              href="/products?linea=WATER_FILTERS"
+              className="btn border border-white/20 bg-white/5 text-white hover:bg-white/10"
+            >
+              Ver Línea Filtros de Agua
+            </Link>
+          </div>
+        </div>
+
+        {/* Tarjetas de Niveles de Distribución */}
+        <div className="mt-12 grid gap-6 md:grid-cols-3">
+          {DISTRIBUTOR_TIERS.map((tier) => (
+            <div
+              key={tier.title}
+              className="flex flex-col justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-6 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-emerald-400/40 hover:bg-white/[0.08]"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                    {tier.badge}
+                  </span>
+                  <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                    {tier.highlight}
+                  </span>
+                </div>
+                <h3 className="display-s mt-3 text-white">{tier.title}</h3>
+                <p className="mt-2 text-xs leading-relaxed text-bone/75">
+                  {tier.description}
+                </p>
+
+                <ul className="mt-5 space-y-2.5 border-t border-white/10 pt-4 text-xs text-bone/90">
+                  {tier.perks.map((perk) => (
+                    <li key={perk} className="flex items-start gap-2">
+                      <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-emerald-500/25 text-emerald-300">
+                        <CheckIcon size={11} />
+                      </span>
+                      <span>{perk}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Bloque Principal: Beneficios de Distribución + Formulario de Postulación */}
+        <div className="mt-12 grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
+          {/* Columna Izquierda: Líneas Disponibles para Distribución */}
+          <div className="space-y-6 lg:col-span-5">
+            <div className="rounded-3xl border border-emerald-400/25 bg-emerald-950/50 p-6 sm:p-7">
+              <p className="eyebrow text-emerald-300">Portafolio Mayorista VIDECOL</p>
+              <h3 className="display-s mt-2 text-white">
+                Dos líneas con demanda creciente en toda Colombia
+              </h3>
+
+              <div className="mt-5 space-y-4">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-300">
+                      🌱 LÍNEA 1 · PRODUCTOS ECOLÓGICOS
+                    </span>
+                    <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                      Cajas x 50 a 500 uds
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-bone/80">
+                    Bolsas biodegradables de fécula de maíz, vasos de bagazo de caña 12 oz, contenedores portacomidas y cubiertos CPLA con certificaciones ASTM D6400, EN 13432 y OK Compost.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-sky-300">
+                      💧 LÍNEA 2 · FILTROS DE AGUA Y CARTUCHOS
+                    </span>
+                    <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                      Alta recompra de cartuchos
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-bone/80">
+                    Purificadores de grifo Chrome Pro y Titanium Matte junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/10 pt-5 text-xs">
+                <div className="rounded-xl bg-white/5 p-3">
+                  <p className="font-mono text-lg font-bold text-emerald-300">24–72h</p>
+                  <p className="mt-0.5 text-bone/70">Despacho nacional desde Bogotá y Medellín</p>
+                </div>
+                <div className="rounded-xl bg-white/5 p-3">
+                  <p className="font-mono text-lg font-bold text-emerald-300">100% DIAN</p>
+                  <p className="mt-0.5 text-bone/70">Facturación electrónica NIT 901.674.642</p>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div data-b2b-reveal className="lg:col-span-7">
-            <div className="h-auto w-full rounded-2xl border border-line-dark bg-char-2/90 p-5 shadow-2xl sm:rounded-3xl sm:p-10">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-dark pb-4 sm:pb-6">
+          {/* Columna Derecha: Formulario "Solicitud para Ser Distribuidor" */}
+          <div className="lg:col-span-7">
+            <div className="rounded-3xl border border-white/15 bg-white p-6 text-ink shadow-2xl sm:p-9">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5">
                 <div>
-                  <h3 className="display-s text-bone">Cotización Mayorista y Corporativa</h3>
-                  <p className="mt-1 text-xs text-bone/60 sm:text-sm">
-                    Respuesta directa en menos de 24 horas hábiles.
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#047857]">
+                    <VerifiedBadgeIcon size={14} />
+                    <span>Formulario Oficial · Ser Distribuidores</span>
+                  </span>
+                  <h3 className="display-s mt-2 text-ink">
+                    Solicita la lista de precios mayorista
+                  </h3>
+                  <p className="mt-1 text-xs text-mute">
+                    Completa tus datos comerciales y nuestro equipo de distribución te enviará el catálogo mayorista y escalas de descuento.
                   </p>
                 </div>
-                <span className="eyebrow text-sand">B2B Directo</span>
               </div>
 
-              <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4 sm:mt-8 sm:space-y-5">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
-                  <div>
-                    <label htmlFor="b2b-name" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      Nombre *
-                    </label>
-                    <input
-                      ref={formInputRef}
-                      id="b2b-name"
-                      name="name"
-                      type="text"
-                      required
-                      autoComplete="name"
-                      placeholder="Tu nombre completo"
-                      value={values.name}
-                      onChange={(e) => updateField("name", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.name)}
-                      className="field"
-                    />
-                    {result?.fieldErrors?.name && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.name}</p>
-                    )}
+              {result?.ok ? (
+                <div className="mt-6 rounded-2xl border border-emerald-600/30 bg-emerald-50 p-6 text-emerald-950">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 place-items-center rounded-full bg-[#047857] text-white">
+                      <CheckIcon size={20} />
+                    </span>
+                    <div>
+                      <p className="text-base font-bold">
+                        ¡Solicitud de Distribuidor Recibida!
+                      </p>
+                      <p className="text-xs text-emerald-800">
+                        Radicado #{result.inquiryId ?? "DIST-VIDECOL"}
+                      </p>
+                    </div>
                   </div>
-
-                  <div>
-                    <label htmlFor="b2b-company" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      Empresa / Proyecto *
-                    </label>
-                    <input
-                      id="b2b-company"
-                      name="company"
-                      type="text"
-                      required
-                      autoComplete="organization"
-                      placeholder="Nombre de tu empresa, constructora o comercio"
-                      value={values.company}
-                      onChange={(e) => updateField("company", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.company)}
-                      className="field"
-                    />
-                    {result?.fieldErrors?.company && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.company}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
-                  <div>
-                    <label htmlFor="b2b-email" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      Correo Corporativo *
-                    </label>
-                    <input
-                      id="b2b-email"
-                      name="email"
-                      type="email"
-                      required
-                      autoComplete="email"
-                      placeholder="nombre@empresa.com"
-                      value={values.email}
-                      onChange={(e) => updateField("email", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.email)}
-                      className="field"
-                    />
-                    {result?.fieldErrors?.email && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.email}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="b2b-country" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      País / Ciudad *
-                    </label>
-                    <input
-                      id="b2b-country"
-                      name="country"
-                      type="text"
-                      required
-                      autoComplete="country-name"
-                      placeholder="Ej. Colombia · Bogotá"
-                      value={values.country}
-                      onChange={(e) => updateField("country", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.country)}
-                      className="field"
-                    />
-                    {result?.fieldErrors?.country && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.country}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
-                  <div>
-                    <label htmlFor="b2b-product-type" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      Línea de Interés *
-                    </label>
-                    <select
-                      id="b2b-product-type"
-                      name="productType"
-                      required
-                      value={values.productType}
-                      onChange={(e) => updateField("productType", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.productType)}
-                      className="field"
-                    >
-                      <option value="" className="text-ink">
-                        Selecciona una categoría
-                      </option>
-                      {PRODUCT_TYPES.map((pt) => (
-                        <option key={pt} value={pt} className="text-ink">
-                          {pt}
-                        </option>
-                      ))}
-                    </select>
-                    {result?.fieldErrors?.productType && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.productType}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="b2b-volume" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                      Volumen Aproximado *
-                    </label>
-                    <select
-                      id="b2b-volume"
-                      name="volume"
-                      required
-                      value={values.volume}
-                      onChange={(e) => updateField("volume", e.target.value)}
-                      aria-invalid={Boolean(result?.fieldErrors?.volume)}
-                      className="field"
-                    >
-                      <option value="" className="text-ink">
-                        Selecciona el volumen estimado
-                      </option>
-                      {VOLUME_OPTIONS.map((vol) => (
-                        <option key={vol} value={vol} className="text-ink">
-                          {vol}
-                        </option>
-                      ))}
-                    </select>
-                    {result?.fieldErrors?.volume && (
-                      <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.volume}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="b2b-message" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
-                    Mensaje *
-                  </label>
-                  <textarea
-                    id="b2b-message"
-                    name="message"
-                    rows={4}
-                    required
-                    placeholder="Cuéntanos el número de puntos de hidratación, acabado preferido (Chrome / Titanium) o alcance de distribución…"
-                    value={values.message}
-                    onChange={(e) => updateField("message", e.target.value)}
-                    aria-invalid={Boolean(result?.fieldErrors?.message)}
-                    className="field min-h-28 resize-y"
-                  />
-                  {result?.fieldErrors?.message && (
-                    <p className="mt-1.5 text-xs text-sand">{result.fieldErrors.message}</p>
-                  )}
-                </div>
-
-                {result && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className={`rounded-2xl border p-4 text-sm ${
-                      result.ok
-                        ? "border-emerald-500/45 bg-emerald-500/15 text-bone"
-                        : "border-sand/40 bg-sand/10 text-sand"
-                    }`}
-                  >
-                    {result.ok ? (
-                      <div className="flex items-start gap-3">
-                        <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-emerald-500 text-char">
-                          <CheckIcon size={14} />
-                        </span>
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-semibold text-bone">
-                              ¡Solicitud Corporativa Enviada!
-                            </p>
-                            {result.inquiryId && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-bone/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-sand">
-                                <VerifiedBadgeIcon size={12} />
-                                {result.inquiryId}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs leading-relaxed text-bone/85">{result.message}</p>
-                        </div>
-                      </div>
-                    ) : (
-                      <p>{result.message}</p>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex flex-col items-stretch justify-between gap-4 pt-2 md:flex-row md:items-center">
-                  <p className="text-xs text-bone/55">
-                    Atención directa por el equipo de ingeniería comercial de Quavite.
+                  <p className="mt-3 text-sm leading-relaxed text-emerald-900">
+                    {result.message}
                   </p>
                   <button
-                    id="b2b-submit"
-                    type="submit"
-                    disabled={submitting}
-                    aria-busy={submitting}
-                    className="btn btn-light arrow-link w-full md:w-auto"
+                    type="button"
+                    onClick={() => setResult(null)}
+                    className="btn mt-5 bg-[#047857] text-white hover:bg-[#065f46]"
                   >
-                    {submitting ? (
-                      <>
-                        <span
-                          className="size-4 animate-spin rounded-full border-2 border-ink/25 border-t-ink"
-                          aria-hidden
-                        />
-                        <span>Enviando Solicitud…</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Enviar Solicitud</span>
-                        <ArrowRight />
-                      </>
-                    )}
+                    Enviar otra solicitud
                   </button>
                 </div>
-              </form>
+              ) : (
+                <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+                  {result && !result.ok && (
+                    <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+                      {result.message}
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="dist-name"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Nombre completo *
+                      </label>
+                      <input
+                        ref={formInputRef}
+                        id="dist-name"
+                        type="text"
+                        required
+                        autoComplete="name"
+                        value={values.name}
+                        onChange={(e) => updateField("name", e.target.value)}
+                        placeholder="Ej. Andrés Felipe Morales"
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                      {result?.fieldErrors?.name && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {result.fieldErrors.name}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="dist-company"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Negocio / Empresa / Comercializadora *
+                      </label>
+                      <input
+                        id="dist-company"
+                        type="text"
+                        required
+                        autoComplete="organization"
+                        value={values.company}
+                        onChange={(e) => updateField("company", e.target.value)}
+                        placeholder="Ej. EcoEmpaques del Valle SAS"
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                      {result?.fieldErrors?.company && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {result.fieldErrors.company}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="dist-email"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Correo electrónico *
+                      </label>
+                      <input
+                        id="dist-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={values.email}
+                        onChange={(e) => updateField("email", e.target.value)}
+                        placeholder="compras@tuempresa.com"
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                      {result?.fieldErrors?.email && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {result.fieldErrors.email}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="dist-city"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Ciudad y Departamento *
+                      </label>
+                      <input
+                        id="dist-city"
+                        type="text"
+                        required
+                        value={values.country}
+                        onChange={(e) => updateField("country", e.target.value)}
+                        placeholder="Ej. Medellín, Antioquia / Bogotá D.C."
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                      {result?.fieldErrors?.country && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {result.fieldErrors.country}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="dist-line"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Línea de interés para distribuir *
+                      </label>
+                      <select
+                        id="dist-line"
+                        value={values.productType}
+                        onChange={(e) => updateField("productType", e.target.value)}
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      >
+                        {DISTRIBUTOR_LINES.map((line) => (
+                          <option key={line} value={line}>
+                            {line}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="dist-volume"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Volumen mensual proyectado *
+                      </label>
+                      <select
+                        id="dist-volume"
+                        value={values.volume}
+                        onChange={(e) => updateField("volume", e.target.value)}
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      >
+                        {VOLUME_OPTIONS.map((vol) => (
+                          <option key={vol} value={vol}>
+                            {vol}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="dist-message"
+                      className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                    >
+                      Cuéntanos sobre tu canal de distribución o requerimiento *
+                    </label>
+                    <textarea
+                      id="dist-message"
+                      rows={3}
+                      required
+                      value={values.message}
+                      onChange={(e) => updateField("message", e.target.value)}
+                      placeholder="Indícanos tu teléfono/WhatsApp de contacto, tipo de clientes que atiendes y qué referencias deseas distribuir (bolsas compostables, vasos, contenedores, filtros de agua, etc.)..."
+                      className="mt-1.5 w-full rounded-xl border border-line bg-bone/40 p-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                    />
+                    {result?.fieldErrors?.message && (
+                      <p className="mt-1 text-xs text-red-600">
+                        {result.fieldErrors.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-mute">
+                      Respuesta prioritaria por el equipo mayorista de VIDECOL SAS.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="btn w-full bg-[#047857] text-white hover:bg-[#065f46] disabled:opacity-50 sm:w-auto"
+                    >
+                      <span>
+                        {submitting
+                          ? "Enviando postulación…"
+                          : "Quiero Ser Distribuidor VIDECOL"}
+                      </span>
+                      <ArrowRight size={16} />
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

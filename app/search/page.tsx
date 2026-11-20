@@ -7,26 +7,41 @@ import { getProducts } from "@/lib/shopify";
 
 export const metadata: Metadata = {
   title: "Buscar Productos",
-  description: "Busca purificadores de agua de grifo, sistemas Quavite y cartuchos Aragon.",
+  description:
+    "Busca filtros de agua de grifo, cartuchos Geyser Aragon, bolsas biodegradables y productos ecológicos 100% compostables VIDECOL.",
   alternates: { canonical: "/search" },
 };
 
 type Props = {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; linea?: string }>;
 };
 
 async function SearchResults({ searchParams }: Props) {
-  const { q } = await searchParams;
+  const { q, linea } = await searchParams;
   const query = typeof q === "string" ? q.trim() : "";
-  const products = await getProducts({ first: 24, query: query || undefined });
+  const activeLine =
+    linea === "WATER_FILTERS" || linea === "ECOLOGICAL_PRODUCTS" ? linea : "ALL";
+
+  const allMatching = await getProducts({ first: 40, query: query || undefined });
+  const products =
+    activeLine === "ALL"
+      ? allMatching
+      : allMatching.filter((p) => (p.businessLine ?? "WATER_FILTERS") === activeLine);
 
   return (
     <>
       <div className="border-b border-line pb-8 sm:pb-10">
-        <p className="eyebrow text-sage-deep">Búsqueda en el Catálogo</p>
+        <p className="eyebrow text-[#047857]">Búsqueda en el Catálogo VIDECOL</p>
         <h1 className="display-l mt-2.5 text-ink sm:mt-3">Buscar Productos</h1>
 
-        <form action="/search" method="GET" className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:max-w-xl sm:flex-row sm:items-center sm:gap-3">
+        <form
+          action="/search"
+          method="GET"
+          className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:max-w-xl sm:flex-row sm:items-center sm:gap-3"
+        >
+          {activeLine !== "ALL" && (
+            <input type="hidden" name="linea" value={activeLine} />
+          )}
           <div className="relative flex-1">
             <label htmlFor="search-input" className="sr-only">
               Buscar productos
@@ -36,34 +51,85 @@ async function SearchResults({ searchParams }: Props) {
               name="q"
               type="search"
               defaultValue={query}
-              placeholder="Busca filtros de grifo, Quavite Chrome, cartuchos Aragon…"
-              className="h-12 w-full rounded-full border border-line bg-bone-2 pl-5 pr-11 text-base text-ink placeholder:text-mute focus:border-ink focus:outline-none sm:text-sm"
+              placeholder="Busca filtros de agua, cartuchos Aragon, bolsas compostables, vasos…"
+              className="h-12 w-full rounded-full border border-line bg-bone-2 pl-5 pr-11 text-base text-ink placeholder:text-mute focus:border-[#047857] focus:outline-none sm:text-sm"
             />
             <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-mute">
               <SearchIcon size={18} />
             </span>
           </div>
-          <button type="submit" className="btn btn-primary w-full sm:w-auto">
+          <button
+            type="submit"
+            className="btn w-full bg-[#047857] text-white hover:bg-[#065f46] sm:w-auto"
+          >
             Buscar
           </button>
         </form>
+
+        {/* Filtros rápidos de aislamiento por línea de negocio */}
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <Link
+            href={query ? `/search?q=${encodeURIComponent(query)}` : "/search"}
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeLine === "ALL"
+                ? "border-ink bg-ink text-bone"
+                : "border-line bg-white text-ink hover:border-ink"
+            }`}
+          >
+            Todo el Catálogo
+          </Link>
+          <Link
+            href={
+              query
+                ? `/search?q=${encodeURIComponent(query)}&linea=WATER_FILTERS`
+                : "/search?linea=WATER_FILTERS"
+            }
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeLine === "WATER_FILTERS"
+                ? "border-[#047857] bg-[#047857] text-white"
+                : "border-line bg-white text-ink hover:border-[#047857]"
+            }`}
+          >
+            💧 Solo Filtros de agua
+          </Link>
+          <Link
+            href={
+              query
+                ? `/search?q=${encodeURIComponent(query)}&linea=ECOLOGICAL_PRODUCTS`
+                : "/search?linea=ECOLOGICAL_PRODUCTS"
+            }
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeLine === "ECOLOGICAL_PRODUCTS"
+                ? "border-[#047857] bg-[#047857] text-white"
+                : "border-line bg-white text-ink hover:border-[#047857]"
+            }`}
+          >
+            🌱 Solo Productos ecológicos
+          </Link>
+        </div>
       </div>
 
       <div className="mt-8 sm:mt-10">
         {query && (
           <p className="mb-6 text-sm text-mute">
-            Mostrando {products.length} {products.length === 1 ? "resultado" : "resultados"} para{" "}
+            Mostrando {products.length}{" "}
+            {products.length === 1 ? "resultado" : "resultados"} para{" "}
             <strong className="font-medium text-ink">&ldquo;{query}&rdquo;</strong>
           </p>
         )}
 
         {products.length === 0 ? (
           <div className="rounded-2xl border border-line bg-bone-2/60 p-10 text-center sm:p-12">
-            <p className="display-s text-ink">No encontramos productos que coincidan.</p>
+            <p className="display-s text-ink">
+              No encontramos productos que coincidan.
+            </p>
             <p className="mt-2 text-sm text-mute">
               Prueba con otra palabra clave o explora todo nuestro catálogo.
             </p>
-            <Link href="/products" className="btn btn-primary mt-6">
+            <Link
+              href="/products"
+              className="btn mt-6 bg-[#047857] text-white hover:bg-[#065f46]"
+            >
               Ver Todos los Productos
             </Link>
           </div>

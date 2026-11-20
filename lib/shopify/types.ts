@@ -65,6 +65,11 @@ export type Product = {
     certificationStandard?: string | null;
     materialBase?: string | null;
   };
+  reviewSummary?: {
+    rating: number;
+    count: number;
+    verifiedCount: number;
+  };
   featuredImage: ShopImage | null;
   images: ShopImage[];
   options: ProductOption[];

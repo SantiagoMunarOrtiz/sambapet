@@ -104,12 +104,12 @@ function TrackingPageContent() {
         <div className="rounded-3xl border border-line bg-bone-2 p-6 sm:p-10">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="eyebrow text-sage-deep">
-                Centro de Rastreo Logístico · Quavite Colombia
+              <p className="eyebrow text-[#047857]">
+                Centro de Rastreo Logístico · VIDECOL Colombia
               </p>
               <h1 className="display-m mt-2 text-ink">Sigue tu Pedido en Tiempo Real</h1>
               <p className="mt-2 max-w-2xl text-xs text-mute sm:text-sm">
-                Consulta el estado verificado de tu purificador Quavite y sus eventos de transporte con Coordinadora, Envia, Servientrega o Inter Rapidísimo ingresando tu número de pedido y el correo o celular de tu compra.
+                Consulta el estado verificado de tu pedido VIDECOL (Filtros de agua y Productos ecológicos compostables) y sus eventos de transporte con Coordinadora, Envia, Servientrega o Inter Rapidísimo ingresando tu número de pedido y el correo o celular de tu compra.
               </p>
             </div>
           </div>
@@ -182,16 +182,26 @@ function TrackingPageContent() {
                     {result.paymentStatus === "paid"
                       ? result.paymentProvider === "CASH_ON_DELIVERY"
                         ? "✓ Contra Entrega Recaudado"
-                        : "✓ Pago Confirmado"
-                      : result.paymentProvider === "CASH_ON_DELIVERY"
-                        ? "📦 Pago Contra Entrega (Pagar al Recibir)"
-                        : "Pago: En Verificación"}
+                        : "✓ Pago 100% Confirmado · Envío Gratis"
+                      : result.paymentStatus === "partially_paid"
+                        ? "✓ Envío Prepagado · Saldo Contra Entrega"
+                        : result.paymentProvider === "CASH_ON_DELIVERY"
+                          ? "📦 Pago Contra Entrega (Pagar al Recibir)"
+                          : "Pago: En Verificación"}
                   </span>
                   <p className="mt-1.5 font-mono text-xs text-mute">
-                    {result.paymentProvider === "CASH_ON_DELIVERY" && result.paymentStatus !== "paid"
-                      ? `Valor a pagar al recibir: $${result.totalCop.toLocaleString("es-CO")} COP`
-                      : `Total: $${result.totalCop.toLocaleString("es-CO")} COP`}
+                    Envío:{" "}
+                    {result.shippingCostCop === 0
+                      ? "Envío gratis ($0 COP)"
+                      : `$${result.shippingCostCop.toLocaleString("es-CO")} COP`}{" "}
+                    · Total: ${result.totalCop.toLocaleString("es-CO")} COP
                   </p>
+                  {result.remainingBalanceOnDeliveryCop > 0 && (
+                    <p className="mt-0.5 font-mono text-xs font-bold text-[#047857]">
+                      Saldo a pagar al recibir: $
+                      {result.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
+                    </p>
+                  )}
                 </div>
               </div>
 

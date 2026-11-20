@@ -297,8 +297,8 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
 <head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#0284c7;">
-      QUAVITE COLOMBIA · RECORDATORIO #${input.stage}
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
+      VIDECOL COLOMBIA · RECORDATORIO #${input.stage}
     </div>
     <h1 style="margin:10px 0 12px;font-size:22px;line-height:1.25;color:#0b1520;">
       Hola ${firstName}, ${copy.headline}
@@ -332,8 +332,8 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
     </div>
 
     <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;text-align:center;">
-      Recibes este correo porque iniciaste un proceso de compra en Quavite Colombia con consentimiento de notificaciones.<br/>
-      Si no deseas recibir más recordatorios de carrito, puedes <a href="${unsubscribeUrl}" style="color:#0284c7;text-decoration:underline;">darte de baja aquí</a>.
+      Recibes este correo porque iniciaste un proceso de compra en VIDECOL PRODUCTOS ECOLÓGICOS SAS con consentimiento de notificaciones.<br/>
+      Si no deseas recibir más recordatorios de carrito, puedes <a href="${unsubscribeUrl}" style="color:#047857;text-decoration:underline;">darte de baja aquí</a>.
     </p>
   </div>
 </body>
@@ -568,39 +568,48 @@ export async function sendOrderConfirmationEmail(
     )
     .join("");
 
-  const subject = `Confirmación de Pago Wompi · Pedido ${order.orderNumber} ($${order.total.toLocaleString("es-CO")} COP)`;
+  const subject = `Confirmación de Pedido VIDECOL · ${order.orderNumber} ($${order.total.toLocaleString("es-CO")} COP)`;
+  const remainingBalance = order.remainingBalanceOnDeliveryCop ?? 0;
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#16a34a;">
-      PAGO VERIFICADO WOMPI · ${escapeHtml(order.orderNumber)}
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
+      VIDECOL PRODUCTOS ECOLÓGICOS SAS · ${escapeHtml(order.orderNumber)}
     </div>
     <h1 style="margin:10px 0 12px;font-size:22px;color:#0b1520;">
-      ¡Gracias por tu compra, ${firstName}!
+      ¡Gracias por tu pedido en VIDECOL, ${firstName}!
     </h1>
     <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#4e6375;">
-      Hemos verificado tu pago en pesos colombianos (COP) a través de <strong>Wompi</strong> (Referencia: <code>${escapeHtml(order.paymentTransactionRef)}</code> · Transacción: <code>${txId}</code>). Tu pedido ya se encuentra en alistamiento logístico.
+      Hemos registrado tu pedido en pesos colombianos (COP) (Referencia: <code>${escapeHtml(order.paymentTransactionRef)}</code> · Transacción: <code>${txId}</code>).
     </p>
 
     <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
       <tbody>${itemsRows}</tbody>
     </table>
 
-    <div style="padding:14px 16px;background:#e6eff6;border-radius:12px;margin-bottom:24px;font-size:13px;">
+    <div style="padding:14px 16px;background:#ecfdf5;border-radius:12px;margin-bottom:24px;font-size:13px;">
       <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
         <span>Envío (${escapeHtml(order.shippingAddress.city)}):</span>
-        <strong>${order.shippingCost === 0 ? "GRATIS" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}</strong>
+        <strong>${order.shippingCost === 0 ? "Envío gratis ($0 COP)" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:16px;border-top:1px solid #cbd5e1;padding-top:8px;">
-        <strong>Total Pagado (IVA incl.):</strong>
+      <div style="display:flex;justify-content:space-between;font-size:16px;border-top:1px solid #a7f3d0;padding-top:8px;">
+        <strong>Total Pedido (IVA incl.):</strong>
         <strong>$${order.total.toLocaleString("es-CO")} COP</strong>
       </div>
+      ${
+        remainingBalance > 0
+          ? `<div style="display:flex;justify-content:space-between;font-size:13px;color:#047857;padding-top:6px;">
+               <span>Saldo pendiente al recibir en casa:</span>
+               <strong>$${remainingBalance.toLocaleString("es-CO")} COP</strong>
+             </div>`
+          : ""
+      }
     </div>
 
     <div style="text-align:center;margin:24px 0;">
-      <a href="${trackingUrl}" style="display:inline-block;background:#0b1520;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
+      <a href="${trackingUrl}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
         Rastrear Mi Pedido (${escapeHtml(order.orderNumber)}) →
       </a>
     </div>
@@ -608,7 +617,7 @@ export async function sendOrderConfirmationEmail(
 </body>
 </html>`;
 
-  const text = `Hola ${order.customerName},\n\nTu pago por $${order.total.toLocaleString("es-CO")} COP para el pedido ${order.orderNumber} (Referencia Wompi: ${order.paymentTransactionRef}, Transacción: ${txId}) ha sido aprobado.\n\nRastrea tu envío en tiempo real aquí:\n${trackingUrl}`;
+  const text = `Hola ${order.customerName},\n\nTu pedido VIDECOL ${order.orderNumber} por $${order.total.toLocaleString("es-CO")} COP (Envío: ${order.shippingCost === 0 ? "Envío gratis" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}) ha sido registrado.\n\nRastrea tu envío en tiempo real aquí:\n${trackingUrl}`;
 
   return sendTransactionalEmail({
     to: order.customerEmail,

@@ -20,7 +20,12 @@ import { sendOrderConfirmationEmail } from "./email";
 import type { CommerceDatabaseState } from "./seed";
 import type {
   BusinessLine,
+  CodCarrierSettlementStatus,
+  CodDeliveryLifecycleStatus,
+  CodPaymentMode,
+  CodWorkflowSettings,
   CustomerAddress,
+  CustomerReview,
   Discount,
   EnterpriseProduct,
   EnterpriseVariant,
@@ -29,6 +34,7 @@ import type {
   InventoryMovement,
   MovementCategory,
   Order,
+  OrderCodControlInfo,
   OrderFulfillmentLifecycleStatus,
   OrderItem,
   PaymentLifecycleStatus,
@@ -38,6 +44,7 @@ import type {
   PurchaseOrder,
   RealtimeEventName,
   ReturnRequest,
+  ReviewModerationStatus,
   Shipment,
   ShipmentStatus,
   StockTransfer,
@@ -214,6 +221,20 @@ export function mapEnterpriseProductToStorefrontProduct(
   const maxPrice = prices.length ? Math.max(...prices) : 0;
   const primaryAvailableStock = mappedVariants[0]?.availableQuantity ?? 0;
 
+  const publishedProductReviews = (db.reviews ?? []).filter(
+    (r) => r.status === "PUBLISHED" && (r.productId === ep.id || r.productHandle === ep.handle),
+  );
+  const reviewCount = publishedProductReviews.length;
+  const reviewRating =
+    reviewCount > 0
+      ? Number(
+          (
+            publishedProductReviews.reduce((acc, r) => acc + r.rating, 0) / reviewCount
+          ).toFixed(1),
+        )
+      : 0;
+  const verifiedReviewCount = publishedProductReviews.filter((r) => r.verifiedPurchase).length;
+
   return {
     id: ep.id,
     reference: ep.reference,
@@ -236,6 +257,11 @@ export function mapEnterpriseProductToStorefrontProduct(
       objectFit: "contain",
     },
     sustainability: ep.sustainability,
+    reviewSummary: {
+      rating: reviewRating,
+      count: reviewCount,
+      verifiedCount: verifiedReviewCount,
+    },
     featuredImage: ep.images[0] ?? null,
     images: ep.images,
     options: ep.options,
@@ -277,6 +303,15 @@ export const STOREFRONT_COLLECTIONS: StorefrontCollection[] = [
     title: "Productos Ecológicos Compostables",
     description:
       "Vasos, platos, contenedores de bagazo de caña, cubiertos CPLA y bolsas biodegradables VIDECOL.",
+    image: null,
+    updatedAt: "2026-11-10T00:00:00.000Z",
+  },
+  {
+    id: "col-compostable-bags",
+    handle: "compostable-bags",
+    title: "Bolsas y Empaques",
+    description:
+      "Bolsas biodegradables y 100% compostables de fécula de maíz certificadas ASTM D6400 / EN 13432.",
     image: null,
     updatedAt: "2026-11-10T00:00:00.000Z",
   },
@@ -1340,6 +1375,7 @@ export async function createCheckoutOrder(input: {
   shippingCostCop: number;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
   paymentMethodLabel: string;
+  codPaymentMode?: CodPaymentMode;
   autoConfirmPayment?: boolean;
   idempotencyKey?: string;
 }) {
@@ -1534,9 +1570,42 @@ export async function createCheckoutOrder(input: {
     const netMerchandise = Math.max(0, subtotal - discountAmountCop);
     // Colombian IVA (19% included in consumer price; extracted for accounting transparency)
     const taxTotal = Math.round(netMerchandise - netMerchandise / 1.19);
-    // Free shipping in Colombia for orders >= $250.000 COP
-    const finalShippingCost = netMerchandise >= 250000 ? 0 : Math.max(0, input.shippingCostCop);
+
+    // Requirement 5 & 6:
+    // - For orders paid 100% online (FULL_PREPAID): customer shipping charge is set to $0 COP ("Envío gratis")
+    //   on the server, while actual internal carrier expense is preserved in `internalCarrierCostCop`.
+    // - For Cash on Delivery (COD_SHIPPING_PREPAID or COD_FULL_ON_DELIVERY): explicit shipping charge is applied.
+    const effectiveCodMode: CodPaymentMode =
+      input.codPaymentMode ??
+      (input.paymentProvider === "CASH_ON_DELIVERY"
+        ? "COD_FULL_ON_DELIVERY"
+        : "FULL_PREPAID");
+    const isCodWorkflow =
+      effectiveCodMode === "COD_SHIPPING_PREPAID" ||
+      effectiveCodMode === "COD_FULL_ON_DELIVERY" ||
+      input.paymentProvider === "CASH_ON_DELIVERY";
+
+    const internalCarrierCostCop = Math.max(0, input.shippingCostCop || 12900);
+    const finalShippingCost = isCodWorkflow ? Math.max(0, input.shippingCostCop) : 0;
     const total = netMerchandise + finalShippingCost;
+
+    // Amount due online right now vs. Remaining balance to collect upon delivery:
+    // - FULL_PREPAID: amountDueNowCop = total, remainingBalanceOnDeliveryCop = 0
+    // - COD_SHIPPING_PREPAID ("Paga el envío ahora y los productos al recibir"):
+    //     amountDueNowCop = finalShippingCost, remainingBalanceOnDeliveryCop = netMerchandise (never charges shipping twice!)
+    // - COD_FULL_ON_DELIVERY: amountDueNowCop = 0, remainingBalanceOnDeliveryCop = total
+    const amountDueNowCop =
+      effectiveCodMode === "COD_SHIPPING_PREPAID"
+        ? finalShippingCost
+        : effectiveCodMode === "COD_FULL_ON_DELIVERY"
+          ? 0
+          : total;
+    const remainingBalanceOnDeliveryCop =
+      effectiveCodMode === "COD_SHIPPING_PREPAID"
+        ? netMerchandise
+        : effectiveCodMode === "COD_FULL_ON_DELIVERY"
+          ? total
+          : 0;
 
     // 3b. Proportionally allocate shared discounts, shipping, and estimated gateway fees across orderItems
     //     with exact integer remainder handling so the sum of item allocations equals the order totals.
@@ -1628,7 +1697,8 @@ export async function createCheckoutOrder(input: {
     const trackingToken = signTrackingToken(orderNumber, emailClean);
     const paymentTransactionRef = generateUnpredictablePaymentReference(input.paymentProvider);
     const nowIso = new Date().toISOString();
-    const amountInCents = Math.round(total * 100);
+    const gatewayPayableCop = amountDueNowCop > 0 ? amountDueNowCop : total;
+    const amountInCents = Math.round(gatewayPayableCop * 100);
     const integritySignature = computeWompiIntegritySignature(
       paymentTransactionRef,
       amountInCents,
@@ -1637,7 +1707,89 @@ export async function createCheckoutOrder(input: {
 
     const orderTags: string[] = [];
     if (finalShippingCost === 0) orderTags.push("Envío Gratis");
-    if (isCashOnDelivery) orderTags.push("Pago Contra Entrega");
+    if (isCodWorkflow) orderTags.push("Pago Contra Entrega");
+    if (effectiveCodMode === "COD_SHIPPING_PREPAID") {
+      orderTags.push("Anticipo Envío Online + Productos al Recibir");
+    }
+
+    // Evaluate actual customer delivery history from historical orders in db.orders
+    const docClean = `${input.customer.documentType} ${input.customer.documentNumber.trim()}`.toLowerCase();
+    const phoneDigits = input.customer.phone.replace(/\D+/g, "");
+    const priorCustomerOrders = db.orders.filter(
+      (o) =>
+        o.customerEmail.toLowerCase() === emailClean ||
+        o.customerDocument.toLowerCase() === docClean ||
+        (phoneDigits.length >= 10 && o.customerPhone.replace(/\D+/g, "") === phoneDigits),
+    );
+    const previousDeliveredCount = priorCustomerOrders.filter(
+      (o) =>
+        o.fulfillmentLifecycleStatus === "DELIVERED" ||
+        o.codControl?.codDeliveryStatus === "DELIVERED" ||
+        o.codControl?.codDeliveryStatus === "COD_COLLECTION_CONFIRMED",
+    ).length;
+    const previousRefusedCount = priorCustomerOrders.filter(
+      (o) =>
+        o.codControl?.codDeliveryStatus === "REFUSED" ||
+        o.codControl?.codDeliveryStatus === "RETURNED",
+    ).length;
+    const unresolvedIssuesCount = priorCustomerOrders.filter(
+      (o) =>
+        o.codControl?.codDeliveryStatus === "DELIVERY_ATTEMPT_FAILED" ||
+        o.codControl?.codDeliveryStatus === "REFUSED" ||
+        o.codControl?.codDeliveryStatus === "RETURNING_TO_SENDER",
+    ).length;
+
+    const historyClassification: "KNOWN_GOOD" | "HAS_REFUSALS" | "UNKNOWN_HISTORY" =
+      previousRefusedCount > 0 || unresolvedIssuesCount > 0
+        ? "HAS_REFUSALS"
+        : previousDeliveredCount > 0
+          ? "KNOWN_GOOD"
+          : "UNKNOWN_HISTORY";
+
+    const codControl: OrderCodControlInfo = {
+      codPaymentMode: effectiveCodMode,
+      preferredCarrierCode: isCodWorkflow ? "COORDINADORA" : input.carrierCode,
+      confirmationStatus: isCodWorkflow ? "AWAITING_CONFIRMATION" : "CONFIRMED_BY_CUSTOMER",
+      confirmationChannel: db.codSettings?.automatedMessagingConfigured
+        ? "WHATSAPP_MANUAL"
+        : "API_UNCONFIGURED",
+      confirmedAt: isCodWorkflow ? null : nowIso,
+      confirmedBy: isCodWorkflow ? null : customer.email,
+      shippingPrepaymentRequired: effectiveCodMode === "COD_SHIPPING_PREPAID",
+      shippingPrepaidAmountCop: 0,
+      shippingPrepaidAt: null,
+      shippingPrepaidTransactionRef: null,
+      amountDueNowCop,
+      paidAmountCop: 0,
+      remainingBalanceOnDeliveryCop,
+      codDeliveryStatus:
+        effectiveCodMode === "COD_SHIPPING_PREPAID"
+          ? "AWAITING_SHIPPING_PAYMENT"
+          : isCodWorkflow
+            ? "AWAITING_CONFIRMATION"
+            : "READY_FOR_DISPATCH",
+      carrierSettlementStatus: isCodWorkflow ? "COLLECTION_PENDING" : "NOT_APPLICABLE",
+      carrierSettlementRef: null,
+      carrierSettledAt: null,
+      outboundCarrierCostCop: internalCarrierCostCop,
+      returnCarrierCostCop: 0,
+      codCollectionFeeCop: isCodWorkflow ? Math.round(remainingBalanceOnDeliveryCop * 0.03) : 0,
+      customerDeliveryHistory: {
+        classification: historyClassification,
+        previousDeliveredCount,
+        previousRefusedCount,
+        unresolvedIssuesCount,
+        carrierPortalProbabilityScore: null,
+        reviewedByAdmin: false,
+        reviewedByEmail: null,
+        reviewedAt: null,
+        reviewNotes: null,
+      },
+      returnRestockApproved: false,
+      returnInspectedAt: null,
+      advancePaymentRefundPolicyNote:
+        db.codSettings?.cancellationAndAdvanceRefundPolicy ?? null,
+    };
 
     const order: Order = {
       id: orderId,
@@ -1661,14 +1813,25 @@ export async function createCheckoutOrder(input: {
       discountCode: discount?.code ?? null,
       taxTotal,
       shippingCost: finalShippingCost,
+      internalCarrierCostCop,
       total,
+      amountDueNowCop,
+      paidAmountCop: 0,
+      remainingBalanceOnDeliveryCop,
+      codControl,
       paymentProvider: input.paymentProvider,
       paymentMethodLabel: input.paymentMethodLabel,
       paymentTransactionRef,
       externalProviderRef: null,
       invoiceReference: null,
       notes: input.customer.notes?.trim() || null,
-      internalNotes: `Transportadora preferida en checkout: ${input.carrierCode}${isCashOnDelivery ? ` · RECAUDO CONTRA ENTREGA: $${total.toLocaleString("es-CO")} COP` : ""}`,
+      internalNotes: `Transportadora: ${input.carrierCode}${
+        effectiveCodMode === "COD_SHIPPING_PREPAID"
+          ? ` · ANTICIPO ENVÍO A PAGAR AHORA: $${amountDueNowCop.toLocaleString("es-CO")} COP · SALDO PRODUCTOS AL RECIBIR: $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP`
+          : isCodWorkflow
+            ? ` · RECAUDO CONTRA ENTREGA: $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP`
+            : " · ENVÍO GRATIS (100% PREPAGO ONLINE)"
+      }`,
       tags: orderTags,
       items: orderItems,
       allocations,
@@ -1676,13 +1839,19 @@ export async function createCheckoutOrder(input: {
         {
           id: `ev-${crypto.randomUUID().slice(0, 6)}`,
           type: isCashOnDelivery ? "COD_ORDER_CONFIRMED" : "ORDER_CREATED",
-          title: isCashOnDelivery
-            ? "Pedido Contra Entrega confirmado y stock comprometido para despacho"
-            : "Pedido creado y stock reservado",
-          description: isCashOnDelivery
-            ? `Pedido ${orderNumber} confirmado bajo modalidad Pago Contra Entrega. Recaudo al entregar: $${total.toLocaleString("es-CO")} COP.`
-            : `Reserva transaccional activa por 30 minutos para ${orderNumber}. Total: $${total.toLocaleString("es-CO")} COP.`,
-          actor: "Checkout Quavite",
+          title:
+            effectiveCodMode === "COD_SHIPPING_PREPAID"
+              ? "Pedido Contra Entrega con Anticipo de Envío creado"
+              : isCashOnDelivery
+                ? "Pedido Contra Entrega confirmado y stock comprometido para despacho"
+                : "Pedido creado con Envío Gratis y stock reservado",
+          description:
+            effectiveCodMode === "COD_SHIPPING_PREPAID"
+              ? `Pedido ${orderNumber}: Anticipo de envío a pagar ahora: $${amountDueNowCop.toLocaleString("es-CO")} COP. Saldo productos a recaudar en entrega: $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP.`
+              : isCashOnDelivery
+                ? `Pedido ${orderNumber} confirmado bajo modalidad Pago Contra Entrega. Recaudo al entregar: $${total.toLocaleString("es-CO")} COP.`
+                : `Reserva transaccional activa por 30 minutos para ${orderNumber}. Envío Gratis ($0 COP). Total: $${total.toLocaleString("es-CO")} COP.`,
+          actor: "Checkout VIDECOL",
           createdAt: nowIso,
         },
       ],
@@ -1730,7 +1899,7 @@ export async function createCheckoutOrder(input: {
       environment: wompiCfg.environment,
       externalTransactionId: null,
       paymentMethodType: input.paymentMethodLabel,
-      amountCop: total,
+      amountCop: gatewayPayableCop,
       amountInCents,
       currencyCode: "COP",
       integritySignature,
@@ -1740,7 +1909,7 @@ export async function createCheckoutOrder(input: {
       settledAt: null,
       finalizedAt: null,
       merchantId: process.env.WOMPI_MERCHANT_ID?.trim() || null,
-      merchantLegalName: "Quavite Colombia",
+      merchantLegalName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
       history: [
         {
           fromState: null,
@@ -1901,11 +2070,54 @@ function confirmOrderPaymentInternal(
   }
 
   const nowIso = new Date().toISOString();
-  order.paymentStatus = "paid";
-  order.paymentLifecycleStatus = "APPROVED";
-  order.status = "paid";
+  const isShippingAdvanceConfirmation =
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+    order.paymentStatus === "pending" &&
+    (input.amountInCents === undefined ||
+      input.amountInCents === null ||
+      Math.round(input.amountInCents) === Math.round((order.amountDueNowCop ?? order.shippingCost) * 100));
+
+  if (isShippingAdvanceConfirmation && order.codControl) {
+    // Requirement 6B: "Paga el envío ahora y los productos al recibir"
+    // Treat the shipping payment as a partial payment of the order total; keep the order marked
+    // partially paid until the remaining product balance is confirmed upon delivery.
+    const shippingPaid = order.amountDueNowCop ?? order.shippingCost;
+    order.paymentStatus = "partially_paid";
+    order.paymentLifecycleStatus = "PARTIALLY_PAID";
+    order.status = "processing";
+    order.paidAmountCop = shippingPaid;
+    order.remainingBalanceOnDeliveryCop = Math.max(0, order.total - shippingPaid);
+    order.codControl.shippingPrepaidAmountCop = shippingPaid;
+    order.codControl.shippingPrepaidAt = nowIso;
+    order.codControl.shippingPrepaidTransactionRef =
+      input.externalProviderRef ?? input.idempotencyKey;
+    order.codControl.paidAmountCop = shippingPaid;
+    order.codControl.remainingBalanceOnDeliveryCop = order.remainingBalanceOnDeliveryCop;
+    order.codControl.codDeliveryStatus =
+      order.codControl.confirmationStatus === "CONFIRMED_BY_CUSTOMER" ||
+      order.codControl.confirmationStatus === "CONFIRMED_MANUAL_ADMIN"
+        ? "READY_FOR_DISPATCH"
+        : "AWAITING_CONFIRMATION";
+  } else {
+    order.paymentStatus = "paid";
+    order.paymentLifecycleStatus = "APPROVED";
+    order.status = order.fulfillmentLifecycleStatus === "DELIVERED" ? "completed" : "paid";
+    order.paidAmountCop = order.total;
+    order.remainingBalanceOnDeliveryCop = 0;
+    if (order.codControl) {
+      order.codControl.paidAmountCop = order.total;
+      order.codControl.remainingBalanceOnDeliveryCop = 0;
+      if (order.codControl.codPaymentMode !== "FULL_PREPAID") {
+        order.codControl.codDeliveryStatus = "COD_COLLECTION_CONFIRMED";
+        order.codControl.carrierSettlementStatus =
+          "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING";
+      }
+    }
+  }
+
   order.externalProviderRef = input.externalProviderRef ?? input.idempotencyKey;
-  order.invoiceReference = `FEV-2026-00${100 + db.orders.length}`;
+  order.invoiceReference = order.invoiceReference ?? `FEV-2026-00${100 + db.orders.length}`;
   order.updatedAt = nowIso;
 
   const paymentTx = db.payments.find(
@@ -2546,17 +2758,37 @@ export async function updateOrderFulfillmentLifecycle(input: {
         input.fulfillmentLifecycleStatus === "DELIVERED") &&
       order.paymentProvider !== "CASH_ON_DELIVERY" &&
       order.paymentStatus !== "paid" &&
-      order.paymentLifecycleStatus !== "APPROVED"
+      order.paymentStatus !== "partially_paid" &&
+      order.paymentLifecycleStatus !== "APPROVED" &&
+      order.paymentLifecycleStatus !== "PARTIALLY_PAID"
     ) {
       throw new Error(
-        `No se puede avanzar el pedido ${order.orderNumber} a ${input.fulfillmentLifecycleStatus} sin un pago confirmado (APPROVED).`,
+        `No se puede avanzar el pedido ${order.orderNumber} a ${input.fulfillmentLifecycleStatus} sin un pago confirmado.`,
       );
     }
 
-    // When a Contra Entrega (CASH_ON_DELIVERY) order is delivered, automatically confirm its payment collection!
+    // Requirement 6A & 6B: Dispatch gate for COD orders with shipping prepayment or confirmation requirements
+    if (
+      input.fulfillmentLifecycleStatus === "SHIPPED" &&
+      order.codControl &&
+      order.codControl.codPaymentMode !== "FULL_PREPAID"
+    ) {
+      if (
+        order.codControl.shippingPrepaymentRequired &&
+        order.codControl.shippingPrepaidAmountCop < order.shippingCost
+      ) {
+        throw new Error(
+          `No se puede despachar ${order.orderNumber}: falta confirmar el pago anticipado del envío ($${order.shippingCost.toLocaleString("es-CO")} COP).`,
+        );
+      }
+    }
+
+    // When a Contra Entrega (or COD_SHIPPING_PREPAID) order is delivered, automatically confirm its remaining payment collection!
     if (
       input.fulfillmentLifecycleStatus === "DELIVERED" &&
-      order.paymentProvider === "CASH_ON_DELIVERY" &&
+      (order.paymentProvider === "CASH_ON_DELIVERY" ||
+        order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" ||
+        order.codControl?.codPaymentMode === "COD_FULL_ON_DELIVERY") &&
       order.paymentStatus !== "paid"
     ) {
       confirmOrderPaymentInternal(db, outbox, {
@@ -3100,7 +3332,15 @@ export function lookupPublicOrderTracking(input: {
         destinationCity: order.shippingAddress.city,
         destinationDepartment: order.shippingAddress.department,
         maskedAddress: `${order.shippingAddress.addressLine1.slice(0, 14)}••• (${order.shippingAddress.neighborhood ?? order.shippingAddress.city})`,
+        subtotalCop: order.subtotal,
+        discountTotalCop: order.discountTotal,
+        shippingCostCop: order.shippingCost,
         totalCop: order.total,
+        amountDueNowCop: order.amountDueNowCop ?? order.total,
+        paidAmountCop: order.paidAmountCop ?? (order.paymentStatus === "paid" ? order.total : 0),
+        remainingBalanceOnDeliveryCop: order.remainingBalanceOnDeliveryCop ?? 0,
+        codPaymentMode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
+        codDeliveryStatus: order.codControl?.codDeliveryStatus ?? null,
         items: order.items.map((i) => ({
           sku: i.sku,
           title: i.productTitle,
@@ -4628,5 +4868,507 @@ export async function clearOperationalData(input: {
       summary: `Tablas operativas (Pedidos, Pagos, Webhooks, Carritos Abandonados, Clientes, Envíos, Devoluciones, Traslados, Órdenes de Compra) reiniciadas en cero por ${input.actorEmail}.`,
     });
   });
+}
+
+/**
+ * 12. CASH ON DELIVERY (CONTRA ENTREGA) REJECTED-ORDER CONTROLS & COORDINADORA WORKFLOW
+ */
+export async function confirmCodOrderBeforeDispatch(input: {
+  orderId: string;
+  confirmationStatus: "CONFIRMED_BY_CUSTOMER" | "CONFIRMED_MANUAL_ADMIN" | "CONFIRMATION_REJECTED";
+  channel?: "MANUAL_ADMIN" | "WHATSAPP_MANUAL" | "PHONE_CALL";
+  carrierPortalProbabilityScore?: number | null;
+  reviewNotes?: string;
+  actorEmail: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order || !order.codControl) {
+      throw new Error("Pedido Contra Entrega no encontrado.");
+    }
+    const nowIso = new Date().toISOString();
+    order.codControl.confirmationStatus = input.confirmationStatus;
+    order.codControl.confirmationChannel = input.channel ?? "MANUAL_ADMIN";
+    order.codControl.confirmedAt = nowIso;
+    order.codControl.confirmedBy = input.actorEmail;
+
+    if (input.carrierPortalProbabilityScore !== undefined) {
+      order.codControl.customerDeliveryHistory.carrierPortalProbabilityScore =
+        input.carrierPortalProbabilityScore;
+    }
+    order.codControl.customerDeliveryHistory.reviewedByAdmin = true;
+    order.codControl.customerDeliveryHistory.reviewedByEmail = input.actorEmail;
+    order.codControl.customerDeliveryHistory.reviewedAt = nowIso;
+    if (input.reviewNotes !== undefined) {
+      order.codControl.customerDeliveryHistory.reviewNotes = input.reviewNotes.trim() || null;
+    }
+
+    if (input.confirmationStatus === "CONFIRMATION_REJECTED") {
+      order.codControl.codDeliveryStatus = "REFUSED";
+    } else {
+      const shippingReady =
+        !order.codControl.shippingPrepaymentRequired ||
+        order.codControl.shippingPrepaidAmountCop >= order.shippingCost;
+      order.codControl.codDeliveryStatus = shippingReady
+        ? "READY_FOR_DISPATCH"
+        : "AWAITING_SHIPPING_PAYMENT";
+    }
+
+    order.updatedAt = nowIso;
+    order.timeline.push({
+      id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+      type: "COD_CONFIRMATION_UPDATED",
+      title: `Confirmación Contra Entrega: ${input.confirmationStatus}`,
+      description: `Canal: ${order.codControl.confirmationChannel} · Estado Despacho: ${order.codControl.codDeliveryStatus}${input.reviewNotes ? ` · Notas: ${input.reviewNotes}` : ""}`,
+      actor: input.actorEmail,
+      createdAt: nowIso,
+    });
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: "ADMIN",
+      action: "COD_ORDER_CONFIRMATION",
+      entityType: "Order",
+      entityId: order.id,
+      summary: `Confirmación de pedido Contra Entrega ${order.orderNumber} registrada (${input.confirmationStatus} → ${order.codControl.codDeliveryStatus}).`,
+    });
+
+    return order;
+  });
+}
+
+export async function updateCodOrderDeliveryAndSettlement(input: {
+  orderId: string;
+  codDeliveryStatus: CodDeliveryLifecycleStatus;
+  carrierSettlementStatus?: CodCarrierSettlementStatus;
+  carrierSettlementRef?: string;
+  returnCarrierCostCop?: number;
+  restockReturnedGoods?: boolean;
+  inspectionCondition?: "SEALED_NEW" | "DAMAGED";
+  notes?: string;
+  actorEmail: string;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order || !order.codControl) {
+      throw new Error("Pedido Contra Entrega no encontrado.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevDeliveryStatus = order.codControl.codDeliveryStatus;
+    order.codControl.codDeliveryStatus = input.codDeliveryStatus;
+
+    if (input.returnCarrierCostCop !== undefined && input.returnCarrierCostCop >= 0) {
+      order.codControl.returnCarrierCostCop = Math.round(input.returnCarrierCostCop);
+    }
+
+    if (input.carrierSettlementStatus) {
+      order.codControl.carrierSettlementStatus = input.carrierSettlementStatus;
+      if (input.carrierSettlementStatus === "SETTLEMENT_RECEIVED_BY_MERCHANT") {
+        order.codControl.carrierSettledAt = nowIso;
+        order.codControl.carrierSettlementRef =
+          input.carrierSettlementRef?.trim() || `LIQ-COORD-${order.orderNumber}`;
+      }
+    }
+
+    // Handle COD collection confirmed
+    if (input.codDeliveryStatus === "COD_COLLECTION_CONFIRMED") {
+      order.paymentStatus = "paid";
+      order.paymentLifecycleStatus = "APPROVED";
+      order.status = "completed";
+      order.fulfillmentStatus = "delivered";
+      order.fulfillmentLifecycleStatus = "DELIVERED";
+      order.paidAmountCop = order.total;
+      order.remainingBalanceOnDeliveryCop = 0;
+      order.codControl.paidAmountCop = order.total;
+      order.codControl.remainingBalanceOnDeliveryCop = 0;
+      if (order.codControl.carrierSettlementStatus === "COLLECTION_PENDING") {
+        order.codControl.carrierSettlementStatus =
+          "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING";
+      }
+    } else if (input.codDeliveryStatus === "DELIVERED") {
+      order.fulfillmentStatus = "delivered";
+      order.fulfillmentLifecycleStatus = "DELIVERED";
+    } else if (input.codDeliveryStatus === "IN_TRANSIT") {
+      order.fulfillmentStatus = "shipped";
+      order.fulfillmentLifecycleStatus = "SHIPPED";
+    } else if (
+      input.codDeliveryStatus === "RETURNED" &&
+      input.restockReturnedGoods &&
+      !order.codControl.returnRestockApproved
+    ) {
+      // Restock returned products ONLY after physical receipt and inspection approval
+      const cond = input.inspectionCondition ?? "SEALED_NEW";
+      for (const alloc of order.allocations) {
+        const level = db.inventoryLevels.find(
+          (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+        );
+        if (!level) continue;
+        const prevOnHand = level.onHand;
+        const prevAvail = level.available;
+
+        if (alloc.status === "COMMITTED" || alloc.status === "RESERVED") {
+          level.committed = Math.max(0, level.committed - alloc.quantity);
+          level.reserved = Math.max(0, level.reserved - alloc.quantity);
+        }
+
+        if (cond === "SEALED_NEW") {
+          level.available += alloc.quantity;
+        } else {
+          level.damaged += alloc.quantity;
+        }
+        alloc.status = "RELEASED";
+        recomputeAndValidateInventoryLevel(level);
+
+        appendInventoryMovement(db, {
+          productId: level.productId,
+          variantId: level.variantId,
+          sku: level.sku,
+          warehouseId: level.warehouseId,
+          previousOnHand: prevOnHand,
+          newOnHand: level.onHand,
+          previousAvailable: prevAvail,
+          newAvailable: level.available,
+          quantityDelta: cond === "SEALED_NEW" ? alloc.quantity : 0,
+          category: cond === "SEALED_NEW" ? "RETURN_RESTOCK" : "RETURN_DAMAGED",
+          reason: `Retorno físico Contra Entrega (${order.orderNumber}) recibido e inspeccionado (${cond})`,
+          relatedDocumentId: order.id,
+          relatedDocumentRef: order.orderNumber,
+          userResponsible: input.actorEmail,
+        });
+      }
+      order.codControl.returnRestockApproved = cond === "SEALED_NEW";
+      order.codControl.returnInspectedAt = nowIso;
+      order.fulfillmentLifecycleStatus = "RETURNED";
+      order.fulfillmentStatus = "returned";
+    }
+
+    order.updatedAt = nowIso;
+    order.timeline.push({
+      id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+      type: `COD_${input.codDeliveryStatus}`,
+      title: `Seguimiento Contra Entrega: ${prevDeliveryStatus} → ${input.codDeliveryStatus}`,
+      description: `Estado Pago Cliente: ${order.paymentStatus.toUpperCase()} · Liquidación Transportadora: ${order.codControl.carrierSettlementStatus}${
+        input.notes ? ` · ${input.notes}` : ""
+      }`,
+      actor: input.actorEmail,
+      createdAt: nowIso,
+    });
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: "ADMIN",
+      action: "COD_DELIVERY_STATUS_UPDATED",
+      entityType: "Order",
+      entityId: order.id,
+      summary: `Pedido Contra Entrega ${order.orderNumber}: ${prevDeliveryStatus} → ${input.codDeliveryStatus} (Liquidación: ${order.codControl.carrierSettlementStatus}).`,
+    });
+
+    return order;
+  });
+}
+
+export async function updateCodWorkflowSettings(
+  input: Partial<CodWorkflowSettings> & { actorEmail: string },
+) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const current: CodWorkflowSettings = db.codSettings ?? {
+      preferredCodCarrier: "COORDINADORA",
+      coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
+      automatedMessagingConfigured: false,
+      requireOrderConfirmationBeforeDispatch: true,
+      allowShippingPrepaymentOption: true,
+      allowFullCodWithoutAdvance: true,
+      defaultRequireShippingAdvanceForCod: false,
+      cancellationAndAdvanceRefundPolicy:
+        "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%.",
+    };
+    db.codSettings = {
+      ...current,
+      ...input,
+      preferredCodCarrier: "COORDINADORA",
+    };
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: "ADMIN",
+      action: "COD_SETTINGS_UPDATED",
+      entityType: "CodWorkflowSettings",
+      entityId: "cod-settings",
+      summary: `Configuración de Contra Entrega y controles de rechazo actualizada por ${input.actorEmail}.`,
+    });
+    return db.codSettings;
+  });
+}
+
+/**
+ * 13. AUTHENTIC CUSTOMER REVIEWS & POST-DELIVERY REVIEW COLLECTION ENGINE
+ * - Associates each review with its product and business line.
+ * - Shows "Compra verificada" ONLY when an actual qualifying order in db.orders supports it.
+ * - Keeps both positive (4-5★) and negative/critical (1-3★) legitimate feedback eligible for publication.
+ * - Supports administrator moderation and importing authentic reviews supplied by the business.
+ */
+export async function submitAuthenticCustomerReview(input: {
+  productIdOrHandle: string;
+  variantTitle?: string;
+  rating: number;
+  title: string;
+  comment: string;
+  customerDisplayName: string;
+  customerEmail: string;
+  city: string;
+  orderNumber?: string;
+  photoUrl?: string | null;
+  photoCaption?: string | null;
+  autoPublish?: boolean;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanName = input.customerDisplayName.trim();
+    const cleanEmail = input.customerEmail.trim().toLowerCase();
+    const cleanTitle = input.title.trim();
+    const cleanComment = input.comment.trim();
+    const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
+
+    if (cleanName.length < 2 || !cleanEmail.includes("@")) {
+      throw new Error("Ingresa tu nombre y un correo electrónico válido.");
+    }
+    if (cleanTitle.length < 3 || cleanComment.length < 10) {
+      throw new Error("Ingresa un título y un comentario de al menos 10 caracteres sobre tu experiencia.");
+    }
+
+    const product = db.products.find(
+      (p) => p.id === input.productIdOrHandle || p.handle === input.productIdOrHandle,
+    );
+    if (!product) {
+      throw new Error("Producto a reseñar no encontrado en el catálogo.");
+    }
+
+    // Verify whether an actual qualifying order in db.orders supports "Compra verificada"
+    const cleanOrdNum = input.orderNumber?.trim().replace(/^#/, "").toUpperCase() || "";
+    const qualifyingOrder = db.orders.find((o) => {
+      const matchesCustomerOrOrder =
+        (cleanOrdNum && o.orderNumber.toUpperCase() === cleanOrdNum) ||
+        o.customerEmail.toLowerCase() === cleanEmail;
+      if (!matchesCustomerOrOrder) return false;
+      const isPaidOrDelivered =
+        o.paymentStatus === "paid" ||
+        o.paymentStatus === "partially_paid" ||
+        o.paymentLifecycleStatus === "APPROVED" ||
+        o.fulfillmentLifecycleStatus === "DELIVERED";
+      const hasProduct = o.items.some((i) => i.productId === product.id);
+      return isPaidOrDelivered && hasProduct;
+    });
+
+    const nowIso = new Date().toISOString();
+    const review: CustomerReview = {
+      id: `rev-${crypto.randomUUID().slice(0, 8)}`,
+      productId: product.id,
+      productHandle: product.handle,
+      productTitle: product.title,
+      variantTitle: input.variantTitle?.trim() || product.variants[0]?.title || "Presentación Estándar",
+      businessLine: product.businessLine ?? "WATER_FILTERS",
+      category: product.category,
+      rating,
+      title: cleanTitle,
+      comment: cleanComment,
+      customerDisplayName: cleanName,
+      customerEmail: cleanEmail,
+      city: input.city.trim() || "Colombia",
+      orderId: qualifyingOrder?.id ?? null,
+      orderNumber: qualifyingOrder?.orderNumber ?? (cleanOrdNum || null),
+      verifiedPurchase: Boolean(qualifyingOrder),
+      status: input.autoPublish === false ? "PENDING_MODERATION" : "PUBLISHED",
+      photoUrl: input.photoUrl?.trim() || null,
+      photoCaption: input.photoCaption?.trim() || null,
+      helpfulCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (!Array.isArray(db.reviews)) {
+      db.reviews = [];
+    }
+    db.reviews.unshift(review);
+
+    outbox.audit({
+      actorEmail: cleanEmail,
+      actorRole: "SUPPORT",
+      action: "CUSTOMER_REVIEW_SUBMITTED",
+      entityType: "CustomerReview",
+      entityId: review.id,
+      summary: `Reseña (${rating}★) enviada para ${product.title} por ${cleanName} (${
+        review.verifiedPurchase
+          ? `Compra Verificada: ${qualifyingOrder?.orderNumber}`
+          : "Sin orden verificada asociada"
+      }).`,
+    });
+
+    return review;
+  });
+}
+
+export async function moderateCustomerReview(input: {
+  reviewId: string;
+  action: "PUBLISHED" | "PENDING_MODERATION" | "REJECTED" | "DELETE";
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.reviews)) db.reviews = [];
+    const idx = db.reviews.findIndex((r) => r.id === input.reviewId);
+    if (idx === -1) throw new Error("Reseña no encontrada.");
+
+    const target = db.reviews[idx];
+    if (input.action === "DELETE") {
+      db.reviews.splice(idx, 1);
+    } else {
+      target.status = input.action;
+      target.updatedAt = new Date().toISOString();
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_REVIEW_MODERATED",
+      entityType: "CustomerReview",
+      entityId: target.id,
+      summary: `Reseña ${target.id} (${target.productTitle} · ${target.rating}★) moderada: ${input.action}.`,
+    });
+
+    return target;
+  });
+}
+
+export async function importAuthenticCustomerReviews(input: {
+  reviews: Array<{
+    productIdOrHandle: string;
+    variantTitle?: string;
+    rating: number;
+    title: string;
+    comment: string;
+    customerDisplayName: string;
+    customerEmail?: string;
+    city?: string;
+    orderNumber?: string;
+    photoUrl?: string | null;
+    createdAt?: string;
+  }>;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.reviews)) db.reviews = [];
+    const imported: CustomerReview[] = [];
+
+    for (const item of input.reviews) {
+      const product = db.products.find(
+        (p) => p.id === item.productIdOrHandle || p.handle === item.productIdOrHandle,
+      );
+      if (!product) continue;
+
+      const cleanOrdNum = item.orderNumber?.trim().replace(/^#/, "").toUpperCase() || "";
+      const qualifyingOrder = cleanOrdNum
+        ? db.orders.find(
+            (o) =>
+              o.orderNumber.toUpperCase() === cleanOrdNum &&
+              (o.paymentStatus === "paid" ||
+                o.paymentStatus === "partially_paid" ||
+                o.fulfillmentLifecycleStatus === "DELIVERED") &&
+              o.items.some((i) => i.productId === product.id),
+          )
+        : undefined;
+
+      const nowIso = item.createdAt || new Date().toISOString();
+      const rev: CustomerReview = {
+        id: `rev-${crypto.randomUUID().slice(0, 8)}`,
+        productId: product.id,
+        productHandle: product.handle,
+        productTitle: product.title,
+        variantTitle: item.variantTitle?.trim() || product.variants[0]?.title || "Presentación Estándar",
+        businessLine: product.businessLine ?? "WATER_FILTERS",
+        category: product.category,
+        rating: Math.min(5, Math.max(1, Math.round(item.rating))),
+        title: item.title.trim(),
+        comment: item.comment.trim(),
+        customerDisplayName: item.customerDisplayName.trim(),
+        customerEmail: item.customerEmail?.trim().toLowerCase() || "cliente@videcol.co",
+        city: item.city?.trim() || "Colombia",
+        orderId: qualifyingOrder?.id ?? null,
+        orderNumber: qualifyingOrder?.orderNumber ?? (cleanOrdNum || null),
+        verifiedPurchase: Boolean(qualifyingOrder),
+        status: "PUBLISHED",
+        photoUrl: item.photoUrl?.trim() || null,
+        photoCaption: null,
+        helpfulCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.reviews.unshift(rev);
+      imported.push(rev);
+    }
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_REVIEWS_IMPORTED",
+      entityType: "CustomerReview",
+      entityId: `batch-${imported.length}`,
+      summary: `Importadas ${imported.length} reseñas auténticas al catálogo VIDECOL por ${input.actorEmail}.`,
+    });
+
+    return imported;
+  });
+}
+
+export function getPublishedReviewsAndSummary(
+  db: CommerceDatabaseState,
+  filters?: {
+    productHandle?: string;
+    businessLine?: "ALL" | BusinessLine;
+    category?: string;
+  },
+) {
+  const allPublished = (db.reviews ?? []).filter((r) => r.status === "PUBLISHED");
+
+  const filtered = allPublished.filter((r) => {
+    if (
+      filters?.productHandle &&
+      filters.productHandle !== "all" &&
+      filters.productHandle !== "ALL" &&
+      r.productHandle !== filters.productHandle
+    ) {
+      return false;
+    }
+    if (
+      filters?.businessLine &&
+      filters.businessLine !== "ALL" &&
+      r.businessLine !== filters.businessLine
+    ) {
+      return false;
+    }
+    if (filters?.category && filters.category !== "ALL" && r.category !== filters.category) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalCount = filtered.length;
+  const averageRating =
+    totalCount > 0
+      ? Number((filtered.reduce((s, r) => s + r.rating, 0) / totalCount).toFixed(1))
+      : 0;
+  const verifiedCount = filtered.filter((r) => r.verifiedPurchase).length;
+  const starDistribution = [5, 4, 3, 2, 1].map((stars) => {
+    const count = filtered.filter((r) => r.rating === stars).length;
+    const pct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
+    return { stars, count, pct };
+  });
+
+  return {
+    reviews: filtered,
+    totalCount,
+    averageRating,
+    verifiedCount,
+    starDistribution,
+  };
 }
 

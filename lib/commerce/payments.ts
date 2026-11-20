@@ -809,7 +809,17 @@ export function validateAuthoritativeOrderPayment(input: {
   reference?: string | null;
   merchantId?: string | null;
 }): { valid: boolean; error?: string } {
-  const expectedAmountInCents = Math.round(input.order.total * 100);
+  const isShippingAdvanceOnly =
+    input.order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (input.order.amountDueNowCop ?? 0) > 0 &&
+    (input.order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+    input.order.paymentStatus !== "partially_paid";
+
+  const expectedCop = isShippingAdvanceOnly
+    ? (input.order.amountDueNowCop ?? input.order.shippingCost)
+    : input.order.total;
+  const expectedAmountInCents = Math.round(expectedCop * 100);
+  const fullOrderAmountInCents = Math.round(input.order.total * 100);
   const expectedCurrency = input.order.currencyCode || "COP";
 
   if (
@@ -826,11 +836,12 @@ export function validateAuthoritativeOrderPayment(input: {
   if (
     input.amountInCents !== undefined &&
     input.amountInCents !== null &&
-    Math.round(input.amountInCents) !== expectedAmountInCents
+    Math.round(input.amountInCents) !== expectedAmountInCents &&
+    Math.round(input.amountInCents) !== fullOrderAmountInCents
   ) {
     return {
       valid: false,
-      error: `Monto de transacción no coincide con el pedido: se esperaba ${expectedAmountInCents} centavos ($${input.order.total} COP) pero se recibió ${input.amountInCents} centavos.`,
+      error: `Monto de transacción no coincide con el pedido: se esperaba ${expectedAmountInCents} centavos ($${expectedCop} COP) pero se recibió ${input.amountInCents} centavos.`,
     };
   }
 
@@ -946,7 +957,11 @@ export async function createPaymentGatewaySession(
     mobileDeepLinkBaseUrl?: string;
   },
 ): Promise<PaymentSessionResult> {
-  const amountInCents = Math.round(order.total * 100);
+  const isShippingAdvanceOnly =
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.amountDueNowCop ?? 0) > 0;
+  const payableCop = isShippingAdvanceOnly ? order.amountDueNowCop! : order.total;
+  const amountInCents = Math.round(payableCop * 100);
   const reference = order.paymentTransactionRef;
   const cfg = inspectWompiConfiguration({
     runtimeLiveAuthorized: options?.runtimeLiveAuthorized,
@@ -1042,16 +1057,26 @@ export async function createPaymentGatewaySession(
 
         const preferencePayload: Record<string, unknown> = {
           external_reference: order.id,
-          statement_descriptor: "QUAVITE COLOMBIA",
-          items: order.items.map((item) => ({
-            id: item.sku,
-            title: `${item.productTitle} (${item.variantTitle})`,
-            quantity: item.quantity,
-            currency_id: "COP",
-            unit_price: item.unitPriceSnapshot,
-          })),
+          statement_descriptor: "VIDECOL COLOMBIA",
+          items: isShippingAdvanceOnly
+            ? [
+                {
+                  id: `SHIP-${order.orderNumber}`,
+                  title: `Anticipo de Envío Contra Entrega — Pedido ${order.orderNumber}`,
+                  quantity: 1,
+                  currency_id: "COP",
+                  unit_price: payableCop,
+                },
+              ]
+            : order.items.map((item) => ({
+                id: item.sku,
+                title: `${item.productTitle} (${item.variantTitle})`,
+                quantity: item.quantity,
+                currency_id: "COP",
+                unit_price: item.unitPriceSnapshot,
+              })),
           shipments: {
-            cost: order.shippingCost,
+            cost: isShippingAdvanceOnly ? 0 : order.shippingCost,
             mode: "not_specified",
           },
           payer: {

@@ -84,3 +84,11 @@ sequenceDiagram
   - Test explicit merchant authorization gate (blocking live payments unless authorized).
   - Test blocking simulated approvals in production mode.
   - Test authoritative Wompi REST API verification, webhook checksum validation, order confirmation email dispatch, and settlement status tracking.
+- [x] **Phase 6**: Dual Business Line (`WATER_FILTERS` & `ECOLOGICAL_PRODUCTS`), VIDECOL Branding (`logo-videcol.png`), Content Isolation, Dedicated `"Reseñas"` (`/resenas`), Redesigned `"Ser Distribuidores"` (`/distribuidores`, replacing `"Contacto B2B"`), Mobile Checkout Redesign, Free Shipping on Prepaid Orders, and Cash on Delivery Rejected-Order Controls (Coordinadora):
+  - **Navigation & Dedicated Views**:
+    - Remove `"Contacto B2B"` / `"Contactos"` and maintain two separate routes in navigation:
+      - **`"Reseñas"` (`/resenas`)**: Dedicated solely to authentic customer reviews (`commerceDb.reviews`), supporting water filters, replacement cartridges, compostable bags, and ecological products, with verified purchase validation against real orders (`db.orders`) and Admin moderation/import.
+      - **`"Ser Distribuidores"` (`/distribuidores`)**: Redesigned high-conversion distributor program page & section for becoming an authorized VIDECOL distributor across both business lines.
+  - **Strict Content Isolation**: Filter views show only filters/cartridges; ecological views show only ecological products; bag views show only bags, descriptions, stock, and reviews; product detail pages load product-specific technical accordions, same-line related products, and DB-calculated review counts.
+  - **Free Shipping & COD Controls**: `$0 COP` (`"Envío gratis"`) for 100% online prepaid orders (preserving `internalCarrierCostCop` internally), explicit shipping quote for Cash on Delivery, optional shipping prepayment (`"Paga el envío ahora y los productos al recibir"`, `COD_SHIPPING_PREPAID`), customer delivery history check (`UNKNOWN_HISTORY` for new customers), and 12-stage COD delivery & carrier settlement tracking.
+
