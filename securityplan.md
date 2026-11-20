@@ -89,3 +89,39 @@ El inventario de **VIDECOL** opera sobre un motor transaccional atómico compart
 6. **Guardar y Verificar en la Tienda**:
    - Haz clic en **"+ Crear Producto y Registrar Stock Inicial"**.
    - El sistema registra el movimiento inicial en el Kardex, invalida la caché de Next.js y publica el producto de inmediato en `/products?linea=ECOLOGICAL_PRODUCTS`.
+
+---
+
+## 4. Checklist de Verificación con Resultados Reales, Commit SHA y Despliegue en Vercel
+
+### 4.1 Resultados de la Suite Automatizada E2E y Build de Producción
+- **Verificación TypeScript (`npx tsc --noEmit`)**: `0 errores`.
+- **Suite Automatizada E2E y Concurrencia (`npm test` · [`tests/enterprise-commerce.test.mts`](tests/enterprise-commerce.test.mts:1))**: **`20 / 20` pruebas aprobadas (`0` fallos)**:
+  - [x] **Subtest 1–4**: Creación de productos/variantes, unicidad de SKU, ecuación contable de inventario, traslados multi-bodega y órdenes de compra (PO) con Costo Promedio Ponderado (WAC).
+  - [x] **Subtest 5–8**: Kits BOM, bloqueo atómico contra sobreventa concurrente, idempotencia ante webhooks duplicados y liberación de stock en reservas expiradas o cancelaciones.
+  - [x] **Subtest 9–14**: Envíos, deduplicación de eventos de rastreo, protección IDOR en `/rastrear`, devoluciones (RMA) con reintegro solo tras inspección física, firmas HMAC-SHA256 de Wompi, recuperación de carritos abandonados (1h/24h/72h) y ciclo completo de fulfillment.
+  - [x] **Subtest 15–17**: Aislamiento Producción vs. Sandbox de Wompi, Compra Contra Entrega (`CASH_ON_DELIVERY`), dos líneas de negocio (`WATER_FILTERS` y `ECOLOGICAL_PRODUCTS`), conversión pack-a-unidad (`unitsPerPack`), atribución proporcional en pedidos mixtos y trazabilidad 360° (`/admin/orders/[id]`).
+  - [x] **Subtest 18**: Envío Gratis (`$0 COP`) en todo pedido que no sea Contra Entrega (conservando `internalCarrierCostCop`), modalidad *"Paga el envío ahora y los productos al recibir"* (`COD_SHIPPING_PREPAID`), historial de entregas del cliente (`UNKNOWN_HISTORY` / `HAS_REFUSALS`), 12 estados COD y aislamiento de reseñas auténticas.
+  - [x] **Subtest 19**: Flujo E2E Admin → Storefront (`DRAFT` → edición de precio/presentación/imagen → `ACTIVE`), sanitización anti-XSS (`sanitizeStorefrontHtml`), validación de subida de imágenes (`validateSafeImageUrlOrDataUri`), protección de órdenes históricas pagadas contra borrado físico, CRUD y activación/desactivación de cuentas de personal (`StaffAccount`) con bloqueo de escalada de privilegios y analítica extendida COD/categorías/packs.
+
+### 4.2 Smoke Checks de Producción en Vercel (`HTTP 200 OK`)
+- `https://filtro-agua.vercel.app/` → **HTTP 200 OK**
+- `https://filtro-agua.vercel.app/products?linea=ECOLOGICAL_PRODUCTS` → **HTTP 200 OK**
+- `https://filtro-agua.vercel.app/products?linea=WATER_FILTERS` → **HTTP 200 OK**
+- `https://filtro-agua.vercel.app/resenas` → **HTTP 200 OK** (verificada presencia de reseñas restauradas `Camila Restrepo`, `Marcela Restrepo` y enlaces oficiales `@videcolproductosecologicos`)
+- `https://filtro-agua.vercel.app/distribuidores` → **HTTP 200 OK**
+- `https://filtro-agua.vercel.app/checkout` → **HTTP 200 OK**
+- `https://filtro-agua.vercel.app/admin` → **HTTP 200 OK**
+
+### 4.3 Dependencias Externas Opcionales y Consideraciones Operativas
+- **Persistencia en Entorno Serverless (Vercel)**: Cuando no se define `DATABASE_URL` hacia una instancia externa de PostgreSQL administrada, el motor transaccional persiste en el sistema de archivos local/efímero del contenedor (`os.tmpdir()`). Para persistencia multi-instancia permanente en Vercel Serverless, se recomienda conectar `DATABASE_URL` (PostgreSQL con el esquema incluido en [`prisma/schema.prisma`](prisma/schema.prisma:1)).
+- **Integraciones Externas Opcionales**:
+  - API automática de WhatsApp/SMS para confirmación de Contra Entrega (`WHATSAPP_CLOUD_API_TOKEN` / `TWILIO_AUTH_TOKEN`): cuando no está configurada, el sistema opera con confirmación manual por administrador en `/admin`.
+  - API directa de guías Coordinadora (`COORDINADORA_API_KEY`): cuando no está configurada, el sistema opera con cotización tarifaria nacional integrada y registro manual de puntaje del portal de Coordinadora.
+
+### 4.4 Información de Versión y Despliegue
+- **Repositorio GitHub**: `https://github.com/SantiagoMunarOrtiz/EmpresaMillonaria.git` (rama `main`)
+- **Commit SHA de Código y Despliegue**: `211190dab9109204e703b3ee1267fa124a458247`
+- **URL de Producción en Vercel (Alias Principal)**: `https://filtro-agua.vercel.app`
+- **URL de Inspección de Despliegue Vercel**: `https://filtro-agua-g0uxmetdq-santiago-munars-projects.vercel.app`
+
