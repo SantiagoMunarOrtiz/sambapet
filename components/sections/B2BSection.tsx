@@ -111,6 +111,31 @@ export function B2BSection() {
       const res = await submitB2BInquiryAction(values);
       setResult(res);
       if (res.ok) {
+        // Also dispatch browser-side FormSubmit AJAX relay so FormSubmit's browser check passes
+        if (res.emailProvider === "FORMSUBMIT" || res.emailProvider === "OUTBOX_LEDGER") {
+          window
+            .fetch("https://formsubmit.co/ajax/munarsantiago1@gmail.com", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              },
+              body: JSON.stringify({
+                _subject: `[Quavite B2B / Proveedores] ${values.company} — ${values.name}`,
+                _replyto: values.email,
+                _template: "table",
+                Referencia: res.inquiryId ?? "B2B",
+                Nombre: values.name,
+                Empresa: values.company,
+                Correo_Corporativo: values.email,
+                Pais_Ciudad: values.country,
+                Linea_de_Interes: values.productType,
+                Volumen_Estimado: values.volume,
+                Mensaje: values.message,
+              }),
+            })
+            .catch(() => undefined);
+        }
         setValues(INITIAL_FORM);
       }
     } finally {

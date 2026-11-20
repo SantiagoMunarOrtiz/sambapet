@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import tls from "node:tls";
 import type { AbandonedCartItem, Order, RecoveryReminderStage } from "./types";
 
 export interface TransactionalEmailInput {
@@ -18,10 +19,114 @@ export interface TransactionalEmailInput {
 
 export interface TransactionalEmailResult {
   ok: boolean;
-  provider: "RESEND" | "SENDGRID" | "FORMSUBMIT" | "WEBHOOK" | "OUTBOX_LEDGER";
+  provider: "RESEND" | "GMAIL_SMTP" | "SENDGRID" | "FORMSUBMIT" | "WEBHOOK" | "OUTBOX_LEDGER";
   messageId: string | null;
   deliveredAt: string | null;
   error: string | null;
+}
+
+/**
+ * Built-in zero-dependency TLS SMTP client (port 465 implicit TLS, e.g. smtp.gmail.com).
+ * Allows sending real emails directly from munarsantiago1@gmail.com when SMTP_PASS / GMAIL_APP_PASSWORD is set.
+ */
+async function sendViaDirectTlsSmtp(input: {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  from: string;
+  to: string;
+  replyTo?: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ ok: boolean; messageId: string | null; error: string | null }> {
+  return new Promise((resolve) => {
+    const socket = tls.connect(
+      { host: input.host, port: input.port, servername: input.host, rejectUnauthorized: true },
+      () => undefined,
+    );
+
+    let buffer = "";
+    let step = 0;
+    let resolved = false;
+    const finish = (res: { ok: boolean; messageId: string | null; error: string | null }) => {
+      if (resolved) return;
+      resolved = true;
+      try {
+        socket.end();
+      } catch {
+        // Ignore socket close error
+      }
+      resolve(res);
+    };
+
+    socket.setTimeout(10_000, () => finish({ ok: false, messageId: null, error: "SMTP timeout" }));
+    socket.on("error", (err) => finish({ ok: false, messageId: null, error: err.message }));
+
+    const sendLine = (line: string) => {
+      socket.write(`${line}\r\n`);
+    };
+
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      const lines = buffer.split("\r\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        if (!line || (line.length >= 4 && line[3] === "-")) continue;
+        const code = Number.parseInt(line.slice(0, 3), 10);
+
+        if (step === 0 && code === 220) {
+          step = 1;
+          sendLine("EHLO quavite.co");
+        } else if (step === 1 && code === 250) {
+          step = 2;
+          sendLine("AUTH LOGIN");
+        } else if (step === 2 && code === 334) {
+          step = 3;
+          sendLine(Buffer.from(input.user, "utf8").toString("base64"));
+        } else if (step === 3 && code === 334) {
+          step = 4;
+          sendLine(Buffer.from(input.pass, "utf8").toString("base64"));
+        } else if (step === 4 && code === 235) {
+          step = 5;
+          sendLine(`MAIL FROM:<${input.user}>`);
+        } else if (step === 5 && code === 250) {
+          step = 6;
+          sendLine(`RCPT TO:<${input.to}>`);
+        } else if (step === 6 && (code === 250 || code === 251)) {
+          step = 7;
+          sendLine("DATA");
+        } else if (step === 7 && code === 354) {
+          step = 8;
+          const msgId = `<${crypto.randomUUID()}@quavite.co>`;
+          const encodedSubject = `=?UTF-8?B?${Buffer.from(input.subject, "utf8").toString("base64")}?=`;
+          const headers = [
+            `Message-ID: ${msgId}`,
+            `Date: ${new Date().toUTCString()}`,
+            `From: ${input.from}`,
+            `To: <${input.to}>`,
+            ...(input.replyTo ? [`Reply-To: <${input.replyTo}>`] : []),
+            `Subject: ${encodedSubject}`,
+            "MIME-Version: 1.0",
+            'Content-Type: text/html; charset="UTF-8"',
+            "Content-Transfer-Encoding: base64",
+            "",
+            Buffer.from(input.html, "utf8").toString("base64"),
+            ".",
+          ].join("\r\n");
+          sendLine(headers);
+        } else if (step === 8 && code === 250) {
+          step = 9;
+          sendLine("QUIT");
+          finish({ ok: true, messageId: `smtp-${crypto.randomUUID().slice(0, 10)}`, error: null });
+        } else if (code >= 400) {
+          finish({ ok: false, messageId: null, error: `SMTP ${code}: ${line}` });
+        }
+      }
+    });
+  });
 }
 
 function escapeHtml(str: string): string {
@@ -263,13 +368,13 @@ export async function sendTransactionalEmail(
   }
 
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
-  const fromAddress =
-    process.env.EMAIL_FROM_ADDRESS?.trim() || "Quavite Colombia <notificaciones@quavite.co>";
+  const configuredFrom = process.env.EMAIL_FROM_ADDRESS?.trim();
+  const fromAddress = configuredFrom || "Quavite Colombia <onboarding@resend.dev>";
 
-  // 1. Resend Provider
+  // 1. Resend Provider (with automatic fallback to onboarding@resend.dev if custom domain is not verified yet)
   if (resendApiKey) {
     try {
-      const res = await fetch("https://api.resend.com/emails", {
+      let res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
@@ -285,6 +390,25 @@ export async function sendTransactionalEmail(
           text: input.text,
         }),
       });
+
+      if (!res.ok && configuredFrom && !configuredFrom.includes("onboarding@resend.dev")) {
+        res = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: "Quavite Colombia <onboarding@resend.dev>",
+            to: [input.to],
+            ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+            subject: input.subject,
+            html: input.html,
+            text: input.text,
+          }),
+        });
+      }
+
       if (res.ok) {
         const json = (await res.json()) as { id?: string };
         return {
@@ -310,6 +434,42 @@ export async function sendTransactionalEmail(
         messageId: null,
         deliveredAt: null,
         error: err instanceof Error ? err.message : "Error de red con Resend API.",
+      };
+    }
+  }
+
+  // 2. Direct Gmail / TLS SMTP Provider (when SMTP_PASS or GMAIL_APP_PASSWORD is set)
+  const smtpUser = (
+    process.env.SMTP_USER ??
+    process.env.CONTACT_NOTIFICATION_EMAIL ??
+    "munarsantiago1@gmail.com"
+  ).trim();
+  const smtpPass = (process.env.SMTP_PASS ?? process.env.GMAIL_APP_PASSWORD ?? "")
+    .replace(/\s+/g, "")
+    .trim();
+  const smtpHost = (process.env.SMTP_HOST ?? "smtp.gmail.com").trim();
+  const smtpPort = Number.parseInt(process.env.SMTP_PORT ?? "465", 10) || 465;
+
+  if (smtpUser && smtpPass) {
+    const smtpRes = await sendViaDirectTlsSmtp({
+      host: smtpHost,
+      port: smtpPort,
+      user: smtpUser,
+      pass: smtpPass,
+      from: `"Quavite Colombia" <${smtpUser}>`,
+      to: input.to,
+      replyTo: input.replyTo,
+      subject: input.subject,
+      html: input.html,
+      text: input.text,
+    });
+    if (smtpRes.ok) {
+      return {
+        ok: true,
+        provider: "GMAIL_SMTP",
+        messageId: smtpRes.messageId,
+        deliveredAt: new Date().toISOString(),
+        error: null,
       };
     }
   }
@@ -548,8 +708,13 @@ export async function sendB2BInquiryNotificationEmail(input: {
 
   const text = `NUEVA SOLICITUD B2B / PROVEEDORES QUAVITE (${input.inquiryId})\n\nContacto: ${input.name}\nEmpresa: ${input.company}\nCorreo: ${input.email}\nPaís/Ciudad: ${input.country}\nLínea de Interés: ${input.productType}\nVolumen Estimado: ${input.volume}\n\nMensaje:\n${input.message}\n`;
 
-  // 1. If Resend or SendGrid is configured, use primary transactional email engine
-  if (process.env.RESEND_API_KEY?.trim() || process.env.SENDGRID_API_KEY?.trim()) {
+  // 1. If Resend, Gmail SMTP, or SendGrid is configured, use primary transactional email engine
+  if (
+    process.env.RESEND_API_KEY?.trim() ||
+    process.env.SMTP_PASS?.trim() ||
+    process.env.GMAIL_APP_PASSWORD?.trim() ||
+    process.env.SENDGRID_API_KEY?.trim()
+  ) {
     const primaryRes = await sendTransactionalEmail({
       to: recipientEmail,
       replyTo: input.email,
