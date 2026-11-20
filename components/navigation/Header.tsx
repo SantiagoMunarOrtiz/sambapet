@@ -225,8 +225,13 @@ export function Header() {
               <Link href="/search" onClick={() => setMenuOpen(false)} className="hover:text-ink">
                 Buscar en el catálogo
               </Link>
-              <Link href="/cart" onClick={() => setMenuOpen(false)} className="hover:text-ink">
-                Carrito ({cart.totalQuantity})
+              <Link
+                href="/cart"
+                onClick={() => setMenuOpen(false)}
+                suppressHydrationWarning
+                className="hover:text-ink"
+              >
+                Carrito (<span suppressHydrationWarning>{cart.totalQuantity}</span>)
               </Link>
             </div>
           </div>

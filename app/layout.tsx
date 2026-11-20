@@ -84,9 +84,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-dvh w-full max-w-full overflow-x-hidden">
         <CartProvider>
-          <Suspense fallback={<div className="fixed inset-x-0 top-0 z-50 h-[var(--header-h)]" />}>
-            <Header />
-          </Suspense>
+          <Header />
           <main id="main" className="w-full max-w-full overflow-x-hidden">{children}</main>
           <Footer />
           <WhatsAppFloat />

@@ -82,15 +82,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  // Load the persisted cart after hydration so the static shell stays cacheable.
+  // Load the persisted cart after hydration completes so the static shell stays cacheable
+  // and never mutates during React's selective hydration pass.
   useEffect(() => {
     let active = true;
-    getCartAction()
-      .then((c) => active && setCart(c))
-      .catch(() => undefined);
+    const timer = window.setTimeout(() => {
+      getCartAction()
+        .then((c) => {
+          if (active) setCart(c);
+        })
+        .catch(() => undefined);
+    }, 0);
 
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, []);
 

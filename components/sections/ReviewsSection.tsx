@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { type ChangeEvent, type FormEvent, useMemo, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CameraIcon,
@@ -78,11 +78,19 @@ export function ReviewsSection({
   defaultProductHandle?: ReviewProductHandle | "all";
   productTitleContext?: string;
 }) {
-  const [reviews, setReviews] = useState<VerifiedReview[]>(loadInitialReviews);
+  const [reviews, setReviews] = useState<VerifiedReview[]>(INITIAL_VERIFIED_REVIEWS);
   const [activeFilter, setActiveFilter] = useState<ReviewProductHandle | "all" | "photos">(
     defaultProductHandle,
   );
-  const [votedIds, setVotedIds] = useState<Record<string, boolean>>(loadInitialVotes);
+  const [votedIds, setVotedIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      setReviews(loadInitialReviews());
+      setVotedIds(loadInitialVotes());
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
   const [showForm, setShowForm] = useState(false);
   const [submittedCoupon, setSubmittedCoupon] = useState<string | null>(null);
   const [copiedCoupon, setCopiedCoupon] = useState(false);
