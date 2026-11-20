@@ -285,32 +285,35 @@ export function ReviewsSection({
     >
       <div className="container-x">
         {/* Encabezado de Marketing & Prueba Social */}
-        <div className="flex flex-col justify-between gap-6 border-b border-line pb-10 lg:flex-row lg:items-end">
+        <div className="flex flex-col justify-between gap-5 border-b border-line pb-8 lg:flex-row lg:items-end lg:pb-10">
           <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-sage/35 bg-sage/15 px-3.5 py-1 text-xs font-semibold text-sage-deep">
+            <div className="inline-flex items-center gap-2 rounded-full border border-sage/35 bg-sage/15 px-3 py-1 text-xs font-semibold text-sage-deep">
               <VerifiedBadgeIcon size={15} />
-              <span>100% Compras Verificadas · Hogares Reales con Quavite</span>
+              <span>100% Compras Verificadas · Hogares en Colombia</span>
             </div>
-            <h2 id="reviews-heading" className="display-l mt-3.5 text-ink">
+            <h2 id="reviews-heading" className="display-l mt-3 text-ink">
               {productTitleContext
-                ? `Opiniones Reales sobre ${productTitleContext}`
-                : "Lo Que Dicen las Familias Que Purifican su Agua con Quavite."}
+                ? `Opiniones sobre ${productTitleContext}`
+                : "Familias Reales Purificando su Agua."}
             </h2>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-mute">
+              Fotos e instalaciones reales de clientes que dejaron los botellones con Quavite.
+            </p>
           </div>
 
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+          <div className="flex w-full flex-col items-stretch gap-2.5 md:w-auto md:flex-row md:items-center">
             <button
               type="button"
               onClick={() => {
                 setShowForm((v) => !v);
                 setSubmittedCoupon(null);
               }}
-              className="btn btn-primary shadow-md"
+              className="btn btn-primary w-full shadow-md md:w-auto"
             >
-              <span>{showForm ? "Cerrar Formulario" : "Escribir una Reseña Verificada"}</span>
+              <span>{showForm ? "Cerrar Formulario" : "Escribir Reseña Verificada"}</span>
               <ArrowRight size={15} />
             </button>
-            <Link href="/products" className="btn btn-ghost">
+            <Link href="/products" className="btn btn-ghost w-full md:w-auto">
               Ver Purificadores
             </Link>
           </div>
@@ -385,18 +388,18 @@ export function ReviewsSection({
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-3 pt-2">
-              <div className="rounded-2xl bg-bone-2/80 p-3.5">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 pt-2 md:grid-cols-2">
+              <div className="h-auto rounded-2xl bg-bone-2/80 p-3.5">
                 <p className="font-[family-name:var(--font-display)] text-xl font-bold text-ink">
                   99.9%
                 </p>
-                <p className="text-xs text-mute">Reducción de cloro y sabor residual</p>
+                <p className="text-xs text-mute">Sin cloro ni sabor residual</p>
               </div>
-              <div className="rounded-2xl bg-bone-2/80 p-3.5">
+              <div className="h-auto rounded-2xl bg-bone-2/80 p-3.5">
                 <p className="font-[family-name:var(--font-display)] text-xl font-bold text-ink">
                   +18,500
                 </p>
-                <p className="text-xs text-mute">Hogares purificando su agua en Colombia</p>
+                <p className="text-xs text-mute">Hogares con Quavite en Colombia</p>
               </div>
             </div>
           </div>
@@ -838,7 +841,7 @@ export function ReviewsSection({
 
         {/* Filtros por Producto */}
         <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
-          <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1">
+          <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto py-1 md:w-auto">
             {[
               { id: "all", label: `Destacadas y Todas (${reviews.length})` },
               {
@@ -983,11 +986,11 @@ export function ReviewsSection({
                     </button>
                   )}
 
-                  {/* Título y Texto de la Reseña */}
-                  <h4 className="mt-4 font-[family-name:var(--font-display)] text-base font-semibold leading-snug text-ink">
+                  {/* Título y Texto de la Reseña (Compacto en móvil sin muros de texto) */}
+                  <h4 className="mt-4 line-clamp-2 font-[family-name:var(--font-display)] text-base font-semibold leading-snug text-ink">
                     “{review.title}”
                   </h4>
-                  <p className="mt-2 text-sm leading-relaxed text-ink/80">
+                  <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-ink/80 md:line-clamp-4">
                     {review.comment}
                   </p>
 

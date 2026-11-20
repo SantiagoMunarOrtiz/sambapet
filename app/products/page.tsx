@@ -56,20 +56,20 @@ export default async function ProductsPage() {
           </ol>
         </nav>
 
-        <Reveal className="mt-5 flex flex-col justify-between gap-6 border-b border-line pb-8 sm:mt-6 sm:pb-10 lg:flex-row lg:items-end">
+        <Reveal className="mt-5 flex flex-col justify-between gap-5 border-b border-line pb-8 sm:mt-6 sm:pb-10 lg:flex-row lg:items-end">
           <div>
             <p data-reveal className="eyebrow text-sage-deep">
               Catálogo Quavite
             </p>
-            <h1 data-reveal className="display-l mt-2.5 text-ink sm:mt-3">
-              Todos los Productos
+            <h1 data-reveal className="display-l mt-2 text-ink sm:mt-3">
+              Purificadores y Cartuchos
             </h1>
-            <p data-reveal className="lede mt-3 text-mute sm:mt-4">
-              Purificadores de grifo en cromo quirúrgico y titanio mate, y cartuchos originales Aragon de 5 etapas con capacidad de 3.000 litros.
+            <p data-reveal className="lede mt-2.5 text-mute sm:mt-3">
+              Agua pura de grifo en cromo quirúrgico y titanio mate con cartuchos Aragon de 3.000 L.
             </p>
           </div>
 
-          <div data-reveal className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1">
+          <div data-reveal className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto py-1 lg:w-auto">
             <Link
               href="/products"
               aria-current="page"
@@ -89,20 +89,20 @@ export default async function ProductsPage() {
           </div>
         </Reveal>
 
-        <div className="mt-8 rounded-3xl border border-emerald-600/30 bg-emerald-600/8 p-5 sm:p-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="mt-7 h-auto w-full rounded-2xl border border-emerald-600/30 bg-emerald-600/8 p-5 md:mt-8 md:rounded-3xl md:p-6">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/15 px-3 py-0.5 text-xs font-bold text-emerald-900">
                 📦 PAGO CONTRA ENTREGA EN TODA COLOMBIA
               </span>
               <h2 className="display-s mt-2 text-ink">
-                Pide Hoy Sin Pagar por Adelantado — Cancela al Recibir en Casa.
+                Pide Hoy Sin Anticipos — Pagas al Recibir en Casa.
               </h2>
               <p className="mt-1 text-xs text-mute sm:text-sm">
-                Elige la opción <strong>Pago Contra Entrega</strong> al finalizar tu compra y paga directamente al mensajero de Coordinadora, Envia, Servientrega o Inter Rapidísimo cuando recibas tu purificador Quavite.
+                Selecciona <strong>Pago Contra Entrega</strong> en el checkout y paga al mensajero de Coordinadora, Envia o Servientrega cuando recibas tu pedido.
               </p>
             </div>
-            <Link href="/checkout" className="btn btn-primary shrink-0">
+            <Link href="/checkout" className="btn btn-primary w-full shrink-0 md:w-auto">
               Ir al Checkout Contra Entrega
             </Link>
           </div>
@@ -114,7 +114,7 @@ export default async function ProductsPage() {
             <p className="mt-2 text-sm text-mute">Vuelve pronto o comunícate con nuestro equipo.</p>
           </div>
         ) : (
-          <div className="mt-10 grid gap-8 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 grid grid-cols-1 gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3">
             {products.map((product, index) => (
               <ProductCard key={product.id} product={product} priority={index < 3} />
             ))}

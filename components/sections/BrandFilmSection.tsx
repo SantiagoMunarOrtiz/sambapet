@@ -56,31 +56,33 @@ export function BrandFilmSection() {
 
           if (!frameRef.current) return;
 
-          const initialWidth = isDesktop ? "76vw" : isTablet ? "88vw" : "92vw";
-          const expandedWidth = "96vw";
+          if (isDesktop || isTablet) {
+            const initialWidth = isDesktop ? "76vw" : "88vw";
+            const expandedWidth = "96vw";
 
-          gsap.fromTo(
-            frameRef.current,
-            {
-              width: initialWidth,
-              scale: 0.92,
-              opacity: 0.65,
-              borderRadius: isDesktop ? "32px" : "22px",
-            },
-            {
-              width: expandedWidth,
-              scale: 1,
-              opacity: 1,
-              borderRadius: "10px",
-              ease: EASE.soft,
-              scrollTrigger: {
-                trigger: frameRef.current,
-                start: "top 88%",
-                end: "top 18%",
-                scrub: 0.35,
+            gsap.fromTo(
+              frameRef.current,
+              {
+                width: initialWidth,
+                scale: 0.92,
+                opacity: 0.65,
+                borderRadius: isDesktop ? "32px" : "22px",
               },
-            },
-          );
+              {
+                width: expandedWidth,
+                scale: 1,
+                opacity: 1,
+                borderRadius: "16px",
+                ease: EASE.soft,
+                scrollTrigger: {
+                  trigger: frameRef.current,
+                  start: "top 88%",
+                  end: "top 18%",
+                  scrub: 0.35,
+                },
+              },
+            );
+          }
         },
       );
 
@@ -139,35 +141,35 @@ export function BrandFilmSection() {
       ref={sectionRef}
       id="brand-film"
       aria-labelledby="video-section-title"
-      className="grain relative overflow-hidden bg-char py-16 text-bone sm:py-24 md:py-32"
+      className="grain relative w-full max-w-full overflow-hidden bg-char py-14 text-bone sm:py-20 md:py-28"
     >
       <div className="container-x text-center">
         <p className="eyebrow text-sand">EXPERIENCIA EN TU COCINA</p>
         <h2
           id="video-section-title"
-          className="display-l mx-auto mt-3 max-w-[18ch] text-bone sm:mt-4"
+          className="display-l mx-auto mt-2.5 max-w-[16ch] text-bone sm:mt-4"
         >
           <span className="block overflow-hidden pb-1">
             <span data-video-heading className="block">
-              DISEÑADO PARA ELEVAR
+              DISEÑO EUROPEO
             </span>
           </span>
           <span className="block overflow-hidden pb-1">
             <span data-video-heading className="block">
-              CADA GOTA EN TU HOGAR.
+              EN TU GRIFO.
             </span>
           </span>
         </h2>
-        <p className="lede mx-auto mt-4 text-bone/70 sm:mt-5">
-          Acabados arquitectónicos en cromo espejo y titanio mate que se integran a tu grifería como una pieza de ingeniería europea, entregando agua pura al instante sin jarras lentas ni garrafones plásticos.
+        <p className="lede mx-auto mt-3 text-bone/75 sm:mt-4">
+          Cromo espejo y titanio mate con agua purificada al instante, sin jarras lentas ni garrafones plásticos.
         </p>
       </div>
 
-      {/* Escenario de Video Expandible */}
-      <div className="mt-10 flex justify-center sm:mt-14 md:mt-16">
+      {/* Escenario de Video Expandible: 100% ancho dentro de container-x en móvil (<768px) */}
+      <div className="container-x mt-8 flex justify-center md:mt-14 md:max-w-none md:px-0">
         <div
           ref={frameRef}
-          className="group relative mx-auto aspect-[4/3] w-[92vw] max-w-[1680px] overflow-hidden rounded-[22px] border border-white/15 bg-char-2 shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[width,transform,opacity,border-radius] sm:aspect-video"
+          className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-2xl border border-white/15 bg-char-2 shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[width,transform,opacity,border-radius] sm:aspect-video md:w-[88vw] md:max-w-[1680px]"
         >
           <video
             ref={videoRef}

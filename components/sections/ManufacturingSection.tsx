@@ -17,44 +17,38 @@ const PROCESS_STEPS: ProcessStep[] = [
   {
     number: "01",
     title: "Pre-Filtración Mecánica",
-    summary: "Retención de sedimentos y óxido (mayor a 5 micras)",
-    detail:
-      "Malla de entrada de precisión y barrera superficial que bloquean arena, herrumbre de tuberías antiguas, lodo y partículas en suspensión antes de ingresar al núcleo.",
+    summary: "Sedimentos y óxido > 5 micras",
+    detail: "Bloquea arena, lodo y herrumbre de tuberías antes de entrar al núcleo.",
   },
   {
     number: "02",
-    title: "Laberinto Microporoso Aragon",
-    summary: "Microfiltración globular y efecto Anti-Descarga",
-    detail:
-      "La estructura de esferas complejas del polímero patentado Aragon atrapa mecánicamente bacterias, quistes y microplásticos sin permitir que los contaminantes retenidos regresen jamás al agua.",
+    title: "Polímero Microporoso Aragon",
+    summary: "Microfiltración Anti-Descarga",
+    detail: "Atrapa bacterias y microplásticos sin permitir que regresen al agua.",
   },
   {
     number: "03",
-    title: "Intercambio Iónico Selectivo",
-    summary: "Captura molecular de metales pesados",
-    detail:
-      "Resinas activas de intercambio iónico neutralizan y fijan iones de plomo, mercurio, cadmio, hierro disuelto y compuestos derivados de la corrosión urbana.",
+    title: "Intercambio Iónico",
+    summary: "Captura de metales pesados",
+    detail: "Neutraliza plomo, mercurio, cadmio y hierro disuelto al instante.",
   },
   {
     number: "04",
-    title: "Sorción por Carbón de Coco + Plata (Ag+)",
-    summary: "Eliminación del 99.9% de cloro y compuestos orgánicos",
-    detail:
-      "El bloque de carbón activado de cáscara de coco elimina olores, cloro libre, pesticidas y trihalometanos, mientras la plata activa en forma metálica impide cualquier proliferación bacteriana.",
+    title: "Carbón de Coco + Plata (Ag+)",
+    summary: "99.9% libre de cloro y olores",
+    detail: "Elimina cloro y pesticidas mientras la plata activa impide bacterias.",
   },
   {
     number: "05",
-    title: "Aragonita y Mineralización Equilibrada",
-    summary: "Efecto cuasi-ablandador natural sin desmineralizar",
-    detail:
-      "Transforma la estructura cristalina de las sales de calcio (calcita) en aragonita biodisponible: evita la formación de sarro en cafeteras y teteras conservando los electrolitos saludables.",
+    title: "Mineralización Equilibrada",
+    summary: "Calcio natural sin sarro",
+    detail: "Conserva electrolitos esenciales y protege cafeteras y teteras.",
   },
   {
     number: "06",
-    title: "Auto-Indicación y Flujo Laminar",
-    summary: "Seguridad absoluta hasta el litro 3.000 a 2 L/min",
-    detail:
-      "Dispensación instantánea de agua cristalina. Cuando el cartucho alcanza su capacidad de 3.000 litros, reduce automáticamente el caudal avisándote el momento exacto del recambio.",
+    title: "Flujo Instantáneo 2 L/min",
+    summary: "3.000 L de capacidad real",
+    detail: "Agua pura al abrir el grifo con aviso automático de recambio.",
   },
 ];
 
@@ -327,28 +321,28 @@ export function ManufacturingSection() {
       <span id="process" className="sr-only" aria-hidden />
 
       <div className="container-x">
-        {/* Encabezado Editorial */}
-        <div className="grid items-end gap-6 border-b border-line pb-10 sm:gap-8 sm:pb-14 lg:grid-cols-12">
+        {/* Encabezado Editorial Compacto */}
+        <div className="grid grid-cols-1 items-end gap-5 border-b border-line pb-8 sm:gap-8 sm:pb-12 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <p data-mfg-eyebrow className="eyebrow text-sage-deep">
-              01 · Arquitectura de Filtración Multietapa
+              01 · Tecnología Multietapa Aragon
             </p>
-            <h2 id="mfg-title" className="display-l mt-3 text-ink sm:mt-4">
+            <h2 id="mfg-title" className="display-l mt-2.5 text-ink sm:mt-4">
               <span className="block overflow-hidden pb-1">
                 <span data-mfg-heading className="block will-change-transform">
-                  De la Red Pública
+                  Del Agua del Grifo
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-mfg-heading className="block will-change-transform">
-                  A la Pureza Cristalina.
+                  A Pureza Cristalina.
                 </span>
               </span>
             </h2>
           </div>
           <div className="lg:col-span-5">
             <p data-mfg-lede className="lede text-mute">
-              Cada gota atraviesa un laberinto físico y químico dentro del cartucho Quavite Aragon — bloqueando contaminantes invisibles mediante 4 mecanismos simultáneos mientras preserva los minerales esenciales.
+              Bloquea cloro, metales pesados y bacterias con 4 tecnologías simultáneas mientras conserva los minerales esenciales.
             </p>
           </div>
         </div>
@@ -442,20 +436,20 @@ export function ManufacturingSection() {
               </div>
             </div>
 
-            {/* 4 Pilares Hidráulicos en cuadrícula 2x2 en móvil y 4 columnas en escritorio */}
-            <div className="grid grid-cols-2 divide-x divide-y divide-line-dark border-t border-line-dark bg-char-2 lg:grid-cols-4 lg:divide-y-0">
+            {/* 4 Pilares Hidráulicos: 1 columna en móvil (<768px), 2 en tablet, 4 en escritorio */}
+            <div className="grid grid-cols-1 divide-y divide-line-dark border-t border-line-dark bg-char-2 md:grid-cols-2 md:divide-x lg:grid-cols-4 lg:divide-y-0">
               {VIDEO_HIGHLIGHTS.map((item) => (
                 <div
                   key={item.code}
                   data-mfg-pill
-                  className="flex flex-col justify-between gap-1 p-4 transition-colors hover:bg-bone/[0.03] sm:p-6"
+                  className="flex h-auto flex-col justify-between gap-1 p-4 transition-colors hover:bg-bone/[0.03] sm:p-5"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[11px] text-sand sm:text-xs">{item.code}</span>
                     <span className="h-1.5 w-1.5 rounded-full bg-sage" aria-hidden />
                   </div>
-                  <p className="mt-1 text-xs font-semibold text-bone sm:text-sm">{item.label}</p>
-                  <p className="text-[11px] leading-snug text-bone/65 sm:text-xs">{item.detail}</p>
+                  <p className="mt-0.5 text-sm font-semibold text-bone">{item.label}</p>
+                  <p className="text-xs leading-snug text-bone/70">{item.detail}</p>
                 </div>
               ))}
             </div>
@@ -463,18 +457,18 @@ export function ManufacturingSection() {
         </div>
 
         {/* Línea de Tiempo de 6 Etapas + Imagen de Ingeniería (imagen.jpeg) */}
-        <div className="mt-16 grid gap-10 sm:mt-24 sm:gap-12 lg:grid-cols-12 lg:gap-16">
+        <div className="mt-12 grid grid-cols-1 gap-8 sm:mt-20 sm:gap-12 lg:grid-cols-12 lg:gap-16">
           <div className="lg:col-span-5">
             <div className="lg:sticky lg:top-28">
               <p className="eyebrow text-sage-deep">Ingeniería Hidráulica</p>
-              <h3 className="display-m mt-2.5 text-ink sm:mt-3">
-                Seis etapas de purificación molecular en un cuerpo compacto.
+              <h3 className="display-m mt-2 text-ink sm:mt-3">
+                6 etapas de purificación en un cuerpo compacto.
               </h3>
-              <p className="mt-3 text-sm leading-relaxed text-mute sm:mt-4 sm:text-base">
-                Cada sistema Quavite integra filtración mecánica, polímero Aragon, intercambio iónico y plata activa para transformar el agua del grifo en agua pura de manantial.
+              <p className="mt-2.5 text-sm leading-relaxed text-mute sm:mt-3 sm:text-base">
+                Polímero Aragon, intercambio iónico, carbón de coco y plata activa para beber agua pura directo del grifo.
               </p>
 
-              <div className="relative mt-6 overflow-hidden rounded-2xl border border-line bg-bone-2 sm:mt-8">
+              <div className="relative mt-5 h-auto overflow-hidden rounded-2xl border border-line bg-bone-2 sm:mt-7">
                 <div className="relative aspect-[16/10] w-full">
                   <Image
                     src="/images/imagen.jpeg"
@@ -486,15 +480,15 @@ export function ManufacturingSection() {
                 </div>
                 <div className="flex items-center justify-between px-4 py-3 text-xs text-mute sm:px-5 sm:py-3.5">
                   <span className="font-medium text-ink">Núcleo Aragon + Carcasa Cromada</span>
-                  <span>Capacidad: 3.000 L por cartucho</span>
+                  <span>3.000 L por cartucho</span>
                 </div>
               </div>
 
-              <div className="mt-6 flex flex-col gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:gap-3">
-                <Link href="/products" className="btn btn-primary arrow-link w-full sm:w-auto">
+              <div className="mt-5 flex flex-col gap-2.5 sm:mt-7 md:flex-row md:flex-wrap md:gap-3">
+                <Link href="/products" className="btn btn-primary arrow-link w-full md:w-auto">
                   Elegir Mi Purificador <ArrowRight />
                 </Link>
-                <Link href="/#contact" className="btn btn-ghost w-full sm:w-auto">
+                <Link href="/#contact" className="btn btn-ghost w-full md:w-auto">
                   Proyectos B2B / HORECA
                 </Link>
               </div>

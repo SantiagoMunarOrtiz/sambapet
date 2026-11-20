@@ -74,7 +74,7 @@ const organizationLd = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es" className={`${geist.variable} ${interTight.variable} antialiased`} suppressHydrationWarning>
+    <html lang="es" className={`${geist.variable} ${interTight.variable} w-full max-w-full overflow-x-hidden antialiased`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: motionScript }} />
         <script
@@ -82,12 +82,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationLd) }}
         />
       </head>
-      <body className="min-h-dvh overflow-x-hidden">
+      <body className="min-h-dvh w-full max-w-full overflow-x-hidden">
         <CartProvider>
           <Suspense fallback={<div className="fixed inset-x-0 top-0 z-50 h-[var(--header-h)]" />}>
             <Header />
           </Suspense>
-          <main id="main">{children}</main>
+          <main id="main" className="w-full max-w-full overflow-x-hidden">{children}</main>
           <Footer />
           <WhatsAppFloat />
           <CartDrawer />

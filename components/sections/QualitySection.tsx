@@ -11,64 +11,64 @@ const QUALITY_SLIDES = [
     id: "slide-01",
     code: "01 / 03",
     badge: "Planta & Alistamiento",
-    shortLabel: "Control de Calidad",
+    shortLabel: "Control",
     src: "/images/imagenes/imagen2.jpeg?v=2",
     alt: "Mesa de control de calidad, inspección de carcasas cromadas Geyser Euro, válvulas desviadoras y empaque oficial Quavite",
-    title: "Control de Calidad y Alistamiento Pieza por Pieza",
+    title: "Inspección Individual Pieza por Pieza",
     subtitle:
-      "Cada cuerpo cromado Geyser Euro, válvula desviadora y kit de adaptadores se verifica e inspecciona antes del sellado en caja.",
-    metric: "100% Inspeccionado",
+      "Cada cuerpo cromado, válvula desviadora y kit de adaptadores se verifica antes del sellado.",
+    metric: "100% Verificado",
   },
   {
     id: "slide-02",
     code: "02 / 03",
     badge: "Inspección Hidráulica",
-    shortLabel: "Inspección Técnica",
+    shortLabel: "Precisión",
     src: "/images/imagenes/iamgen3.jpeg?v=2",
     alt: "Técnico especialista de Quavite con guantes blancos verificando el acabado espejo del filtro Geyser Euro y sus acoples metálicos",
-    title: "Verificación Técnica de Acabado Espejo y Sellos O-Ring",
+    title: "Acabado Espejo y Sellos Herméticos",
     subtitle:
-      "Revisión con guantes de precisión sobre la carcasa de aleación quirúrgica, roscas universales y manual técnico de instalación.",
-    metric: "Hasta 7 Atmósferas",
+      "Aleación quirúrgica y roscas universales probadas para garantizar cero fugas en tu grifo.",
+    metric: "Hasta 7 Atm",
   },
   {
     id: "slide-03",
     code: "03 / 03",
     badge: "Logística Directa",
-    shortLabel: "Despacho Nacional",
+    shortLabel: "Despacho",
     src: "/images/imagenes/imagen1.jpeg?v=2",
     alt: "Operación logística y cargue de cajas originales Geyser Water Filters para despacho directo en Colombia",
-    title: "Stock Permanente y Despacho Directo a Todo el País",
+    title: "Stock Real y Despacho en 24–48h",
     subtitle:
-      "Centro de distribución propio con lotes frescos de purificadores Geyser Euro y cartuchos Aragon listos para hogares y empresas.",
-    metric: "Envío Seguro 24–48h",
+      "Envío directo desde nuestras bodegas en Colombia con Pago Contra Entrega disponible.",
+    metric: "Envío 24–48h",
   },
 ] as const;
 
 const QUALITY_PILLARS = [
   {
     code: "Q—01",
-    title: "Aleación Quirúrgica y Libre de BPA",
+    title: "Aleación Quirúrgica Libre de BPA",
     description:
-      "Carcasa cromada y componentes internos de grado alimenticio y médico certificados que no liberan microplásticos ni alteran la pureza del agua.",
+      "Cuerpo cromado de grado alimenticio que no libera microplásticos ni altera el sabor del agua.",
   },
   {
     code: "Q—02",
-    title: "Plata Activa (Ag+) y Efecto Anti-Descarga",
+    title: "Plata Activa (Ag+) Anti-Bacterias",
     description:
-      "Iones de plata metálica integrados en el polímero Aragon impiden la proliferación bacteriana, mientras el laberinto globular evita que los contaminantes atrapados regresen al flujo.",
+      "Polímero Aragon con iones de plata que bloquean bacterias y evitan que regresen al flujo.",
   },
   {
     code: "Q—03",
-    title: "Prueba Hidrostática hasta 7 Atmósferas",
+    title: "Resistente hasta 7 Atmósferas",
     description:
-      "Cada válvula desviadora, rosca metálica y sello elastomérico O-ring es sometido a pruebas de presión para garantizar cero goteos y un acople hermético.",
+      "Válvula metálica y sellos O-ring probados contra sobrepresión para cero goteos.",
   },
   {
     code: "Q—04",
-    title: "Eco-Eficiencia (1 Cartucho = 150 Botellones)",
+    title: "1 Cartucho = 150 Botellones",
     description:
-      "Un solo cartucho Quavite Aragon purifica hasta 3.000 litros de agua cristalina, eliminando la huella plástica y el gasto de hasta 6.000 botellas desechables.",
+      "Purifica 3.000 litros de agua cristalina y ahorra hasta 6.000 botellas plásticas.",
   },
 ];
 

@@ -97,10 +97,10 @@ export function BrandStorySection() {
       className="relative overflow-hidden bg-bone py-16 text-ink sm:py-24 md:py-32"
     >
       <div className="container-x">
-        <div className="grid items-end gap-6 border-b border-line pb-10 sm:gap-8 sm:pb-14 lg:grid-cols-12">
+        <div className="grid grid-cols-1 items-end gap-5 border-b border-line pb-8 sm:gap-8 sm:pb-12 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <p className="eyebrow text-sage-deep">05 · Nuestra Misión</p>
-            <h2 id="brand-story-heading" className="display-l mt-3 text-ink sm:mt-4">
+            <h2 id="brand-story-heading" className="display-l mt-2.5 text-ink sm:mt-4">
               <span className="block overflow-hidden pb-1">
                 <span data-story-heading className="block">
                   Ingeniería de Precisión.
@@ -108,22 +108,22 @@ export function BrandStorySection() {
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-story-heading className="block">
-                  Pensada Para Tu Bienestar.
+                  Pensada Para Tu Hogar.
                 </span>
               </span>
             </h2>
           </div>
           <div className="lg:col-span-5">
             <p className="lede text-mute">
-              Quavite nació para transformar el agua del grifo en una fuente inagotable de salud — combinando diseño industrial en cromo y titanio con tecnología de purificación molecular Aragon sin desperdicio plástico.
+              Transformamos el agua del grifo en salud diaria con filtración molecular Aragon, acabados en cromo quirúrgico y cero desperdicio plástico.
             </p>
           </div>
         </div>
 
-        <div data-story-gallery className="mt-10 grid gap-6 sm:mt-14 lg:grid-cols-12">
+        <div data-story-gallery className="mt-8 grid grid-cols-1 gap-6 sm:mt-12 lg:grid-cols-12">
           <figure
             data-story-card
-            className="relative overflow-hidden rounded-2xl border border-line bg-bone-2 lg:col-span-7"
+            className="relative h-auto overflow-hidden rounded-2xl border border-line bg-bone-2 lg:col-span-7"
           >
             <div className="relative aspect-[16/10] w-full overflow-hidden">
               <div data-story-parallax className="absolute -inset-y-6 inset-x-0">
@@ -136,15 +136,15 @@ export function BrandStorySection() {
                 />
               </div>
             </div>
-            <figcaption className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-xs text-mute sm:px-6 sm:py-4">
-              <span className="eyebrow text-ink">Centro de Calidad y Alistamiento</span>
-              <span>Inspección individual de cada unidad Geyser Euro antes del envío</span>
+            <figcaption className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-mute sm:px-6 sm:py-4">
+              <span className="eyebrow text-ink">Control de Calidad Real</span>
+              <span>Inspección individual antes de cada despacho</span>
             </figcaption>
           </figure>
 
-          <div data-story-card className="flex flex-col justify-between gap-6 lg:col-span-5">
-            <figure className="relative flex-1 overflow-hidden rounded-2xl border border-line bg-bone-2">
-              <div className="relative aspect-[16/11] w-full overflow-hidden">
+          <div data-story-card className="flex h-auto flex-col justify-between gap-5 lg:col-span-5">
+            <figure className="relative h-auto flex-1 overflow-hidden rounded-2xl border border-line bg-bone-2">
+              <div className="relative aspect-[16/10] w-full overflow-hidden">
                 <div data-story-parallax className="absolute -inset-y-5 inset-x-0">
                   <Image
                     src="/images/imagenes/iamgen3.jpeg?v=2"
@@ -155,16 +155,16 @@ export function BrandStorySection() {
                   />
                 </div>
               </div>
-              <figcaption className="flex items-center justify-between gap-4 px-5 py-3.5 text-xs text-mute sm:px-6 sm:py-4">
-                <span className="eyebrow text-ink">Respaldo Técnico Real</span>
-                <span>Acabado espejo y adaptadores universales incluidos</span>
+              <figcaption className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-mute sm:px-6 sm:py-4">
+                <span className="eyebrow text-ink">Respaldo Técnico</span>
+                <span>Adaptadores universales incluidos</span>
               </figcaption>
             </figure>
 
-            <div className="rounded-2xl border border-line bg-bone-2/70 p-5 sm:p-6">
-              <p className="eyebrow text-sage-deep">Nuestro Compromiso</p>
-              <p className="mt-2 text-sm leading-relaxed text-ink/85 sm:text-base">
-                Porque cuidamos cada detalle — desde la aleación cromada libre de BPA hasta el cartucho microporoso Aragon con plata activa y despacho nacional directo — cada sistema Quavite garantiza años de pureza confiable en tu hogar.
+            <div className="h-auto rounded-2xl border border-line bg-bone-2/70 p-5 sm:p-6">
+              <p className="eyebrow text-sage-deep">Garantía y Respaldo</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-ink/85">
+                Aleación libre de BPA, cartucho Aragon con plata activa y envío rápido a toda Colombia con Pago Contra Entrega.
               </p>
             </div>
           </div>

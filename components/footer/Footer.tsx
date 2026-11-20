@@ -77,14 +77,14 @@ export function Footer() {
               <Image src={site.logo} alt="" width={56} height={56} className="size-12 sm:size-14" />
               <span className="display-s">Quavite</span>
             </Link>
-            <p className="mt-5 max-w-sm text-sm leading-relaxed text-bone/65 sm:text-base">
-              Sistemas de filtración y purificación avanzada de agua con tecnología multietapa Geyser Aragon y acabados en cromo quirúrgico y titanio mate para el hogar y la industria.
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-bone/70">
+              Purificadores de grifo y cartuchos multietapa Geyser Aragon con envío nacional y Pago Contra Entrega.
             </p>
 
             {/* Único punto estratégico de Redes Sociales con Logos Oficiales */}
             <div className="mt-6">
               <p className="eyebrow text-bone/45">Síguenos en Redes Oficiales</p>
-              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
                 {site.social.map((s) => (
                   <a
                     key={s.label}
@@ -92,7 +92,7 @@ export function Footer() {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`${s.label} (${s.handle})`}
-                    className="group inline-flex items-center gap-2.5 rounded-full border border-line-dark bg-bone/[0.06] py-1.5 pl-1.5 pr-4 text-xs font-medium text-bone transition-all duration-200 hover:-translate-y-0.5 hover:border-bone/40 hover:bg-bone/[0.12]"
+                    className="group inline-flex w-full items-center gap-2.5 rounded-full border border-line-dark bg-bone/[0.06] py-1.5 pl-1.5 pr-4 text-xs font-medium text-bone transition-all duration-200 hover:-translate-y-0.5 hover:border-bone/40 hover:bg-bone/[0.12] sm:w-auto"
                   >
                     <span
                       className={`grid size-8 place-items-center rounded-full transition-transform duration-200 group-hover:scale-105 ${getSocialColorClasses(
@@ -110,17 +110,17 @@ export function Footer() {
               </div>
             </div>
 
-            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <Link href="/products" className="btn btn-light w-full sm:w-auto">
+            <div className="mt-6 flex flex-col gap-2.5 md:flex-row md:flex-wrap">
+              <Link href="/products" className="btn btn-light w-full md:w-auto">
                 Comprar Purificadores
               </Link>
-              <Link href="/#contact" className="btn btn-ghost-light w-full sm:w-auto">
+              <Link href="/#contact" className="btn btn-ghost-light w-full md:w-auto">
                 Hablar con Ingeniería
               </Link>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-3 md:col-span-7">
             {columns.map((col) => (
               <nav key={col.title} aria-label={col.title}>
                 <p className="eyebrow text-bone/45">{col.title}</p>

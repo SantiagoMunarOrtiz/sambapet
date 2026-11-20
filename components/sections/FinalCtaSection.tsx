@@ -59,20 +59,20 @@ export function FinalCtaSection() {
                 <span className="eyebrow text-sand">Quavite</span>
               </div>
 
-              <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-4 text-bone sm:mt-5">
-                Transforma el agua de tu grifo hoy — sin herramientas ni botellones.
+              <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-3.5 text-bone sm:mt-5">
+                Agua pura en tu grifo hoy. Pagas al recibir en casa.
               </h2>
 
-              <p data-cta-reveal className="mt-3.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-4 sm:text-base">
-                Explora nuestros purificadores Quavite Chrome Pro, Titanium Matte y cartuchos originales Aragon, o conéctate con nuestro equipo para proyectos corporativos B2B y HORECA.
+              <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
+                Instala en 3 minutos sin herramientas. Envío rápido a toda Colombia con Pago Contra Entrega, Wompi o Mercado Pago.
               </p>
 
-              <div data-cta-reveal className="mt-7 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:flex-wrap">
-                <Link href="/products" className="btn btn-light arrow-link w-full sm:w-auto">
-                  Comprar Purificadores <ArrowRight />
+              <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">
+                <Link href="/products" className="btn btn-light arrow-link w-full md:w-auto">
+                  Pedir Mi Purificador Ahora <ArrowRight />
                 </Link>
-                <Link href="/#contact" className="btn btn-ghost-light w-full sm:w-auto">
-                  Proyectos B2B / HORECA
+                <Link href="/#contact" className="btn btn-ghost-light w-full md:w-auto">
+                  Cotizar Mayorista / B2B
                 </Link>
               </div>
             </div>

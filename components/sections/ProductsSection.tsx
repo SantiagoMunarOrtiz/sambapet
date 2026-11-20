@@ -66,28 +66,31 @@ export function ProductsSection({
       ref={sectionRef}
       id="products"
       aria-labelledby="products-heading"
-      className="relative bg-bone py-16 text-ink sm:py-24 md:py-32"
+      className="relative w-full max-w-full overflow-hidden bg-bone py-14 text-ink sm:py-20 md:py-28"
     >
       <div className="container-x">
-        <div className="flex flex-col items-start justify-between gap-6 border-b border-line pb-10 sm:pb-12 lg:flex-row lg:items-end">
+        <div className="flex flex-col items-start justify-between gap-5 border-b border-line pb-8 md:flex-row md:items-end md:pb-12">
           <div>
-            <p className="eyebrow text-sage-deep">02 · Sistemas y Cartuchos</p>
-            <h2 id="products-heading" className="display-l mt-3 text-ink sm:mt-4">
+            <p className="eyebrow text-sage-deep">02 · Purificadores y Cartuchos</p>
+            <h2 id="products-heading" className="display-l mt-2.5 text-ink sm:mt-3">
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Sistemas de Purificación
+                  Agua Pura en Casa.
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Y Recambios Certificados.
+                  Sin Botellones Plásticos.
                 </span>
               </span>
             </h2>
+            <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-mute">
+              Elige tu purificador de grifo o kit de recambio Aragon. Envío rápido a toda Colombia.
+            </p>
           </div>
 
-          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
-            <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1">
+          <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center">
+            <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto py-1 md:w-auto">
               {collections.map((col) => (
                 <Link
                   key={col.id}
@@ -98,71 +101,63 @@ export function ProductsSection({
                 </Link>
               ))}
             </div>
-            <Link href="/products" className="btn btn-primary arrow-link w-full sm:ml-1 sm:w-auto">
-              Ver Todos los Productos <ArrowRight />
+            <Link href="/products" className="btn btn-primary arrow-link w-full md:w-auto">
+              Ver Catálogo Completo <ArrowRight />
             </Link>
           </div>
         </div>
 
-        {/* Banner de Confianza: Compra Contra Entrega en Toda Colombia */}
-        <div className="mt-8 rounded-3xl border border-sage/35 bg-bone-2/90 p-6 shadow-sm sm:mt-10 sm:p-8">
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600/15 px-3.5 py-1 text-xs font-bold text-emerald-800">
-                <span>📦 PAGO CONTRA ENTREGA ACTIVO EN TODA COLOMBIA</span>
+        {/* Banner de Confianza: Compra Contra Entrega en Toda Colombia (1 columna en móvil < 768px) */}
+        <div className="mt-7 h-auto w-full rounded-2xl border border-sage/35 bg-bone-2/90 p-5 shadow-sm md:mt-10 md:rounded-3xl md:p-8">
+          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
+            <div className="max-w-xl">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-600/15 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                <span>📦 PAGO CONTRA ENTREGA EN TODA COLOMBIA</span>
               </div>
-              <h3 className="display-s mt-3 text-ink">
-                Pide Hoy Sin Pagar por Adelantado — Pagas Solo Cuando Recibas tu Quavite en Casa.
+              <h3 className="display-s mt-2.5 text-ink">
+                Pide Hoy Sin Anticipos — Pagas Solo al Recibir en Casa.
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-mute sm:text-sm">
-                Sabemos que la confianza es lo primero. Por eso puedes ordenar tu purificador o kit de cartuchos Aragon hoy mismo y cancelar el valor exacto al mensajero de la transportadora (Coordinadora, Envia, Servientrega o Inter Rapidísimo) cuando tengas el paquete en tus manos.
+                Ordena en 1 minuto y paga en efectivo o Nequi al mensajero de Coordinadora, Envia o Servientrega cuando recibas tu pedido.
               </p>
             </div>
 
-            <div className="grid shrink-0 gap-3 sm:grid-cols-3 lg:w-[460px]">
-              <div className="rounded-2xl border border-line bg-bone p-3.5">
+            <div className="grid w-full grid-cols-1 gap-2.5 md:grid-cols-3 lg:w-[460px] lg:shrink-0">
+              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-sage-deep">
-                  01 · Pide en 1 Minuto
+                  01 · Sin Tarjetas
                 </span>
-                <p className="mt-1 text-xs font-semibold text-ink">
+                <p className="mt-0.5 text-xs font-semibold text-ink">
                   Elige Contra Entrega
                 </p>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  Sin tarjetas ni anticipos obligatorios en el checkout.
-                </p>
               </div>
-              <div className="rounded-2xl border border-line bg-bone p-3.5">
+              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-sage-deep">
-                  02 · Envío con Guía
+                  02 · Envío 24–48h
                 </span>
-                <p className="mt-1 text-xs font-semibold text-ink">
-                  Despacho Inmediato
-                </p>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  Recibes tu código y link de rastreo oficial al instante.
+                <p className="mt-0.5 text-xs font-semibold text-ink">
+                  Guía de Rastreo Real
                 </p>
               </div>
-              <div className="rounded-2xl border border-line bg-bone p-3.5">
+              <div className="h-auto rounded-xl border border-line bg-bone p-3.5">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-700">
                   03 · Cero Riesgo
                 </span>
-                <p className="mt-1 text-xs font-semibold text-ink">
+                <p className="mt-0.5 text-xs font-semibold text-ink">
                   Pagas en tu Puerta
-                </p>
-                <p className="mt-0.5 text-[11px] text-mute">
-                  Cancela al recibir tu pedido verificado en casa u oficina.
                 </p>
               </div>
             </div>
           </div>
         </div>
 
+        {/* Grid de Productos: 1 sola columna en móvil (<768px), 2 en tablet, 3 en escritorio */}
         <div
           data-prod-grid
-          className="mt-10 grid gap-8 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3"
+          className="mt-8 grid grid-cols-1 gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3"
         >
           {products.slice(0, 6).map((product, index) => (
-            <div key={product.id} data-prod-card>
+            <div key={product.id} data-prod-card className="h-auto w-full">
               <ProductCard product={product} priority={index < 3} />
             </div>
           ))}

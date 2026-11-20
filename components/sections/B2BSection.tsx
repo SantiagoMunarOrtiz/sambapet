@@ -129,49 +129,55 @@ export function B2BSection() {
         <div className="grid items-start gap-10 sm:gap-14 lg:grid-cols-12 lg:gap-16">
           <div className="lg:sticky lg:top-28 lg:col-span-5">
             <p data-b2b-reveal className="eyebrow text-sand">
-              04 · Proyectos B2B, HORECA y Distribuidores
+              04 · Empresas, HORECA y Mayoristas
             </p>
-            <h2 id="b2b-heading" className="display-l mt-3 text-bone sm:mt-4">
+            <h2 id="b2b-heading" className="display-l mt-2.5 text-bone sm:mt-4">
               <span className="block overflow-hidden pb-1">
                 <span data-b2b-heading className="block">
-                  LLEVA AGUA PURIFICADA
+                  AGUA PURIFICADA
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-b2b-heading className="block">
-                  A TU EMPRESA O NEGOCIO.
+                  PARA TU EMPRESA.
                 </span>
               </span>
             </h2>
-            <p data-b2b-reveal className="lede mt-4 text-bone/75 sm:mt-5">
-              Equipamos oficinas, cafés de especialidad, restaurantes, proyectos inmobiliarios y distribuidores autorizados con sistemas de filtración Quavite y suministro programado de cartuchos Aragon.
+            <p data-b2b-reveal className="lede mt-3 text-bone/75 sm:mt-4">
+              Precios mayoristas para oficinas, restaurantes, hoteles y distribuidores con despacho prioritario en Colombia.
             </p>
 
-            <div data-b2b-reveal className="mt-6 sm:mt-7">
+            <ul data-b2b-reveal className="mt-4 space-y-1.5 text-xs text-bone/85 sm:text-sm">
+              <li>✓ Descuentos por volumen desde 10 unidades</li>
+              <li>✓ Facturación electrónica y soporte técnico directo</li>
+              <li>✓ Suministro programado de cartuchos Aragon</li>
+            </ul>
+
+            <div data-b2b-reveal className="mt-5 sm:mt-7">
               <button
                 type="button"
                 onClick={() => formInputRef.current?.focus()}
-                className="btn btn-light arrow-link w-full sm:w-auto"
+                className="btn btn-light arrow-link w-full md:w-auto"
               >
-                Hablar Con Ingeniería Comercial <ArrowRight />
+                Cotizar Proyecto Mayorista <ArrowRight />
               </button>
             </div>
           </div>
 
           <div data-b2b-reveal className="lg:col-span-7">
-            <div className="rounded-2xl border border-line-dark bg-char-2/90 p-5 shadow-2xl sm:rounded-3xl sm:p-10">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-dark pb-5 sm:pb-6">
+            <div className="h-auto w-full rounded-2xl border border-line-dark bg-char-2/90 p-5 shadow-2xl sm:rounded-3xl sm:p-10">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-dark pb-4 sm:pb-6">
                 <div>
-                  <h3 className="display-s text-bone">Solicitud Corporativa y de Distribución</h3>
+                  <h3 className="display-s text-bone">Cotización Mayorista y Corporativa</h3>
                   <p className="mt-1 text-xs text-bone/60 sm:text-sm">
-                    Cuéntanos tus requerimientos de dotación empresarial, HORECA o compra mayorista.
+                    Respuesta directa en menos de 24 horas hábiles.
                   </p>
                 </div>
-                <span className="eyebrow text-sand">Atención Directa</span>
+                <span className="eyebrow text-sand">B2B Directo</span>
               </div>
 
-              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4 sm:mt-8 sm:space-y-5">
-                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+              <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4 sm:mt-8 sm:space-y-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                   <div>
                     <label htmlFor="b2b-name" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
                       Nombre *
@@ -216,7 +222,7 @@ export function B2BSection() {
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                   <div>
                     <label htmlFor="b2b-email" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
                       Correo Corporativo *
@@ -260,7 +266,7 @@ export function B2BSection() {
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                   <div>
                     <label htmlFor="b2b-product-type" className="mb-1.5 block text-xs font-medium tracking-wide text-bone/80 sm:mb-2">
                       Línea de Interés *

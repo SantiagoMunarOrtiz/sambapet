@@ -44,8 +44,8 @@ export function ProductCard({ product, priority = false }: { product: Product; p
   };
 
   return (
-    <article className="group relative flex flex-col">
-      <div className="relative aspect-[4/5] w-full overflow-hidden rounded-2xl border border-line bg-bone-2">
+    <article className="group relative flex h-auto w-full max-w-full flex-col rounded-2xl border border-line bg-bone p-4 shadow-xs transition-shadow hover:shadow-md sm:p-5">
+      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-line bg-bone-2 sm:aspect-[4/5]">
         <Link
           href={`/products/${product.handle}`}
           aria-label={`Ver ${product.title}`}
@@ -58,7 +58,7 @@ export function ProductCard({ product, priority = false }: { product: Product; p
                 alt={primaryImage.altText ?? product.title}
                 fill
                 priority={priority}
-                sizes="(min-width: 1024px) 30vw, (min-width: 640px) 46vw, 92vw"
+                sizes="(min-width: 1024px) 30vw, (min-width: 768px) 46vw, 94vw"
                 className="object-cover transition-transform duration-500 ease-[var(--ease-out-quart)] group-hover:scale-[1.03]"
               />
               {secondaryImage && (
@@ -66,7 +66,7 @@ export function ProductCard({ product, priority = false }: { product: Product; p
                   src={secondaryImage.url}
                   alt={secondaryImage.altText ?? `${product.title} vista alternativa`}
                   fill
-                  sizes="(min-width: 1024px) 30vw, (min-width: 640px) 46vw, 92vw"
+                  sizes="(min-width: 1024px) 30vw, (min-width: 768px) 46vw, 94vw"
                   className="object-cover opacity-0 transition-[opacity,transform] duration-500 ease-[var(--ease-out-quart)] group-hover:scale-[1.03] group-hover:opacity-100"
                 />
               )}
@@ -78,9 +78,9 @@ export function ProductCard({ product, priority = false }: { product: Product; p
           )}
         </Link>
 
-        <div className="pointer-events-none absolute inset-x-3.5 top-3.5 flex items-center justify-between gap-2 sm:inset-x-4 sm:top-4">
+        <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2">
           {product.productType && (
-            <span className="rounded-full border border-ink/10 bg-bone/90 px-3 py-1 text-[11px] font-medium tracking-wide text-ink backdrop-blur-md">
+            <span className="rounded-full border border-ink/10 bg-bone/95 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink backdrop-blur-md">
               {product.productType}
             </span>
           )}
@@ -90,76 +90,79 @@ export function ProductCard({ product, priority = false }: { product: Product; p
             <span className="text-bone/70">({ratingSummary.count})</span>
           </span>
         </div>
-
-        {defaultVariant && defaultVariant.availableForSale && (
-          <div className="absolute inset-x-3.5 bottom-3.5 flex justify-end sm:inset-x-4 sm:bottom-4">
-            <button
-              type="button"
-              onClick={handleQuickAdd}
-              disabled={adding}
-              aria-label={`Agregar ${product.title} (${defaultVariant.title}) al carrito`}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-ink/90 px-4 text-xs font-medium text-bone shadow-lg backdrop-blur-md transition-[transform,opacity,background-color] duration-250 ease-[var(--ease-out-quart)] hover:bg-sage-deep focus-visible:translate-y-0 focus-visible:opacity-100 sm:translate-y-1.5 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100"
-            >
-              {added ? (
-                <>
-                  <CheckIcon size={14} />
-                  <span>Agregado</span>
-                </>
-              ) : (
-                <>
-                  <PlusIcon size={13} />
-                  <span>
-                    {adding
-                      ? "Agregando…"
-                      : hasMultipleVariants
-                        ? `Agregar · ${defaultVariant.title}`
-                        : "Agregar al Carrito"}
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
       </div>
 
-      <div className="mt-4 flex flex-1 flex-col justify-between gap-2">
-        <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="mt-4 flex h-auto flex-1 flex-col justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1 text-[#EAB308]">
             {[1, 2, 3, 4, 5].map((n) => (
               <StarIcon key={n} size={13} filled />
             ))}
             <span className="ml-1 font-semibold text-ink">{ratingSummary.rating.toFixed(1)}</span>
-            <span className="text-mute">· {ratingSummary.count} reseñas</span>
+            <span className="text-mute">({ratingSummary.count})</span>
           </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#15803d]">
-            <VerifiedBadgeIcon size={13} />
-            <span>Pago Contra Entrega</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#15803d]">
+            <VerifiedBadgeIcon size={12} />
+            <span>Contra Entrega</span>
           </span>
         </div>
 
         <div className="flex items-baseline justify-between gap-3">
-          <h3 className="display-s text-ink">
+          <h3 className="display-s line-clamp-2 text-ink">
             <Link href={`/products/${product.handle}`} className="hover:underline">
               {product.title}
             </Link>
           </h3>
-          <p className="shrink-0 text-sm font-medium tabular-nums text-ink">
-            {hasMultipleVariants ? "Desde " : ""}
+          <p className="shrink-0 font-[family-name:var(--font-display)] text-base font-bold tabular-nums text-ink">
             {formatMoney(product.priceRange.minVariantPrice)}
           </p>
         </div>
 
-        <p className="line-clamp-2 text-sm text-mute">{product.description}</p>
+        <p className="line-clamp-2 text-xs leading-relaxed text-mute sm:text-sm">
+          {product.description}
+        </p>
 
-        <div className="mt-2 flex items-center justify-between border-t border-line pt-3 text-xs">
-          <span className="truncate pr-2 text-mute">
-            {product.variants.map((v) => v.title).join(" · ")}
-          </span>
+        {/* Viñetas breves de conversión */}
+        <ul className="space-y-1 border-t border-line pt-2.5 text-xs text-ink/85">
+          <li className="flex items-center gap-1.5">
+            <CheckIcon size={13} className="shrink-0 text-sage-deep" />
+            <span className="truncate">Elimina 99.9% de cloro, plomo y sabor</span>
+          </li>
+          <li className="flex items-center gap-1.5">
+            <CheckIcon size={13} className="shrink-0 text-[#15803d]" />
+            <span className="truncate">Envío rápido · Pagas al recibir en casa</span>
+          </li>
+        </ul>
+
+        {/* Botones CTA anchos (w-full) fáciles de pulsar con el pulgar */}
+        <div className="mt-1 flex flex-col gap-2 pt-1">
+          {defaultVariant && defaultVariant.availableForSale ? (
+            <button
+              type="button"
+              onClick={handleQuickAdd}
+              disabled={adding}
+              aria-label={`Agregar ${product.title} al carrito`}
+              className="btn btn-primary w-full justify-center"
+            >
+              {added ? (
+                <>
+                  <CheckIcon size={15} />
+                  <span>¡Agregado al Carrito!</span>
+                </>
+              ) : (
+                <>
+                  <PlusIcon size={14} />
+                  <span>{adding ? "Agregando…" : "Agregar al Carrito"}</span>
+                </>
+              )}
+            </button>
+          ) : null}
+
           <Link
             href={`/products/${product.handle}`}
-            className="arrow-link inline-flex shrink-0 items-center gap-1.5 font-medium text-ink transition-colors hover:text-sage-deep"
+            className="btn btn-ghost arrow-link min-h-10 w-full justify-center text-xs"
           >
-            <span>Ver Detalles</span>
+            <span>Ver Beneficios y Especificaciones</span>
             <ArrowRight size={14} />
           </Link>
         </div>

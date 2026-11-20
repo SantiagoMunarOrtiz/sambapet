@@ -112,36 +112,36 @@ export function Hero() {
 
       <div
         data-hero-content
-        className="container-x flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1.5rem,6vh,4.5rem))] text-center will-change-transform"
+        className="container-x flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1.25rem,5vh,4rem))] text-center will-change-transform"
       >
         <p data-hero-line className="eyebrow text-sand">
-          Quavite · Ingeniería de Purificación Hidráulica
+          Purificación Europea · Pago Contra Entrega
         </p>
-        <h1 id="hero-title" className="display-xl mt-4 max-w-[15ch] text-bone">
+        <h1 id="hero-title" className="display-xl mt-3 max-w-[14ch] text-bone">
           <span className="block overflow-hidden pb-1">
             <span data-hero-mask-line className="block will-change-transform">
-              Pureza Molecular
+              Agua Pura al Instante
             </span>
           </span>
           <span className="block overflow-hidden pb-1.5">
             <span data-hero-mask-line className="block will-change-transform">
-              En Cada Gota.
+              Directo de tu Grifo.
             </span>
           </span>
         </h1>
-        <p data-hero-line className="lede mt-5 max-w-[36rem] text-bone/80">
-          Filtración multietapa con polímero Aragon, cuerpo en cromo quirúrgico y retención del 99.9% de cloro, metales pesados y microplásticos directamente en tu grifo.
+        <p data-hero-line className="lede mt-4 max-w-[32rem] text-bone/85">
+          Elimina el 99.9% de cloro, metales pesados y microplásticos. Instala en 3 minutos y olvídate de los botellones.
         </p>
-        <div data-hero-line className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <Link id="hero-cta-products" href="/products" className="btn btn-light arrow-link">
-            Explorar Purificadores <ArrowRight />
+        <div data-hero-line className="mt-6 flex w-full flex-col gap-3 md:w-auto md:flex-row">
+          <Link id="hero-cta-products" href="/products" className="btn btn-light arrow-link w-full md:w-auto">
+            Comprar Purificador Ahora <ArrowRight />
           </Link>
           <Link
             id="hero-cta-process"
             href="/#manufacturing"
-            className="btn btn-ghost-light bg-char/50 backdrop-blur-md"
+            className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
           >
-            Ver Ingeniería 3D
+            Ver Cómo Funciona
           </Link>
         </div>
       </div>
