@@ -1,5 +1,8 @@
 "use server";
 
+import { headers } from "next/headers";
+import { checkEndpointRateLimit } from "@/lib/commerce/auth";
+
 export type B2BFormPayload = {
   name: string;
   company: string;
@@ -19,14 +22,24 @@ export type B2BActionResult = {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B2BActionResult> {
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const rateCheck = checkEndpointRateLimit(`b2b-inquiry:${ip}`, 10, 60_000);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false,
+      message: `Demasiadas solicitudes enviadas. Por favor intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+    };
+  }
+
   const clean: B2BFormPayload = {
-    name: (payload.name ?? "").trim(),
-    company: (payload.company ?? "").trim(),
-    email: (payload.email ?? "").trim(),
-    country: (payload.country ?? "").trim(),
-    productType: (payload.productType ?? "").trim(),
-    volume: (payload.volume ?? "").trim(),
-    message: (payload.message ?? "").trim(),
+    name: (payload.name ?? "").trim().slice(0, 150),
+    company: (payload.company ?? "").trim().slice(0, 150),
+    email: (payload.email ?? "").trim().slice(0, 200),
+    country: (payload.country ?? "").trim().slice(0, 120),
+    productType: (payload.productType ?? "").trim().slice(0, 120),
+    volume: (payload.volume ?? "").trim().slice(0, 120),
+    message: (payload.message ?? "").trim().slice(0, 4000),
   };
 
   const fieldErrors: Partial<Record<keyof B2BFormPayload, string>> = {};

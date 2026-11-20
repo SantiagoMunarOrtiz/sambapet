@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { checkEndpointRateLimit } from "@/lib/commerce/auth";
 import {
   processAuthoritativePaymentTransition,
   recordWebhookEventLog,
@@ -9,6 +10,8 @@ import {
   verifyWompiWebhookSignature,
   type WompiOfficialEventPayload,
 } from "@/lib/commerce/payments";
+
+const MAX_WEBHOOK_PAYLOAD_BYTES = 64 * 1024; // 64 KB cap against payload DoS
 
 function verifyMercadoPagoSignature(input: {
   dataId: string;
@@ -63,10 +66,25 @@ function verifyMercadoPagoSignature(input: {
  * - Logs every webhook event (valid or invalid) in `webhookEvents` for security auditing.
  */
 export async function POST(req: NextRequest) {
+  const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const rateCheck = checkEndpointRateLimit(`webhooks-payments:${clientIp}`, 120, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      { ok: false, error: "Límite de tasa de webhooks excedido." },
+      { status: 429 },
+    );
+  }
+
   let rawBody = "";
   let parsed: Record<string, unknown> = {};
   try {
     rawBody = await req.text();
+    if (Buffer.byteLength(rawBody, "utf8") > MAX_WEBHOOK_PAYLOAD_BYTES) {
+      return NextResponse.json(
+        { ok: false, error: "Payload de webhook excede el límite máximo de 64 KB." },
+        { status: 413 },
+      );
+    }
     parsed = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     await recordWebhookEventLog({
@@ -162,6 +180,39 @@ export async function POST(req: NextRequest) {
       mpPaymentId: mpDataId,
       orderNumber: syncRes.ok ? syncRes.order.orderNumber : null,
       paymentStatus: syncRes.ok ? syncRes.order.paymentStatus : null,
+    });
+  }
+
+  // Handle non-payment Mercado Pago webhook topics (e.g. merchant_order, claim, chargebacks, fraud_alert)
+  const isMercadoPagoNonPaymentTopic =
+    mpTopic &&
+    (mpTopic.includes("merchant_order") ||
+      mpTopic.includes("claim") ||
+      mpTopic.includes("chargeback") ||
+      mpTopic.includes("fraud") ||
+      typeof parsed.user_id !== "undefined" ||
+      typeof parsed.live_mode === "boolean");
+
+  if (isMercadoPagoNonPaymentTopic) {
+    await recordWebhookEventLog({
+      eventId: `mp-topic-${mpTopic}-${mpDataId ?? Date.now()}`,
+      provider: "MERCADO_PAGO",
+      eventType: String(mpTopic),
+      reference: null,
+      externalTransactionId: mpDataId ?? null,
+      statusReceived: "ACKNOWLEDGED",
+      amountInCents: null,
+      currency: "COP",
+      signatureValid: true,
+      processed: true,
+      duplicateIgnored: false,
+      errorMessage: null,
+    });
+    return NextResponse.json({
+      ok: true,
+      provider: "MERCADO_PAGO",
+      topic: mpTopic,
+      acknowledged: true,
     });
   }
 

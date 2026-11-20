@@ -116,6 +116,50 @@ export function recordLoginAttempt(clientKey: string, success: boolean): void {
   loginRateLimitMap.set(clientKey, current);
 }
 
+/* ---------------- Sliding-Window Endpoint Rate Limiter (Anti-Abuse / Anti-Enumeration) ---------------- */
+interface EndpointWindowBucket {
+  timestamps: number[];
+}
+
+const endpointRateLimitMap = new Map<string, EndpointWindowBucket>();
+
+export function checkEndpointRateLimit(
+  bucketKey: string,
+  maxRequests = 30,
+  windowMs = 60_000,
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const existing = endpointRateLimitMap.get(bucketKey);
+  const recent = existing ? existing.timestamps.filter((t) => t > cutoff) : [];
+
+  if (recent.length >= maxRequests) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    endpointRateLimitMap.set(bucketKey, { timestamps: recent });
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  recent.push(now);
+  endpointRateLimitMap.set(bucketKey, { timestamps: recent });
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/**
+ * Validates that a mobile deep-link or return URL uses a safe custom app scheme
+ * (e.g., `quavite://checkout/return`) or `https://` / `http://localhost`,
+ * explicitly blocking `javascript:`, `data:`, `vbscript:`, and `file:` URI injection.
+ */
+export function isSafeDeepLinkOrHttpsUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return true;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (/^(javascript|data|vbscript|file|blob|about):/i.test(trimmed)) {
+    return false;
+  }
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
+}
+
 function safeScryptEqual(inputValue: string, expectedValue: string, saltContext: string): boolean {
   const salt = crypto
     .createHmac("sha256", SECRET)

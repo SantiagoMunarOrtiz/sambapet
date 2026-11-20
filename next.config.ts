@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   turbopack: {
     ...(process.env.VERCEL ? {} : { root: process.cwd() }),
     rules: {
@@ -26,6 +27,7 @@ const nextConfig: NextConfig = {
     const securityHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
       { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "X-DNS-Prefetch-Control", value: "on" },
       { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
@@ -35,7 +37,12 @@ const nextConfig: NextConfig = {
       },
       {
         key: "Permissions-Policy",
-        value: "camera=(), microphone=(), geolocation=(), browsing-topics=()",
+        value: "camera=(), microphone=(), geolocation=(), browsing-topics=(), payment=(self)",
+      },
+      {
+        key: "Content-Security-Policy",
+        value:
+          "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;",
       },
     ];
 
@@ -46,6 +53,22 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/admin/:path*",
+        headers: [
+          ...securityHeaders,
+          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
+      },
+      {
+        source: "/api/:path*",
+        headers: [
+          ...securityHeaders,
+          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
+      },
+      {
+        source: "/checkout/:path*",
         headers: [
           ...securityHeaders,
           { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },

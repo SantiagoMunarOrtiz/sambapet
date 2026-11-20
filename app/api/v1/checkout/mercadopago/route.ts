@@ -1,4 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  checkEndpointRateLimit,
+  isSafeDeepLinkOrHttpsUrl,
+  verifyTrackingToken,
+} from "@/lib/commerce/auth";
+import { quoteColombianShipping } from "@/lib/commerce/carriers";
 import { commerceDb } from "@/lib/commerce/db";
 import {
   createCheckoutOrder,
@@ -8,6 +14,10 @@ import {
 } from "@/lib/commerce/engine";
 import { createPaymentGatewaySession } from "@/lib/commerce/payments";
 import { site } from "@/lib/utils/site";
+
+function getClientIp(req: NextRequest): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+}
 
 function resolveBaseUrlFromRequest(req: NextRequest): string {
   const origin = req.headers.get("origin")?.trim();
@@ -28,20 +38,24 @@ function resolveBaseUrlFromRequest(req: NextRequest): string {
  * - Mobile Web Browsers (iOS Safari, Android Chrome, WhatsApp/Instagram In-App Browsers)
  * - Flutter Custom Tabs (`flutter_custom_tabs`), Android Custom Tabs, iOS `SFSafariViewController`
  *   (Ref: https://www.mercadopago.com.co/developers/es/docs/checkout-pro-orders/mobile-integration/flutter)
- *
- * POST /api/v1/checkout/mercadopago
- *   Creates (or uses an existing) Order + Mercado Pago Checkout Pro Preference with optional
- *   `mobileDeepLinkBaseUrl` (e.g. "quavite://checkout/return") and `auto_return: "approved"`,
- *   returning `preferenceId`, `initPoint`, `sandboxInitPoint`, and `deepLinkReturnUrl`.
- *
- * GET /api/v1/checkout/mercadopago?orderNumber=ORD-2026-000001&token=...&payment_id=...
- *   Verifies the Mercado Pago payment via `GET https://api.mercadopago.com/v1/payments/{id}`
- *   and returns the authoritative order & payment status to the mobile client.
  */
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+  const rateCheck = checkEndpointRateLimit(`mp-checkout-post:${ip}`, 20, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Demasiadas solicitudes de checkout. Intenta nuevamente en ${rateCheck.retryAfterSeconds} segundos.`,
+      },
+      { status: 429 },
+    );
+  }
+
   try {
     const body = (await req.json()) as {
       orderId?: string;
+      trackingToken?: string;
       mobileDeepLinkBaseUrl?: string;
       customer?: {
         firstName: string;
@@ -63,22 +77,72 @@ export async function POST(req: NextRequest) {
       shippingCostCop?: number;
     };
 
+    if (!isSafeDeepLinkOrHttpsUrl(body.mobileDeepLinkBaseUrl)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "El parámetro mobileDeepLinkBaseUrl contiene un esquema URI no permitido.",
+        },
+        { status: 400 },
+      );
+    }
+
     const siteBaseUrl = resolveBaseUrlFromRequest(req) || site.url;
 
     let order = body.orderId
       ? commerceDb.read((db) => db.orders.find((o) => o.id === body.orderId))
       : undefined;
 
-    if (!order) {
+    if (order) {
+      // Prevent IDOR: require valid cryptographic trackingToken when referencing an existing orderId
+      const providedToken = (body.trackingToken ?? "").trim();
+      const tokenValid =
+        providedToken.length > 0 &&
+        verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken);
+      if (!tokenValid) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "No autorizado: Se requiere un trackingToken válido para acceder al pedido existente.",
+          },
+          { status: 403 },
+        );
+      }
+    } else {
       if (!body.customer || !body.items || body.items.length === 0) {
         return NextResponse.json(
           {
             ok: false,
-            error: "Se requiere orderId o los datos de customer e items para iniciar Mercado Pago Mobile.",
+            error: "Se requiere orderId (con trackingToken) o los datos de customer e items para iniciar Mercado Pago Mobile.",
           },
           { status: 400 },
         );
       }
+
+      const selectedCarrier = body.carrierCode ?? "COORDINADORA";
+      const { subtotalCop, totalWeightGrams } = commerceDb.read((db) => {
+        let sub = 0;
+        let weight = 0;
+        for (const item of body.items ?? []) {
+          const prod = db.products.find((p) => p.variants.some((v) => v.id === item.variantId));
+          const variant = prod?.variants.find((v) => v.id === item.variantId);
+          if (variant && item.quantity > 0) {
+            sub += (variant.promotionalPrice ?? variant.sellingPrice) * item.quantity;
+            weight += variant.weightGrams * item.quantity;
+          }
+        }
+        return { subtotalCop: sub, totalWeightGrams: Math.max(450, weight) };
+      });
+      const carrierQuotes = quoteColombianShipping({
+        originCity: "Bogotá D.C.",
+        destinationCity: body.customer.city || "Bogotá D.C.",
+        destinationDepartment: body.customer.department || "Cundinamarca",
+        weightGrams: totalWeightGrams,
+        declaredValueCop: subtotalCop,
+      });
+      const matchedQuote =
+        carrierQuotes.find((q) => q.carrierCode === selectedCarrier) ?? carrierQuotes[0];
+      const authoritativeShippingCop = matchedQuote ? matchedQuote.shippingCostCop : 14900;
 
       order = await createCheckoutOrder({
         customer: {
@@ -97,8 +161,8 @@ export async function POST(req: NextRequest) {
         },
         items: body.items,
         discountCode: body.discountCode,
-        carrierCode: body.carrierCode ?? "COORDINADORA",
-        shippingCostCop: body.shippingCostCop ?? 12500,
+        carrierCode: selectedCarrier,
+        shippingCostCop: authoritativeShippingCop,
         paymentProvider: "MERCADO_PAGO",
         paymentMethodLabel: "Mercado Pago · Mobile Checkout Pro",
         autoConfirmPayment: false,
@@ -140,6 +204,18 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const ip = getClientIp(req);
+  const rateCheck = checkEndpointRateLimit(`mp-checkout-get:${ip}`, 30, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Demasiadas consultas de seguimiento. Intenta nuevamente en ${rateCheck.retryAfterSeconds} segundos.`,
+      },
+      { status: 429 },
+    );
+  }
+
   const orderNumber =
     req.nextUrl.searchParams.get("orderNumber") ??
     req.nextUrl.searchParams.get("orden") ??

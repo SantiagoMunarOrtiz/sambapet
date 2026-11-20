@@ -10,6 +10,7 @@ import {
 } from "@/lib/commerce/abandoned-carts";
 import {
   assertPermission,
+  checkEndpointRateLimit,
   checkLoginRateLimit,
   isAdminHostAllowed,
   recordLoginAttempt,
@@ -383,6 +384,41 @@ export async function submitCheckoutOrderAction(input: {
   paymentMethodLabel: string;
   marketingConsent?: boolean;
 }) {
+  const { ip, baseUrl } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`checkout-submit:${ip}`, 20, 60_000);
+  if (!rateCheck.allowed) {
+    throw new Error(
+      `Demasiadas solicitudes de checkout desde tu conexión. Intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+    );
+  }
+
+  // Compute authoritative server-side shipping quote for the selected carrier
+  const { subtotalCop, totalWeightGrams } = commerceDb.read((db) => {
+    let sub = 0;
+    let weight = 0;
+    for (const item of input.items) {
+      const prod = db.products.find((p) => p.variants.some((v) => v.id === item.variantId));
+      const variant = prod?.variants.find((v) => v.id === item.variantId);
+      if (variant && item.quantity > 0) {
+        sub += (variant.promotionalPrice ?? variant.sellingPrice) * item.quantity;
+        weight += variant.weightGrams * item.quantity;
+      }
+    }
+    return { subtotalCop: sub, totalWeightGrams: Math.max(450, weight) };
+  });
+  const carrierQuotes = quoteColombianShipping({
+    originCity: "Bogotá D.C.",
+    destinationCity: input.city || "Bogotá D.C.",
+    destinationDepartment: input.department || "Cundinamarca",
+    weightGrams: totalWeightGrams,
+    declaredValueCop: subtotalCop,
+  });
+  const matchedQuote =
+    carrierQuotes.find((q) => q.carrierCode === input.carrierCode) ?? carrierQuotes[0];
+  const authoritativeShippingCop = matchedQuote
+    ? matchedQuote.shippingCostCop
+    : input.shippingCostCop;
+
   // Never trust client-side payment approval flags: payments always start as PENDING
   // and only transition to APPROVED after authoritative server-side verification.
   const order = await createCheckoutOrder({
@@ -403,7 +439,7 @@ export async function submitCheckoutOrderAction(input: {
     items: input.items,
     discountCode: input.discountCode,
     carrierCode: input.carrierCode,
-    shippingCostCop: input.shippingCostCop,
+    shippingCostCop: authoritativeShippingCop,
     paymentProvider: input.paymentProvider,
     paymentMethodLabel: input.paymentMethodLabel,
     autoConfirmPayment: false,
@@ -436,7 +472,6 @@ export async function submitCheckoutOrderAction(input: {
   const runtimeLiveAuthorized = commerceDb.read(
     (db) => db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized ?? false,
   );
-  const { baseUrl } = await getClientIpAndHost();
   const effectiveBaseUrl =
     baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
   const gatewaySession = await createPaymentGatewaySession(order, effectiveBaseUrl, {
@@ -606,6 +641,15 @@ export async function searchPublicOrderTrackingAction(input: {
   wompiTransactionId?: string;
   mpPaymentId?: string;
 }) {
+  const { ip } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`public-tracking:${ip}`, 30, 60_000);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false as const,
+      error: `Demasiadas consultas de rastreo. Por favor intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+    };
+  }
+
   await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
   if (input.wompiTransactionId && input.wompiTransactionId.trim()) {
     await verifyAndSyncTransactionFromWompiApi({
