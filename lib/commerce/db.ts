@@ -48,6 +48,61 @@ class TransactionalCommerceDB {
             authorizedByEmail: null,
             authorizedAt: null,
           };
+
+          // Non-destructive migration for two business lines (WATER_FILTERS & ECOLOGICAL_PRODUCTS)
+          const seedRef = createInitialSeedState();
+          parsed.sequences = { ...seedRef.sequences, ...parsed.sequences };
+          for (const p of parsed.products) {
+            if (!p.businessLine) {
+              p.businessLine = p.reference?.startsWith("ECO")
+                ? "ECOLOGICAL_PRODUCTS"
+                : "WATER_FILTERS";
+            }
+            if (!p.cardConfig) {
+              p.cardConfig = {
+                backgroundColor:
+                  p.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
+                imageScale: 1,
+                imagePositionX: 50,
+                imagePositionY: 50,
+                objectFit: "contain",
+              };
+            }
+          }
+          // Add initial ecological products & inventory levels if not present yet
+          for (const seedProd of seedRef.products) {
+            if (!parsed.products.some((p) => p.id === seedProd.id || p.handle === seedProd.handle)) {
+              parsed.products.push(seedProd);
+            }
+          }
+          for (const seedLvl of seedRef.inventoryLevels) {
+            if (
+              !parsed.inventoryLevels.some(
+                (l) => l.variantId === seedLvl.variantId && l.warehouseId === seedLvl.warehouseId,
+              )
+            ) {
+              parsed.inventoryLevels.push(seedLvl);
+            }
+          }
+          // Backfill businessLine on historical movements and order items without altering totals
+          for (const mov of parsed.inventoryMovements ?? []) {
+            if (!mov.businessLine) {
+              const prod = parsed.products.find((p) => p.id === mov.productId);
+              mov.businessLine = prod?.businessLine ?? "WATER_FILTERS";
+              mov.productTitle = mov.productTitle ?? prod?.title;
+            }
+          }
+          for (const ord of parsed.orders ?? []) {
+            for (const item of ord.items ?? []) {
+              if (!item.businessLineSnapshot) {
+                const prod = parsed.products.find((p) => p.id === item.productId);
+                item.businessLineSnapshot = prod?.businessLine ?? "WATER_FILTERS";
+                item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Sistemas de Grifo";
+                item.presentationSnapshot = item.presentationSnapshot ?? item.variantTitle;
+              }
+            }
+          }
+
           this.state = parsed;
           return this.state;
         }
@@ -226,7 +281,7 @@ export function nextSequenceRef(
 
 export function nextCatalogRef(
   db: CommerceDatabaseState,
-  prefix: "FIL" | "CAR" | "KIT",
+  prefix: "FIL" | "CAR" | "KIT" | "ECO",
 ): string {
   const nextVal = (db.sequences[prefix] ?? 0) + 1;
   db.sequences[prefix] = nextVal;

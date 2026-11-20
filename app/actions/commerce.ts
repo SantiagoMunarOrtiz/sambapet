@@ -49,6 +49,7 @@ import {
   deleteSupplierRecord,
   deleteWarehouseRecord,
   evaluateDiscountCode,
+  getOrderCompleteTraceability,
   lookupPublicOrderTracking,
   markPaymentDisbursedToBank,
   processAuthoritativePaymentTransition,
@@ -60,6 +61,7 @@ import {
   setMerchantLivePaymentsAuthorization,
   syncPendingMercadoPagoOrdersFromApi,
   updateCatalogProductAndVariant,
+  updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
   verifyAndSyncTransactionFromMercadoPagoApi,
   verifyAndSyncTransactionFromWompiApi,
@@ -77,7 +79,10 @@ import {
 } from "@/lib/commerce/payments";
 import type {
   AbandonedCartConfig,
+  BusinessLine,
   OrderFulfillmentLifecycleStatus,
+  ProductCardVisualConfig,
+  ProductSustainabilityInfo,
   ShipmentStatus,
   UserRole,
 } from "@/lib/commerce/types";
@@ -806,13 +811,19 @@ export async function adminAdjustInventoryAction(input: {
 }
 
 /**
- * Admin Action: Create Product
+ * Admin Action: Create Product (supports both WATER_FILTERS and ECOLOGICAL_PRODUCTS,
+ * custom card configuration, image reordering, pack-to-unit conversions, and draft/publish status)
  */
 export async function adminCreateProductAction(input: {
-  prefix: "FIL" | "CAR" | "KIT";
+  prefix?: "FIL" | "CAR" | "KIT" | "ECO";
+  businessLine?: BusinessLine;
   title: string;
   description: string;
   category: string;
+  presentationTitle?: string;
+  stockUnitLabel?: string;
+  unitsPerPack?: number;
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   sku: string;
   barcode?: string;
   purchaseCost: number;
@@ -821,6 +832,19 @@ export async function adminCreateProductAction(input: {
   initialWarehouseId: string;
   initialStock: number;
   reorderPoint?: number;
+  imageUrl?: string;
+  images?: Array<{ url: string; altText?: string | null }>;
+  cardConfig?: Partial<ProductCardVisualConfig>;
+  sustainability?: Partial<ProductSustainabilityInfo>;
+  packVariants?: Array<{
+    sku: string;
+    title: string;
+    sellingPrice: number;
+    purchaseCost: number;
+    compareAtPrice?: number | null;
+    unitsPerPack: number;
+    stockUnitLabel?: string;
+  }>;
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
@@ -1116,10 +1140,16 @@ export async function adminUpdateProductAction(input: {
   productId: string;
   variantId?: string;
   title?: string;
+  businessLine?: BusinessLine;
+  category?: string;
+  description?: string;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
+  images?: Array<{ url: string; altText?: string | null }>;
+  cardConfig?: Partial<ProductCardVisualConfig>;
+  sustainability?: Partial<ProductSustainabilityInfo>;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "products:write");
   const updated = await updateCatalogProductAndVariant({
@@ -1131,6 +1161,27 @@ export async function adminUpdateProductAction(input: {
   revalidatePath("/products");
   revalidatePath("/admin");
   return updated;
+}
+
+export async function adminUpdateLowStockThresholdAction(input: {
+  variantId: string;
+  warehouseId: string;
+  reorderPoint: number;
+  reorderQuantity?: number;
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+  const updated = await updateInventoryLowStockThreshold({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return updated;
+}
+
+export async function adminGetOrderTraceabilityAction(orderIdOrNumber: string) {
+  assertPermission(await getAdminSessionAction(), "orders:read");
+  return commerceDb.read((db) => getOrderCompleteTraceability(db, orderIdOrNumber));
 }
 
 export async function adminDeleteProductAction(productId: string) {

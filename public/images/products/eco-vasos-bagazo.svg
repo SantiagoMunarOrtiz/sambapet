@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" fill="none">
+  <defs>
+    <linearGradient id="cupBody" x1="240" y1="180" x2="560" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F0E4"/>
+      <stop offset="55%" stop-color="#E8DEC8"/>
+      <stop offset="100%" stop-color="#D4C5A6"/>
+    </linearGradient>
+    <linearGradient id="sleeve" x1="255" y1="320" x2="545" y2="510" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#15803D"/>
+      <stop offset="100%" stop-color="#065F46"/>
+    </linearGradient>
+    <filter id="shadow" x="150" y="120" width="500" height="600" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#064E3B" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <ellipse cx="400" cy="665" rx="150" ry="24" fill="#065F46" fill-opacity="0.10"/>
+  <g filter="url(#shadow)">
+    <!-- Compostable Lid -->
+    <path d="M235 195C235 176 250 162 270 162H530C550 162 565 176 565 195V212H235V195Z" fill="#EFE8D8" stroke="#C8B796" stroke-width="3"/>
+    <rect x="220" y="208" width="360" height="24" rx="12" fill="#E4D7BE" stroke="#C2B08E" stroke-width="3"/>
+    <!-- Bagasse Cup Body -->
+    <path d="M242 232H558L512 632C510 648 496 660 480 660H320C304 660 290 648 288 632L242 232Z" fill="url(#cupBody)" stroke="#C8B796" stroke-width="3"/>
+    <!-- Ecological Green Band -->
+    <path d="M256 348H544L526 502H274L256 348Z" fill="url(#sleeve)"/>
+    <!-- Leaf Emblem -->
+    <circle cx="400" cy="425" r="46" fill="#ECFDF5" fill-opacity="0.16" stroke="#A7F3D0" stroke-width="2"/>
+    <path d="M400 395C422 395 434 413 434 431C434 449 418 458 400 458C382 458 366 449 366 431C366 413 378 395 400 395Z" fill="#34D399" fill-opacity="0.35"/>
+    <path d="M382 442C394 426 408 412 424 404M400 452V415" stroke="#ECFDF5" stroke-width="4" stroke-linecap="round"/>
+    <text x="400" y="485" text-anchor="middle" fill="#ECFDF5" font-family="system-ui, sans-serif" font-size="17" font-weight="700" letter-spacing="3">VIDECOL · 100% COMPOSTABLE</text>
+  </g>
+</svg>

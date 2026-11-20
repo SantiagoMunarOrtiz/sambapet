@@ -14,6 +14,33 @@ export type UserRole =
   | "SUPPORT"
   | "VIEWER";
 
+export type BusinessLine = "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS";
+
+export const BUSINESS_LINE_LABELS: Record<BusinessLine, string> = {
+  WATER_FILTERS: "Filtros de agua",
+  ECOLOGICAL_PRODUCTS: "Productos ecológicos",
+};
+
+export interface ProductCardVisualConfig {
+  backgroundColor: string;
+  imageScale: number;
+  imagePositionX: number;
+  imagePositionY: number;
+  objectFit?: "contain" | "cover";
+}
+
+export interface ProductSustainabilityInfo {
+  isCompostable: boolean;
+  compostabilityType?:
+    | "HOME_COMPOSTABLE"
+    | "INDUSTRIAL_COMPOSTABLE"
+    | "BIODEGRADABLE"
+    | "REUSABLE_ECOLOGICAL"
+    | null;
+  certificationStandard?: string | null;
+  materialBase?: string | null;
+}
+
 export type ProductType =
   | "SIMPLE"
   | "VARIABLE"
@@ -186,6 +213,7 @@ export interface EnterpriseVariant {
   title: string;
   selectedOptions: Array<{ name: string; value: string }>;
   purchaseCost: number; // COP
+  costIncomplete?: boolean;
   sellingPrice: number; // COP
   compareAtPrice: number | null; // COP
   promotionalPrice: number | null; // COP
@@ -196,11 +224,17 @@ export interface EnterpriseVariant {
   requiresShipping: boolean;
   availableForSale: boolean;
   imageUrl: string | null;
+  /** Explicit stock unit label (e.g., "unidad", "paquete x 50 uds", "cartucho") */
+  stockUnitLabel?: string;
+  /** Explicit pack-to-unit conversion factor (e.g., 1 for base unit, 10 for box of 10 packs) */
+  unitsPerPack?: number;
+  /** Optional base variant ID if this pack draws stock directly from a base unit variant */
+  baseStockVariantId?: string | null;
 }
 
 export interface EnterpriseProduct {
   id: string;
-  reference: string; // FIL-001, CAR-001, KIT-001
+  reference: string; // FIL-001, CAR-001, KIT-001, ECO-001
   handle: string;
   title: string;
   description: string;
@@ -208,6 +242,8 @@ export interface EnterpriseProduct {
   seoTitle: string | null;
   seoDescription: string | null;
   brand: string;
+  /** Required business line independent from category */
+  businessLine: BusinessLine;
   category: string;
   subcategory: string;
   supplierId: string | null;
@@ -224,6 +260,8 @@ export interface EnterpriseProduct {
   options: Array<{ name: string; values: string[] }>;
   variants: EnterpriseVariant[];
   bundleComponents: ProductBundleComponent[];
+  cardConfig?: ProductCardVisualConfig;
+  sustainability?: ProductSustainabilityInfo;
   technicalSpecs: string | null; // maps to storefront ingredients accordion
   installationGuide: string | null; // maps to storefront feedingGuide accordion
   capacityInfo: string | null; // maps to storefront additionalInfo accordion
@@ -287,12 +325,15 @@ export interface InventoryMovement {
   productId: string;
   variantId: string;
   sku: string;
+  productTitle?: string;
+  businessLine?: BusinessLine;
   warehouseId: string;
   previousOnHand: number;
   newOnHand: number;
   previousAvailable: number;
   newAvailable: number;
   quantityDelta: number;
+  unitCostSnapshot?: number;
   category: MovementCategory;
   reason: string;
   relatedDocumentId: string | null;
@@ -436,13 +477,22 @@ export interface OrderItem {
   sku: string;
   productTitle: string;
   variantTitle: string;
+  businessLineSnapshot?: BusinessLine;
+  categorySnapshot?: string;
+  presentationSnapshot?: string;
+  stockUnitLabelSnapshot?: string;
+  unitsPerPackSnapshot?: number;
   imageUrl: string | null;
   quantity: number;
   fulfilledQuantity: number;
   returnedQuantity: number;
   unitCostSnapshot: number;
+  costIncompleteSnapshot?: boolean;
   unitPriceSnapshot: number;
   discountSnapshot: number;
+  allocatedShippingCop?: number;
+  allocatedPaymentFeeCop?: number;
+  refundedAmountCop?: number;
   taxRateSnapshot: number;
   lineTotal: number;
   isBundle: boolean;

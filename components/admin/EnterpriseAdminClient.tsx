@@ -29,6 +29,7 @@ import {
   adminSaveWompiCredentialsAction,
   adminSetWompiLiveAuthorizationAction,
   adminSyncTransactionWithWompiApiAction,
+  adminUpdateLowStockThresholdAction,
   adminUpdateOrderFulfillmentAction,
   adminUpdateOrderStatusAction,
   adminUpdateProductAction,
@@ -40,10 +41,12 @@ import {
 } from "@/app/actions/commerce";
 import type { AutomationExecutionStep } from "@/lib/commerce/automation";
 import type { WompiMerchantAccountInfo } from "@/lib/commerce/payments";
-import type {
-  OrderFulfillmentLifecycleStatus,
-  ShipmentStatus,
-  UserRole,
+import {
+  BUSINESS_LINE_LABELS,
+  type BusinessLine,
+  type OrderFulfillmentLifecycleStatus,
+  type ShipmentStatus,
+  type UserRole,
 } from "@/lib/commerce/types";
 
 export type AdminSection =
@@ -163,15 +166,56 @@ export function EnterpriseAdminClient({
   const [adjQty, setAdjQty] = useState(10);
   const [adjReason, setAdjReason] = useState("Conteo cíclico verificado en bodega");
 
-  // New Product form state
-  const [prodPrefix, setProdPrefix] = useState<"FIL" | "CAR" | "KIT">("FIL");
+  // Global Business-Line View ("ALL" = General | "WATER_FILTERS" = Filtros de agua | "ECOLOGICAL_PRODUCTS" = Productos ecológicos)
+  const [activeBusinessLineView, setActiveBusinessLineView] = useState<
+    "ALL" | BusinessLine
+  >("ALL");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [filterProductId, setFilterProductId] = useState("ALL");
+  const [filterCategory, setFilterCategory] = useState("ALL");
+  const [filterPaymentStatus, setFilterPaymentStatus] = useState("ALL");
+  const [filterFulfillmentStatus, setFilterFulfillmentStatus] = useState("ALL");
+
+  // New Product & Card Customizer form state
+  const [prodBusinessLine, setProdBusinessLine] =
+    useState<BusinessLine>("WATER_FILTERS");
+  const [prodPrefix, setProdPrefix] = useState<"FIL" | "CAR" | "KIT" | "ECO">(
+    "FIL",
+  );
   const [prodTitle, setProdTitle] = useState("");
   const [prodSku, setProdSku] = useState("");
   const [prodCategory, setProdCategory] = useState("Sistemas de Grifo");
+  const [prodPresentation, setProdPresentation] = useState(
+    "Unidad Individual",
+  );
+  const [prodStockUnit, setProdStockUnit] = useState("unidad");
   const [prodCost, setProdCost] = useState(80000);
   const [prodPrice, setProdPrice] = useState(195000);
+  const [prodComparePrice, setProdComparePrice] = useState<number>(0);
   const [prodInitialStock, setProdInitialStock] = useState(25);
+  const [prodReorderPoint, setProdReorderPoint] = useState(15);
   const [prodDescription, setProdDescription] = useState("");
+  const [prodImages, setProdImages] = useState<string[]>([
+    "/images/products/quavite-chrome-1.webp",
+  ]);
+  const [newImageUrlInput, setNewImageUrlInput] = useState("");
+  const [prodCardBg, setProdCardBg] = useState("#F4F8FB");
+  const [prodCardScale, setProdCardScale] = useState(1);
+  const [prodCardPosX, setProdCardPosX] = useState(50);
+  const [prodCardPosY, setProdCardPosY] = useState(50);
+  const [prodIsCompostable, setProdIsCompostable] = useState(false);
+  const [prodCertStandard, setProdCertStandard] = useState(
+    "ASTM D6400 / EN 13432 · 100% Compostable",
+  );
+  const [prodHasPackVariant, setProdHasPackVariant] = useState(false);
+  const [prodPackSku, setProdPackSku] = useState("");
+  const [prodPackTitle, setProdPackTitle] = useState(
+    "Caja Mayorista x 10 Paquetes",
+  );
+  const [prodPackUnits, setProdPackUnits] = useState(10);
+  const [prodPackPrice, setProdPackPrice] = useState(168000);
+  const [prodPackCost, setProdPackCost] = useState(92000);
 
   // Warehouse transfer form state
   const [trfSource, setTrfSource] = useState("wh-bog-01");
@@ -313,10 +357,45 @@ export function EnterpriseAdminClient({
       if (selectedWarehouseFilter !== "ALL" && l.warehouseId !== selectedWarehouseFilter) {
         return false;
       }
+      const prod = data.products.find((p) => p.id === l.productId);
+      const pLine = prod?.businessLine ?? "WATER_FILTERS";
+      if (activeBusinessLineView !== "ALL" && pLine !== activeBusinessLineView) {
+        return false;
+      }
+      if (filterProductId !== "ALL" && l.productId !== filterProductId) return false;
+      if (filterCategory !== "ALL" && prod?.category !== filterCategory) return false;
       if (!searchQuery.trim()) return true;
       return l.sku.toLowerCase().includes(searchQuery.toLowerCase());
     });
-  }, [data.inventoryLevels, selectedWarehouseFilter, searchQuery]);
+  }, [
+    data.inventoryLevels,
+    data.products,
+    selectedWarehouseFilter,
+    activeBusinessLineView,
+    filterProductId,
+    filterCategory,
+    searchQuery,
+  ]);
+
+  const activeLineMetrics = useMemo(() => {
+    const byLine = data.analytics.byBusinessLine;
+    if (!byLine) return null;
+    return activeBusinessLineView === "WATER_FILTERS"
+      ? byLine.WATER_FILTERS
+      : activeBusinessLineView === "ECOLOGICAL_PRODUCTS"
+        ? byLine.ECOLOGICAL_PRODUCTS
+        : byLine.ALL;
+  }, [data.analytics, activeBusinessLineView]);
+
+  const availableAdminCategories = useMemo(() => {
+    const prods =
+      activeBusinessLineView === "ALL"
+        ? data.products
+        : data.products.filter(
+            (p) => (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
+          );
+    return Array.from(new Set(prods.map((p) => p.category).filter(Boolean)));
+  }, [data.products, activeBusinessLineView]);
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] pt-[var(--header-h)] text-[#0F172A]">
@@ -469,6 +548,326 @@ export function EnterpriseAdminClient({
                 {isPending ? "Sincronizando..." : "↻ Actualizar"}
               </button>
             </div>
+          </div>
+
+          {/* ================================================================
+              SELECTOR GLOBAL DE LÍNEA DE NEGOCIO (3 VISTAS: GENERAL, FILTROS DE AGUA, PRODUCTOS ECOLÓGICOS)
+              + FILTROS DE FECHA, PRODUCTO, CATEGORÍA, ESTADO DE PAGO Y LOGÍSTICA
+             ================================================================ */}
+          <div className="mb-6 rounded-2xl border border-emerald-800/20 bg-white p-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Vista de Línea de Negocio:
+                </span>
+                {(
+                  [
+                    { id: "ALL", label: "📊 General (Consolidado)" },
+                    { id: "WATER_FILTERS", label: "💧 Filtros de agua" },
+                    { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Productos ecológicos" },
+                  ] as const
+                ).map((tab) => {
+                  const active = activeBusinessLineView === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveBusinessLineView(tab.id);
+                        setFilterProductId("ALL");
+                        setFilterCategory("ALL");
+                      }}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? "bg-[#047857] text-white shadow-xs"
+                          : "border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = activeLineMetrics;
+                    if (!m) return;
+                    downloadCsv(
+                      `reporte-ventas-${activeBusinessLineView.toLowerCase()}.csv`,
+                      [
+                        "Vista Linea",
+                        "SKU",
+                        "Producto",
+                        "Categoria",
+                        "Unidades Vendidas",
+                        "Ventas Brutas COP",
+                        "Ventas Netas (Sin Envio) COP",
+                        "Costo (COGS) COP",
+                        "Utilidad Bruta COP",
+                        "Margen Bruto %",
+                      ],
+                      m.bestSellingProducts.map((row) => [
+                        activeBusinessLineView === "ALL"
+                          ? "General"
+                          : BUSINESS_LINE_LABELS[row.businessLine],
+                        row.sku,
+                        row.title,
+                        row.category,
+                        row.unitsSold,
+                        row.grossSalesCop,
+                        row.netSalesCop,
+                        row.costIncomplete ? "COSTO_INCOMPLETO" : row.costCop,
+                        row.costIncomplete ? "COSTO_INCOMPLETO" : row.profitCop,
+                        row.costIncomplete ? "N/A" : `${row.marginPercent}%`,
+                      ]),
+                    );
+                  }}
+                  className="rounded-lg border border-emerald-700/35 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                >
+                  ↓ Exportar Ventas CSV ({activeBusinessLineView === "ALL" ? "General" : BUSINESS_LINE_LABELS[activeBusinessLineView]})
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      `reporte-inventario-${activeBusinessLineView.toLowerCase()}.csv`,
+                      [
+                        "SKU",
+                        "Producto",
+                        "Linea de Negocio",
+                        "Categoria",
+                        "Bodega",
+                        "Stock En Mano",
+                        "Stock Disponible",
+                        "Comprometido/Reservado",
+                        "Umbral Stock Bajo",
+                        "Costo Unitario (WAC) COP",
+                        "Valor Total al Costo COP",
+                      ],
+                      filteredLevels.map((l) => {
+                        const p = data.products.find((pr) => pr.id === l.productId);
+                        const wh = data.warehouses.find((w) => w.id === l.warehouseId);
+                        const bLine = p?.businessLine ?? "WATER_FILTERS";
+                        return [
+                          l.sku,
+                          p?.title ?? l.sku,
+                          BUSINESS_LINE_LABELS[bLine],
+                          p?.category ?? "General",
+                          wh?.code ?? l.warehouseId,
+                          l.onHand,
+                          l.available,
+                          l.committed + l.reserved,
+                          l.reorderPoint,
+                          l.unitCost,
+                          l.onHand * l.unitCost,
+                        ];
+                      }),
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  ↓ Exportar Inventario CSV
+                </button>
+              </div>
+            </div>
+
+            {/* Filtros Globales: Rango de Fechas, Producto, Categoría, Estado de Pago y Estado Logístico */}
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Fecha Desde
+                </label>
+                <input
+                  type="date"
+                  value={filterDateFrom}
+                  onChange={(e) => setFilterDateFrom(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Fecha Hasta
+                </label>
+                <input
+                  type="date"
+                  value={filterDateTo}
+                  onChange={(e) => setFilterDateTo(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Categoría
+                </label>
+                <select
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                >
+                  <option value="ALL">Todas las Categorías</option>
+                  {availableAdminCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Producto
+                </label>
+                <select
+                  value={filterProductId}
+                  onChange={(e) => setFilterProductId(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                >
+                  <option value="ALL">Todos los Productos</option>
+                  {data.products
+                    .filter(
+                      (p) =>
+                        activeBusinessLineView === "ALL" ||
+                        (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
+                    )
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{p.reference}] {p.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Estado de Pago
+                </label>
+                <select
+                  value={filterPaymentStatus}
+                  onChange={(e) => setFilterPaymentStatus(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                >
+                  <option value="ALL">Todos</option>
+                  <option value="paid">Pagado / Aprobado</option>
+                  <option value="pending">Pendiente</option>
+                  <option value="partially_refunded">Reembolso Parcial</option>
+                  <option value="refunded">Reembolsado</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                  Estado de Entrega
+                </label>
+                <select
+                  value={filterFulfillmentStatus}
+                  onChange={(e) => setFilterFulfillmentStatus(e.target.value)}
+                  className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                >
+                  <option value="ALL">Todos</option>
+                  <option value="UNFULFILLED">No Preparado</option>
+                  <option value="PROCESSING">En Alistamiento</option>
+                  <option value="PACKED">Empacado</option>
+                  <option value="SHIPPED">Despachado</option>
+                  <option value="DELIVERED">Entregado</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Panel Financiero de la Vista Seleccionada (General / Filtros de Agua / Productos Ecológicos) */}
+            {activeLineMetrics && (
+              <div className="mt-3.5 space-y-3 border-t border-slate-100 pt-3.5">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Ventas Netas de Productos
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                      {cop(activeLineMetrics.netProductSalesCop)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Brutas: {cop(activeLineMetrics.paidProductSalesCop)} · Desc: -
+                      {cop(activeLineMetrics.allocatedDiscountsCop)} · Reemb: -
+                      {cop(activeLineMetrics.approvedRefundsCop)}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Costo de Ventas (COGS)
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-800">
+                      {cop(activeLineMetrics.cogsCop)}
+                    </p>
+                    {activeLineMetrics.hasIncompleteCosts ? (
+                      <p className="text-[10px] font-bold text-amber-700">
+                        ⚠️ Costo incompleto en: {activeLineMetrics.incompleteCostSkus.join(", ")}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-emerald-700">
+                        ✓ Costos completos (Promedio Ponderado)
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-600/25 bg-emerald-50/50 p-3">
+                    <span className="text-[11px] font-semibold text-emerald-900">
+                      Utilidad Bruta y Margen
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-[#047857]">
+                      {activeLineMetrics.hasIncompleteCosts
+                        ? `${cop(activeLineMetrics.grossProfitCop)} *`
+                        : cop(activeLineMetrics.grossProfitCop)}
+                    </p>
+                    <p className="text-[10px] font-semibold text-emerald-800">
+                      Margen Bruto: {activeLineMetrics.grossMarginPercent}%
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Comisiones, Envío y Contribución
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                      {cop(activeLineMetrics.estimatedContributionCop)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Pasarela: -{cop(activeLineMetrics.allocatedPaymentFeesCop)} · Envío Comercio: -
+                      {cop(activeLineMetrics.merchantFundedShippingCostCop)}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Pedidos Pagados y Unidades
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                      {activeLineMetrics.paidOrdersCount} pedidos · {activeLineMetrics.unitsSold} uds
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      Pedidos Mixtos detectados: {activeLineMetrics.mixedOrdersCount}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Valor Inventario al Costo
+                    </span>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                      {cop(activeLineMetrics.inventoryValueAtCostCop)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      En mano: {activeLineMetrics.currentOnHandUnits} · Disp:{" "}
+                      {activeLineMetrics.availableUnits} · Bajo: {activeLineMetrics.lowStockCount} ·
+                      Agotado: {activeLineMetrics.outOfStockCount}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500">
+                  <strong>Nota Metodológica (Pedidos Mixtos y Costeo):</strong> Cada pedido se contabiliza una sola vez en la vista <strong>General</strong>. Un pedido que combina productos de <em>Filtros de agua</em> y <em>Productos ecológicos</em> aparece en ambas vistas filtradas atribuyendo exactamente los ingresos, cantidades, costos (Costo Promedio Ponderado), descuentos prorrateados y reembolsos de los artículos de su propia línea.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* ================================================================
@@ -876,6 +1275,13 @@ export function EnterpriseAdminClient({
                               )}
 
                             <Link
+                              href={`/admin/orders/${encodeURIComponent(ord.id)}`}
+                              className="rounded-lg bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#065f46]"
+                            >
+                              🔍 Trazabilidad 360° ↗
+                            </Link>
+
+                            <Link
                               href={`/rastrear?orden=${encodeURIComponent(ord.orderNumber)}&token=${encodeURIComponent(ord.trackingToken)}`}
                               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
@@ -909,21 +1315,34 @@ export function EnterpriseAdminClient({
                             Artículos y Snapshot de Precios
                           </p>
                           <ul className="mt-1.5 space-y-1 text-xs">
-                            {ord.items.map((item) => (
-                              <li key={item.id} className="flex justify-between">
-                                <span>
-                                  {item.quantity}x [{item.sku}] {item.productTitle} ({item.variantTitle})
-                                  {item.isBundle && (
-                                    <span className="ml-1.5 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">
-                                      KIT BOM
+                            {ord.items.map((item) => {
+                              const bLine = item.businessLineSnapshot ?? "WATER_FILTERS";
+                              return (
+                                <li key={item.id} className="flex justify-between">
+                                  <span>
+                                    <span
+                                      className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        bLine === "ECOLOGICAL_PRODUCTS"
+                                          ? "bg-emerald-100 text-emerald-900"
+                                          : "bg-sky-100 text-sky-900"
+                                      }`}
+                                    >
+                                      {BUSINESS_LINE_LABELS[bLine]}
                                     </span>
-                                  )}
-                                </span>
-                                <span className="font-mono font-semibold">
-                                  {cop(item.lineTotal)}
-                                </span>
-                              </li>
-                            ))}
+                                    {item.quantity}x [{item.sku}] {item.productTitle} (
+                                    {item.presentationSnapshot ?? item.variantTitle})
+                                    {item.isBundle && (
+                                      <span className="ml-1.5 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">
+                                        PACK / BOM
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="font-mono font-semibold">
+                                    {cop(item.lineTotal)}
+                                  </span>
+                                </li>
+                              );
+                            })}
                           </ul>
                         </div>
 
@@ -1665,167 +2084,732 @@ export function EnterpriseAdminClient({
           )}
 
           {/* ================================================================
-              3. PRODUCTOS, VARIANTES Y KITS BOM (FIL-001, CAR-001, KIT-001)
+              3. PRODUCTOS, VARIANTES, PERSONALIZADOR DE TARJETA Y KITS BOM
              ================================================================ */}
           {section === "products" && (
             <div className="space-y-6">
-              {/* Formulario para crear nuevo producto con referencia consecutiva */}
+              {/* Flujo Administrador: Crear Producto, Subir/Reordenar Imágenes, Personalizar Tarjeta Cuadrada y Guardar Borrador o Publicar */}
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Crear Nuevo Producto / SKU en Catálogo (Con Generación Automática de Referencia)
-                </h3>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      Prefijo de Referencia
-                    </label>
-                    <select
-                      value={prodPrefix}
-                      onChange={(e) => setProdPrefix(e.target.value as "FIL" | "CAR" | "KIT")}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    >
-                      <option value="FIL">FIL-XXX (Purificador / Sistema)</option>
-                      <option value="CAR">CAR-XXX (Cartucho / Repuesto)</option>
-                      <option value="KIT">KIT-XXX (Kit / Pack Purificación)</option>
-                    </select>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Crear Nuevo Producto VIDECOL (Con Vista Previa de Tarjeta Cuadrada en Tiempo Real)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Asigna línea de negocio, categoría independiente, presentación individual o pack con conversión automática, sube/reordena imágenes sin recortes (object-fit: contain) y guarda como Borrador o Publica.
+                    </p>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      SKU Comercial Único *
-                    </label>
-                    <input
-                      value={prodSku}
-                      onChange={(e) => setProdSku(e.target.value.toUpperCase())}
-                      placeholder="Ej. FIL-003-INOX"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Nombre del Producto *
-                    </label>
-                    <input
-                      value={prodTitle}
-                      onChange={(e) => setProdTitle(e.target.value)}
-                      placeholder="Ej. Purificador Bajo Mesón Quavite Ultra"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      Costo de Compra (COP)
-                    </label>
-                    <input
-                      type="number"
-                      value={prodCost}
-                      onChange={(e) => setProdCost(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      Precio de Venta (COP)
-                    </label>
-                    <input
-                      type="number"
-                      value={prodPrice}
-                      onChange={(e) => setProdPrice(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      Stock Inicial Físico (BOG-01)
-                    </label>
-                    <input
-                      type="number"
-                      value={prodInitialStock}
-                      onChange={(e) => setProdInitialStock(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">Categoría</label>
-                    <input
-                      value={prodCategory}
-                      onChange={(e) => setProdCategory(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Descripción Técnica y Comercial
-                    </label>
-                    <input
-                      value={prodDescription}
-                      onChange={(e) => setProdDescription(e.target.value)}
-                      placeholder="Filtración multietapa Aragon certificada..."
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div className="flex items-end">
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() =>
-                        startTransition(async () => {
-                          try {
-                            const created = await adminCreateProductAction({
-                              prefix: prodPrefix,
-                              title: prodTitle,
-                              description:
-                                prodDescription ||
-                                "Sistema avanzado de filtración Quavite con tecnología Aragon.",
-                              category: prodCategory,
-                              sku: prodSku,
-                              purchaseCost: prodCost,
-                              sellingPrice: prodPrice,
-                              initialWarehouseId: "wh-bog-01",
-                              initialStock: prodInitialStock,
-                            });
-                            setProdTitle("");
-                            setProdSku("");
-                            await refreshSnapshot();
-                            showToast(
-                              "ok",
-                              `Producto ${created.reference} creado y publicado en la tienda en tiempo real.`,
-                            );
-                          } catch (e) {
-                            showToast("err", e instanceof Error ? e.message : "Error creando producto");
+                </div>
+
+                <div className="mt-5 grid gap-6 lg:grid-cols-12">
+                  {/* Columna Izquierda: Formulario de Producto y Configuración */}
+                  <div className="space-y-4 lg:col-span-8">
+                    <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Línea de Negocio *
+                        </label>
+                        <select
+                          value={prodBusinessLine}
+                          onChange={(e) => {
+                            const nextLine = e.target.value as BusinessLine;
+                            setProdBusinessLine(nextLine);
+                            if (nextLine === "ECOLOGICAL_PRODUCTS") {
+                              setProdPrefix("ECO");
+                              setProdCategory("Vasos y Bebidas");
+                              setProdPresentation("Paquete x 50 Unidades");
+                              setProdStockUnit("paquete x 50 uds");
+                              setProdCardBg("#ECFDF5");
+                              setProdImages(["/images/products/eco-vasos-bagazo.svg"]);
+                              setProdIsCompostable(true);
+                            } else {
+                              setProdPrefix("FIL");
+                              setProdCategory("Sistemas de Grifo");
+                              setProdPresentation("Kit Individual (Filtro + Cartucho)");
+                              setProdStockUnit("unidad");
+                              setProdCardBg("#F4F8FB");
+                              setProdImages(["/images/products/quavite-chrome-1.webp"]);
+                              setProdIsCompostable(false);
+                            }
+                          }}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
+                        >
+                          <option value="WATER_FILTERS">💧 Filtros de agua</option>
+                          <option value="ECOLOGICAL_PRODUCTS">🌱 Productos ecológicos</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Prefijo Referencia
+                        </label>
+                        <select
+                          value={prodPrefix}
+                          onChange={(e) =>
+                            setProdPrefix(e.target.value as "FIL" | "CAR" | "KIT" | "ECO")
                           }
-                        })
-                      }
-                      className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                    >
-                      + Crear Producto
-                    </button>
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        >
+                          <option value="FIL">FIL-XXX (Purificador / Grifo)</option>
+                          <option value="CAR">CAR-XXX (Cartucho / Recambio)</option>
+                          <option value="KIT">KIT-XXX (Kit / Pack Purificación)</option>
+                          <option value="ECO">ECO-XXX (Producto Ecológico / Compostable)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Categoría (Independiente) *
+                        </label>
+                        <input
+                          value={prodCategory}
+                          onChange={(e) => setProdCategory(e.target.value)}
+                          placeholder="Ej. Vasos, Platos, Contenedores, Cubiertos, Bolsas..."
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Nombre del Producto *
+                        </label>
+                        <input
+                          value={prodTitle}
+                          onChange={(e) => setProdTitle(e.target.value)}
+                          placeholder="Ej. Vasos Ecológicos Compostables en Bagazo 12 oz"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          SKU Comercial Único *
+                        </label>
+                        <input
+                          value={prodSku}
+                          onChange={(e) => setProdSku(e.target.value.toUpperCase())}
+                          placeholder="Ej. ECO-005-P50"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Presentación Base *
+                        </label>
+                        <input
+                          value={prodPresentation}
+                          onChange={(e) => setProdPresentation(e.target.value)}
+                          placeholder="Ej. Paquete x 50 Unidades"
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Unidad de Stock Base
+                        </label>
+                        <input
+                          value={prodStockUnit}
+                          onChange={(e) => setProdStockUnit(e.target.value)}
+                          placeholder="Ej. paquete x 50 uds, unidad..."
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Costo Unitario Base (COP)
+                        </label>
+                        <input
+                          type="number"
+                          value={prodCost}
+                          onChange={(e) => setProdCost(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Precio Venta Base (COP) *
+                        </label>
+                        <input
+                          type="number"
+                          value={prodPrice}
+                          onChange={(e) => setProdPrice(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Stock Inicial (BOG-01)
+                        </label>
+                        <input
+                          type="number"
+                          value={prodInitialStock}
+                          onChange={(e) => setProdInitialStock(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Alerta Stock Bajo (Umbral)
+                        </label>
+                        <input
+                          type="number"
+                          value={prodReorderPoint}
+                          onChange={(e) => setProdReorderPoint(Number(e.target.value))}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Descripción Comercial y Técnica
+                        </label>
+                        <input
+                          value={prodDescription}
+                          onChange={(e) => setProdDescription(e.target.value)}
+                          placeholder="Describe características, materiales y beneficios del producto..."
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Conversión Explícita de Pack / Caja Mayorista Opcional */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={prodHasPackVariant}
+                          onChange={(e) => setProdHasPackVariant(e.target.checked)}
+                        />
+                        <span>
+                          Agregar Presentación en Pack / Caja con Conversión Automática de Unidades
+                        </span>
+                      </label>
+                      {prodHasPackVariant && (
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              SKU del Pack *
+                            </label>
+                            <input
+                              value={prodPackSku}
+                              onChange={(e) => setProdPackSku(e.target.value.toUpperCase())}
+                              placeholder="Ej. ECO-005-C10"
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Nombre del Pack
+                            </label>
+                            <input
+                              value={prodPackTitle}
+                              onChange={(e) => setProdPackTitle(e.target.value)}
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Unidades Base por Pack
+                            </label>
+                            <input
+                              type="number"
+                              min={2}
+                              value={prodPackUnits}
+                              onChange={(e) => setProdPackUnits(Number(e.target.value))}
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Precio Pack (COP)
+                            </label>
+                            <input
+                              type="number"
+                              value={prodPackPrice}
+                              onChange={(e) => setProdPackPrice(Number(e.target.value))}
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Gestión de Imágenes (Subir archivo local o URL + Reordenar) & Ajustes de Tarjeta */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                        <p className="text-xs font-bold text-slate-800">
+                          Imágenes del Producto (Subir y Reordenar)
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <input
+                            value={newImageUrlInput}
+                            onChange={(e) => setNewImageUrlInput(e.target.value)}
+                            placeholder="Pegar URL de imagen o ruta /images/..."
+                            className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!newImageUrlInput.trim()) return;
+                              setProdImages((prev) => [...prev, newImageUrlInput.trim()]);
+                              setNewImageUrlInput("");
+                            }}
+                            className="rounded bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white"
+                          >
+                            + URL
+                          </button>
+                          <label className="cursor-pointer rounded bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#065f46]">
+                            Subir Foto
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  if (typeof reader.result === "string") {
+                                    setProdImages((prev) => [reader.result as string, ...prev]);
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        <ul className="mt-2.5 space-y-1.5">
+                          {prodImages.map((imgUrl, idx) => (
+                            <li
+                              key={`${imgUrl.slice(0, 24)}-${idx}`}
+                              className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px]"
+                            >
+                              <span className="truncate font-mono text-slate-600">
+                                #{idx + 1}: {imgUrl.startsWith("data:") ? "Imagen subida local" : imgUrl}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() =>
+                                    setProdImages((prev) => {
+                                      const copy = [...prev];
+                                      const tmp = copy[idx - 1];
+                                      copy[idx - 1] = copy[idx];
+                                      copy[idx] = tmp;
+                                      return copy;
+                                    })
+                                  }
+                                  className="rounded border px-1.5 py-0.5 disabled:opacity-40"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === prodImages.length - 1}
+                                  onClick={() =>
+                                    setProdImages((prev) => {
+                                      const copy = [...prev];
+                                      const tmp = copy[idx + 1];
+                                      copy[idx + 1] = copy[idx];
+                                      copy[idx] = tmp;
+                                      return copy;
+                                    })
+                                  }
+                                  className="rounded border px-1.5 py-0.5 disabled:opacity-40"
+                                >
+                                  ↓
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={prodImages.length <= 1}
+                                  onClick={() =>
+                                    setProdImages((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="rounded border border-red-200 px-1.5 py-0.5 text-red-600 disabled:opacity-40"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                        <p className="text-xs font-bold text-slate-800">
+                          Apariencia de Tarjeta Cuadrada y Compostabilidad
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-semibold text-slate-600">Fondo:</span>
+                          {[
+                            { hex: "#ECFDF5", name: "Verde VIDECOL" },
+                            { hex: "#F0FDF4", name: "Menta Suave" },
+                            { hex: "#FFFFFF", name: "Blanco Puro" },
+                            { hex: "#F4F8FB", name: "Cristal Agua" },
+                            { hex: "#FEF3C7", name: "Kraft Natural" },
+                          ].map((preset) => (
+                            <button
+                              key={preset.hex}
+                              type="button"
+                              onClick={() => setProdCardBg(preset.hex)}
+                              style={{ backgroundColor: preset.hex }}
+                              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                                prodCardBg === preset.hex
+                                  ? "border-emerald-700 ring-2 ring-emerald-500/40"
+                                  : "border-slate-300"
+                              }`}
+                            >
+                              {preset.name}
+                            </button>
+                          ))}
+                          <input
+                            type="color"
+                            value={prodCardBg}
+                            onChange={(e) => setProdCardBg(e.target.value)}
+                            aria-label="Color de fondo personalizado"
+                            className="h-6 w-8 cursor-pointer rounded border border-slate-300"
+                          />
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
+                          <div>
+                            <label className="block text-slate-600">
+                              Escala ({prodCardScale.toFixed(2)}x)
+                            </label>
+                            <input
+                              type="range"
+                              min={0.75}
+                              max={1.3}
+                              step={0.05}
+                              value={prodCardScale}
+                              onChange={(e) => setProdCardScale(Number(e.target.value))}
+                              className="w-full"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-slate-600">Pos. X ({prodCardPosX}%)</label>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={prodCardPosX}
+                              onChange={(e) => setProdCardPosX(Number(e.target.value))}
+                              className="w-full"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-slate-600">Pos. Y ({prodCardPosY}%)</label>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={prodCardPosY}
+                              onChange={(e) => setProdCardPosY(Number(e.target.value))}
+                              className="w-full"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 border-t border-slate-200 pt-2">
+                          <label className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
+                            <input
+                              type="checkbox"
+                              checked={prodIsCompostable}
+                              onChange={(e) => setProdIsCompostable(e.target.checked)}
+                            />
+                            <span>Mostrar certificación de compostabilidad verificada</span>
+                          </label>
+                          {prodIsCompostable && (
+                            <input
+                              value={prodCertStandard}
+                              onChange={(e) => setProdCertStandard(e.target.value)}
+                              placeholder="Ej. ASTM D6400 / EN 13432 · 100% Compostable"
+                              className="mt-1.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Botones: Guardar como Borrador (DRAFT) o Publicar en Tienda (ACTIVE) */}
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() =>
+                          startTransition(async () => {
+                            try {
+                              const created = await adminCreateProductAction({
+                                prefix: prodPrefix,
+                                businessLine: prodBusinessLine,
+                                title: prodTitle,
+                                description:
+                                  prodDescription ||
+                                  "Producto oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
+                                category: prodCategory,
+                                presentationTitle: prodPresentation,
+                                stockUnitLabel: prodStockUnit,
+                                status: "ACTIVE",
+                                sku: prodSku,
+                                purchaseCost: prodCost,
+                                sellingPrice: prodPrice,
+                                compareAtPrice: prodComparePrice > 0 ? prodComparePrice : null,
+                                initialWarehouseId: "wh-bog-01",
+                                initialStock: prodInitialStock,
+                                reorderPoint: prodReorderPoint,
+                                images: prodImages.map((url) => ({ url, altText: prodTitle })),
+                                cardConfig: {
+                                  backgroundColor: prodCardBg,
+                                  imageScale: prodCardScale,
+                                  imagePositionX: prodCardPosX,
+                                  imagePositionY: prodCardPosY,
+                                  objectFit: "contain",
+                                },
+                                sustainability: prodIsCompostable
+                                  ? {
+                                      isCompostable: true,
+                                      compostabilityType: "INDUSTRIAL_COMPOSTABLE",
+                                      certificationStandard: prodCertStandard,
+                                    }
+                                  : undefined,
+                                packVariants:
+                                  prodHasPackVariant && prodPackSku.trim()
+                                    ? [
+                                        {
+                                          sku: prodPackSku.trim(),
+                                          title: prodPackTitle,
+                                          sellingPrice: prodPackPrice,
+                                          purchaseCost:
+                                            prodPackCost > 0
+                                              ? prodPackCost
+                                              : prodCost * prodPackUnits,
+                                          unitsPerPack: prodPackUnits,
+                                        },
+                                      ]
+                                    : undefined,
+                              });
+                              setProdTitle("");
+                              setProdSku("");
+                              setProdPackSku("");
+                              await refreshSnapshot();
+                              showToast(
+                                "ok",
+                                `Producto ${created.reference} (${BUSINESS_LINE_LABELS[created.businessLine]}) publicado en el catálogo.`,
+                              );
+                            } catch (e) {
+                              showToast(
+                                "err",
+                                e instanceof Error ? e.message : "Error creando producto",
+                              );
+                            }
+                          })
+                        }
+                        className="rounded-lg bg-[#047857] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#065f46]"
+                      >
+                        ✓ Publicar Producto en Tienda
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={() =>
+                          startTransition(async () => {
+                            try {
+                              const created = await adminCreateProductAction({
+                                prefix: prodPrefix,
+                                businessLine: prodBusinessLine,
+                                title: prodTitle,
+                                description:
+                                  prodDescription ||
+                                  "Borrador de producto VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
+                                category: prodCategory,
+                                presentationTitle: prodPresentation,
+                                stockUnitLabel: prodStockUnit,
+                                status: "DRAFT",
+                                sku: prodSku,
+                                purchaseCost: prodCost,
+                                sellingPrice: prodPrice,
+                                initialWarehouseId: "wh-bog-01",
+                                initialStock: prodInitialStock,
+                                reorderPoint: prodReorderPoint,
+                                images: prodImages.map((url) => ({ url, altText: prodTitle })),
+                                cardConfig: {
+                                  backgroundColor: prodCardBg,
+                                  imageScale: prodCardScale,
+                                  imagePositionX: prodCardPosX,
+                                  imagePositionY: prodCardPosY,
+                                  objectFit: "contain",
+                                },
+                                sustainability: prodIsCompostable
+                                  ? {
+                                      isCompostable: true,
+                                      compostabilityType: "INDUSTRIAL_COMPOSTABLE",
+                                      certificationStandard: prodCertStandard,
+                                    }
+                                  : undefined,
+                              });
+                              setProdTitle("");
+                              setProdSku("");
+                              await refreshSnapshot();
+                              showToast(
+                                "ok",
+                                `Producto ${created.reference} guardado como BORRADOR (no visible en tienda pública hasta publicarlo).`,
+                              );
+                            } catch (e) {
+                              showToast(
+                                "err",
+                                e instanceof Error ? e.message : "Error guardando borrador",
+                              );
+                            }
+                          })
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Guardar como Borrador (DRAFT)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Columna Derecha: Vista Previa en Vivo de la Tarjeta Cuadrada (object-fit: contain) */}
+                  <div className="lg:col-span-4">
+                    <div className="rounded-2xl border border-dashed border-emerald-700/40 bg-slate-50/70 p-4">
+                      <p className="mb-2.5 text-center font-mono text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                        Vista Previa de Tarjeta en Vivo (1:1 Cuadrada · Contain)
+                      </p>
+                      <div className="mx-auto max-w-[290px] rounded-2xl border border-emerald-900/15 bg-white p-3.5 shadow-sm">
+                        <div
+                          style={{ backgroundColor: prodCardBg }}
+                          className="relative aspect-square w-full overflow-hidden rounded-xl border border-emerald-900/10"
+                        >
+                          <div
+                            style={{ transform: `scale(${prodCardScale})` }}
+                            className="flex h-full w-full items-center justify-center p-4"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={prodImages[0] || "/images/products/quavite-chrome-1.webp"}
+                              alt={prodTitle || "Vista previa"}
+                              style={{
+                                objectFit: "contain",
+                                objectPosition: `${prodCardPosX}% ${prodCardPosY}%`,
+                              }}
+                              className="h-full w-full"
+                            />
+                          </div>
+                          <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                prodBusinessLine === "ECOLOGICAL_PRODUCTS"
+                                  ? "bg-emerald-700 text-white"
+                                  : "bg-white/95 text-slate-900"
+                              }`}
+                            >
+                              {prodBusinessLine === "ECOLOGICAL_PRODUCTS"
+                                ? "🌱 Productos ecológicos"
+                                : "💧 Filtros de agua"}
+                            </span>
+                          </div>
+                          <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between">
+                            <span className="rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Disponible · {prodInitialStock} en stock
+                            </span>
+                            <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] text-slate-600">
+                              {prodCategory || "Categoría"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-mono font-bold text-emerald-800">
+                              {prodSku || `${prodPrefix}-NUEVO`}
+                            </span>
+                            <span className="text-emerald-700 font-semibold">
+                              Pago Contra Entrega
+                            </span>
+                          </div>
+                          <p className="line-clamp-2 text-sm font-bold text-slate-900">
+                            {prodTitle || "Nombre del Producto VIDECOL"}
+                          </p>
+                          {prodIsCompostable && prodCertStandard.trim() && (
+                            <div className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                              ♻️ {prodCertStandard}
+                            </div>
+                          )}
+                          <p className="text-xs text-slate-600">
+                            Presentación: <strong>{prodPresentation}</strong>
+                          </p>
+                          <div className="flex items-baseline justify-between border-t border-slate-100 pt-2">
+                            <span className="text-[11px] text-slate-500">Precio COP</span>
+                            <span className="font-mono text-base font-bold text-slate-900">
+                              {cop(prodPrice)}
+                            </span>
+                          </div>
+                          <div className="mt-2 rounded-full bg-[#047857] py-2 text-center text-xs font-bold text-white">
+                            + Agregar al carrito
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Tabla de Productos, Variantes y Recetas BOM */}
+              {/* Tabla de Productos, Variantes y Recetas BOM (Filtrada por Línea de Negocio Seleccionada) */}
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Catálogo Maestro de Productos, Variantes y Kits (Bill of Materials)
+                    Catálogo Maestro de Productos, Presentaciones y Packs (
+                    {activeBusinessLineView === "ALL"
+                      ? "Todas las Líneas"
+                      : BUSINESS_LINE_LABELS[activeBusinessLineView]}
+                    )
                   </h3>
                   <button
                     type="button"
                     onClick={() =>
                       downloadCsv(
-                        "catalogo-quavite.csv",
-                        ["Referencia", "Producto", "SKU", "Presentación", "Costo COP", "Precio COP", "Margen %"],
-                        data.products.flatMap((p) =>
-                          p.variants.map((v) => [
-                            p.reference,
-                            p.title,
-                            v.sku,
-                            v.title,
-                            v.purchaseCost,
-                            v.sellingPrice,
-                            v.profitMarginPercent,
-                          ]),
-                        ),
+                        "catalogo-videcol.csv",
+                        [
+                          "Referencia",
+                          "Linea de Negocio",
+                          "Categoria",
+                          "Estado",
+                          "Producto",
+                          "SKU",
+                          "Presentación",
+                          "Costo COP",
+                          "Precio COP",
+                          "Margen %",
+                        ],
+                        data.products
+                          .filter(
+                            (p) =>
+                              activeBusinessLineView === "ALL" ||
+                              (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
+                          )
+                          .flatMap((p) =>
+                            p.variants.map((v) => [
+                              p.reference,
+                              BUSINESS_LINE_LABELS[p.businessLine ?? "WATER_FILTERS"],
+                              p.category,
+                              p.status,
+                              p.title,
+                              v.sku,
+                              v.title,
+                              v.purchaseCost,
+                              v.sellingPrice,
+                              v.profitMarginPercent,
+                            ]),
+                          ),
                       )
                     }
                     className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -1835,70 +2819,128 @@ export function EnterpriseAdminClient({
                 </div>
 
                 <div className="mt-4 space-y-4">
-                  {data.products.map((prod) => (
-                    <div
-                      key={prod.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="rounded bg-[#0F172A] px-2 py-0.5 font-mono text-xs font-bold text-white">
-                            {prod.reference}
-                          </span>
-                          <strong className="ml-2 text-sm text-slate-900">{prod.title}</strong>
-                          <span className="ml-2 text-xs text-slate-500">({prod.category})</span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            href={`/products/${prod.handle}`}
-                            className="text-xs font-semibold text-[#2563EB] hover:underline"
-                          >
-                            Ver en Storefront (/products/{prod.handle}) ↗
-                          </Link>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startTransition(async () => {
-                                try {
-                                  const nextPrice = (prod.variants[0]?.sellingPrice ?? 189000) + 10000;
-                                  await adminUpdateProductAction({
-                                    productId: prod.id,
-                                    variantId: prod.variants[0]?.id,
-                                    sellingPrice: nextPrice,
-                                  });
-                                  await refreshSnapshot();
-                                  showToast(
-                                    "ok",
-                                    `Precio de ${prod.reference} actualizado a ${cop(nextPrice)} y registrado en Auditoría.`,
-                                  );
-                                } catch (e) {
-                                  showToast("err", e instanceof Error ? e.message : "Error");
+                  {data.products
+                    .filter(
+                      (p) =>
+                        activeBusinessLineView === "ALL" ||
+                        (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
+                    )
+                    .map((prod) => {
+                      const bLine = prod.businessLine ?? "WATER_FILTERS";
+                      return (
+                        <div
+                          key={prod.id}
+                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-[#0F172A] px-2 py-0.5 font-mono text-xs font-bold text-white">
+                                {prod.reference}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  bLine === "ECOLOGICAL_PRODUCTS"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-sky-100 text-sky-900"
+                                }`}
+                              >
+                                {bLine === "ECOLOGICAL_PRODUCTS" ? "🌱 " : "💧 "}
+                                {BUSINESS_LINE_LABELS[bLine]}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                                  prod.status === "ACTIVE"
+                                    ? "bg-emerald-600 text-white"
+                                    : prod.status === "DRAFT"
+                                      ? "bg-amber-200 text-amber-900"
+                                      : "bg-slate-300 text-slate-800"
+                                }`}
+                              >
+                                {prod.status}
+                              </span>
+                              <strong className="text-sm text-slate-900">{prod.title}</strong>
+                              <span className="text-xs text-slate-500">({prod.category})</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Link
+                                href={`/products/${prod.handle}`}
+                                className="text-xs font-semibold text-[#047857] hover:underline"
+                              >
+                                Ver en Tienda ↗
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      const nextStatus =
+                                        prod.status === "ACTIVE" ? "DRAFT" : "ACTIVE";
+                                      await adminUpdateProductAction({
+                                        productId: prod.id,
+                                        status: nextStatus,
+                                      });
+                                      await refreshSnapshot();
+                                      showToast(
+                                        "ok",
+                                        `Estado de ${prod.reference} cambiado a ${nextStatus}.`,
+                                      );
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
                                 }
-                              })
-                            }
-                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            ✎ Ajustar Precio (+10k COP)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startTransition(async () => {
-                                try {
-                                  await adminDeleteProductAction(prod.id);
-                                  await refreshSnapshot();
-                                  showToast("ok", `Producto ${prod.reference} eliminado y auditado.`);
-                                } catch (e) {
-                                  showToast("err", e instanceof Error ? e.message : "Error");
+                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                {prod.status === "ACTIVE" ? "Pasar a Borrador" : "✓ Publicar"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      const nextPrice =
+                                        (prod.variants[0]?.sellingPrice ?? 189000) + 5000;
+                                      await adminUpdateProductAction({
+                                        productId: prod.id,
+                                        variantId: prod.variants[0]?.id,
+                                        sellingPrice: nextPrice,
+                                      });
+                                      await refreshSnapshot();
+                                      showToast(
+                                        "ok",
+                                        `Precio de ${prod.reference} actualizado a ${cop(nextPrice)} y registrado en Auditoría.`,
+                                      );
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
                                 }
-                              })
-                            }
-                            className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                          >
-                            🗑 Eliminar Producto
-                          </button>
-                        </div>
-                      </div>
+                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                ✎ Ajustar Precio (+5k COP)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startTransition(async () => {
+                                    try {
+                                      await adminDeleteProductAction(prod.id);
+                                      await refreshSnapshot();
+                                      showToast(
+                                        "ok",
+                                        `Producto ${prod.reference} eliminado y auditado.`,
+                                      );
+                                    } catch (e) {
+                                      showToast("err", e instanceof Error ? e.message : "Error");
+                                    }
+                                  })
+                                }
+                                className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                              >
+                                🗑 Eliminar
+                              </button>
+                            </div>
+                          </div>
 
                       <div className="mt-3 overflow-x-auto">
                         <table className="w-full text-left text-xs">
@@ -1954,7 +2996,8 @@ export function EnterpriseAdminClient({
                         </table>
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
                 </div>
               </div>
             </div>
@@ -2115,25 +3158,38 @@ export function EnterpriseAdminClient({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="pb-2.5">SKU</th>
+                        <th className="pb-2.5">SKU / Línea</th>
                         <th className="pb-2.5">Bodega / Ubicación</th>
                         <th className="pb-2.5 text-right">En Mano</th>
                         <th className="pb-2.5 text-right">Disponible</th>
                         <th className="pb-2.5 text-right">Comprometido</th>
                         <th className="pb-2.5 text-right">Reservado</th>
                         <th className="pb-2.5 text-right">Dañado</th>
-                        <th className="pb-2.5 text-right">Control Cal.</th>
-                        <th className="pb-2.5 text-right">Seguridad</th>
+                        <th className="pb-2.5 text-right">Umbral Alerta</th>
+                        <th className="pb-2.5 text-right">Costo Unit. (WAC)</th>
                         <th className="pb-2.5 text-right">Entrante (PO/TRF)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredLevels.map((l) => {
                         const wh = data.warehouses.find((w) => w.id === l.warehouseId);
+                        const prod = data.products.find((p) => p.id === l.productId);
+                        const bLine = prod?.businessLine ?? "WATER_FILTERS";
                         const isLow = l.available <= l.reorderPoint;
                         return (
                           <tr key={l.id}>
-                            <td className="py-3 font-mono font-bold text-slate-900">{l.sku}</td>
+                            <td className="py-3 font-mono font-bold text-slate-900">
+                              <span>{l.sku}</span>
+                              <span
+                                className={`ml-1.5 rounded px-1.5 py-0.5 font-sans text-[10px] font-bold ${
+                                  bLine === "ECOLOGICAL_PRODUCTS"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-sky-100 text-sky-900"
+                                }`}
+                              >
+                                {BUSINESS_LINE_LABELS[bLine]}
+                              </span>
+                            </td>
                             <td className="py-3">
                               <span className="font-mono font-semibold text-[#2563EB]">
                                 {wh?.code ?? l.warehouseId}
@@ -2165,11 +3221,40 @@ export function EnterpriseAdminClient({
                             <td className="py-3 text-right font-mono text-red-700">
                               {l.damaged}
                             </td>
-                            <td className="py-3 text-right font-mono text-amber-700">
-                              {l.qualityControl}
+                            <td className="py-3 text-right font-mono text-slate-700">
+                              <div className="inline-flex items-center gap-1">
+                                <span>≤ {l.reorderPoint}</span>
+                                <button
+                                  type="button"
+                                  title="Ajustar umbral de alerta de stock bajo (+5)"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        const nextThreshold =
+                                          l.reorderPoint >= 50 ? 10 : l.reorderPoint + 5;
+                                        await adminUpdateLowStockThresholdAction({
+                                          variantId: l.variantId,
+                                          warehouseId: l.warehouseId,
+                                          reorderPoint: nextThreshold,
+                                        });
+                                        await refreshSnapshot();
+                                        showToast(
+                                          "ok",
+                                          `Umbral de stock bajo para ${l.sku} actualizado a ${nextThreshold} uds.`,
+                                        );
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] hover:bg-slate-50"
+                                >
+                                  ✎
+                                </button>
+                              </div>
                             </td>
-                            <td className="py-3 text-right font-mono text-slate-600">
-                              {l.safetyStock}
+                            <td className="py-3 text-right font-mono text-slate-700">
+                              {cop(l.unitCost)}
                             </td>
                             <td className="py-3 text-right font-mono font-semibold text-cyan-700">
                               +{l.incoming}

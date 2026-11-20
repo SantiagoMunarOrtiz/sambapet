@@ -17,8 +17,12 @@ export type SelectedOption = { name: string; value: string };
 
 export type ProductVariant = {
   id: string;
+  sku?: string;
   title: string;
   availableForSale: boolean;
+  availableQuantity?: number;
+  stockUnitLabel?: string;
+  unitsPerPack?: number;
   price: Money;
   compareAtPrice: Money | null;
   selectedOptions: SelectedOption[];
@@ -31,20 +35,42 @@ export type Metafield = { key: string; namespace: string; value: string; type: s
 
 export type Product = {
   id: string;
+  reference?: string;
   handle: string;
   title: string;
+  businessLine?: "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS";
+  category?: string;
   productType: string;
   description: string;
   descriptionHtml: string;
   vendor: string;
   tags: string[];
   availableForSale: boolean;
+  totalAvailableStock?: number;
+  cardConfig?: {
+    backgroundColor: string;
+    imageScale: number;
+    imagePositionX: number;
+    imagePositionY: number;
+    objectFit?: "contain" | "cover";
+  };
+  sustainability?: {
+    isCompostable: boolean;
+    compostabilityType?:
+      | "HOME_COMPOSTABLE"
+      | "INDUSTRIAL_COMPOSTABLE"
+      | "BIODEGRADABLE"
+      | "REUSABLE_ECOLOGICAL"
+      | null;
+    certificationStandard?: string | null;
+    materialBase?: string | null;
+  };
   featuredImage: ShopImage | null;
   images: ShopImage[];
   options: ProductOption[];
   variants: ProductVariant[];
   priceRange: { minVariantPrice: Money; maxVariantPrice: Money };
-  seo: { title: string | null; description: string | null };
+  seo: { title: string | null; description: null | string };
   /** Structured content from metafields (namespace `custom`). Null when not set in Shopify. */
   ingredients: string | null;
   feedingGuide: string | null;

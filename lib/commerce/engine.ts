@@ -19,6 +19,7 @@ import {
 import { sendOrderConfirmationEmail } from "./email";
 import type { CommerceDatabaseState } from "./seed";
 import type {
+  BusinessLine,
   CustomerAddress,
   Discount,
   EnterpriseProduct,
@@ -32,6 +33,8 @@ import type {
   OrderItem,
   PaymentLifecycleStatus,
   PaymentTransaction,
+  ProductCardVisualConfig,
+  ProductSustainabilityInfo,
   PurchaseOrder,
   RealtimeEventName,
   ReturnRequest,
@@ -82,8 +85,8 @@ export function recomputeAndValidateInventoryLevel(
 }
 
 /**
- * Expands a variant (either a direct physical SKU or a BOM Bundle/Kit) into its
- * underlying physical component variants and quantities required.
+ * Expands a variant (either a direct physical SKU, an explicit pack-to-unit conversion,
+ * or a BOM Bundle/Kit) into its underlying physical component variants and quantities required.
  */
 export function expandVariantToPhysicalComponents(
   db: CommerceDatabaseState,
@@ -94,6 +97,26 @@ export function expandVariantToPhysicalComponents(
     const variant = product.variants.find((v) => v.id === variantId);
     if (!variant) continue;
 
+    // 1. Explicit pack-to-unit conversion pointing to a base stock variant
+    if (
+      variant.baseStockVariantId &&
+      variant.baseStockVariantId !== variant.id &&
+      (variant.unitsPerPack ?? 1) > 0
+    ) {
+      const baseVariant = product.variants.find((v) => v.id === variant.baseStockVariantId);
+      if (baseVariant) {
+        return [
+          {
+            variantId: baseVariant.id,
+            sku: baseVariant.sku,
+            productId: product.id,
+            quantityRequired: (variant.unitsPerPack ?? 1) * quantity,
+          },
+        ];
+      }
+    }
+
+    // 2. Multi-component BOM bundle expansion
     const bomItems = product.bundleComponents.filter(
       (b) => b.bundleVariantId === variantId,
     );
@@ -168,11 +191,15 @@ export function mapEnterpriseProductToStorefrontProduct(
 
     return {
       id: v.id,
+      sku: v.sku,
       title: v.title,
       availableForSale:
         ep.status === "ACTIVE" &&
         v.availableForSale &&
         (availableQty > 0 || ep.allowBackorder),
+      availableQuantity: availableQty,
+      stockUnitLabel: v.stockUnitLabel ?? "unidad",
+      unitsPerPack: v.unitsPerPack ?? 1,
       price: { amount: String(effectivePrice), currencyCode: "COP" },
       compareAtPrice: v.compareAtPrice
         ? { amount: String(v.compareAtPrice), currencyCode: "COP" }
@@ -185,17 +212,30 @@ export function mapEnterpriseProductToStorefrontProduct(
   const prices = mappedVariants.map((v) => Number(v.price.amount));
   const minPrice = prices.length ? Math.min(...prices) : 0;
   const maxPrice = prices.length ? Math.max(...prices) : 0;
+  const primaryAvailableStock = mappedVariants[0]?.availableQuantity ?? 0;
 
   return {
     id: ep.id,
+    reference: ep.reference,
     handle: ep.handle,
     title: ep.title,
+    businessLine: ep.businessLine ?? "WATER_FILTERS",
+    category: ep.category,
     productType: ep.category,
     description: ep.description,
     descriptionHtml: ep.descriptionHtml,
     vendor: ep.brand,
     tags: ep.tags,
     availableForSale: mappedVariants.some((v) => v.availableForSale),
+    totalAvailableStock: primaryAvailableStock,
+    cardConfig: ep.cardConfig ?? {
+      backgroundColor: ep.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
+      imageScale: 1,
+      imagePositionX: 50,
+      imagePositionY: 50,
+      objectFit: "contain",
+    },
+    sustainability: ep.sustainability,
     featuredImage: ep.images[0] ?? null,
     images: ep.images,
     options: ep.options,
@@ -216,7 +256,7 @@ export const STOREFRONT_COLLECTIONS: StorefrontCollection[] = [
   {
     id: "col-faucet-systems",
     handle: "faucet-systems",
-    title: "Sistemas de Grifo",
+    title: "Filtros de Agua",
     description:
       "Purificadores de grifo Quavite en cromo quirúrgico y titanio mate con tecnología Geyser Aragon.",
     image: null,
@@ -232,11 +272,20 @@ export const STOREFRONT_COLLECTIONS: StorefrontCollection[] = [
     updatedAt: "2026-11-10T00:00:00.000Z",
   },
   {
+    id: "col-ecological-products",
+    handle: "ecological-products",
+    title: "Productos Ecológicos Compostables",
+    description:
+      "Vasos, platos, contenedores de bagazo de caña, cubiertos CPLA y bolsas biodegradables VIDECOL.",
+    image: null,
+    updatedAt: "2026-11-10T00:00:00.000Z",
+  },
+  {
     id: "col-family-packs",
     handle: "family-packs",
-    title: "Kits de Purificación",
+    title: "Kits y Packs Ahorro",
     description:
-      "Packs familiares y anuales de purificación continua para eliminar hasta 450 botellones plásticos.",
+      "Packs familiares y cajas mayoristas con conversión automática de unidades e inventario.",
     image: null,
     updatedAt: "2026-11-10T00:00:00.000Z",
   },
@@ -257,6 +306,7 @@ function appendInventoryMovement(
     previousAvailable: number;
     newAvailable: number;
     quantityDelta: number;
+    unitCostSnapshot?: number;
     category: MovementCategory;
     reason: string;
     relatedDocumentId?: string | null;
@@ -266,18 +316,25 @@ function appendInventoryMovement(
     transactionReference?: string;
   },
 ): InventoryMovement {
+  const prod = db.products.find((p) => p.id === input.productId);
+  const lvl = db.inventoryLevels.find(
+    (l) => l.variantId === input.variantId && l.warehouseId === input.warehouseId,
+  );
   const mov: InventoryMovement = {
     id: `mov-${crypto.randomUUID().slice(0, 8)}`,
     reference: nextSequenceRef(db, "MOV"),
     productId: input.productId,
     variantId: input.variantId,
     sku: input.sku,
+    productTitle: prod?.title,
+    businessLine: prod?.businessLine ?? "WATER_FILTERS",
     warehouseId: input.warehouseId,
     previousOnHand: input.previousOnHand,
     newOnHand: input.newOnHand,
     previousAvailable: input.previousAvailable,
     newAvailable: input.newAvailable,
     quantityDelta: input.quantityDelta,
+    unitCostSnapshot: input.unitCostSnapshot ?? lvl?.unitCost,
     category: input.category,
     reason: input.reason,
     relatedDocumentId: input.relatedDocumentId ?? null,
@@ -311,6 +368,9 @@ export async function adjustInventoryStock(input: {
   reason: string;
   actorEmail?: string;
 }) {
+  if (!input.reason || input.reason.trim().length < 3) {
+    throw new Error("El motivo del ajuste manual de inventario es obligatorio.");
+  }
   return commerceDb.withTransaction((db, outbox) => {
     const level = db.inventoryLevels.find(
       (l) => l.variantId === input.variantId && l.warehouseId === input.warehouseId,
@@ -779,11 +839,36 @@ export async function receivePurchaseOrderStock(input: {
     const prevOnHand = level.onHand;
     const prevAvail = level.available;
 
+    // Weighted Average Cost (Costo Promedio Ponderado — WAC) calculation on stock receipt
+    const existingQty = Math.max(0, prevOnHand);
+    const existingCost = level.unitCost > 0 ? level.unitCost : line.unitCost;
+    const newWacCost =
+      input.quantityGood > 0 && existingQty + input.quantityGood > 0
+        ? Math.round(
+            (existingQty * existingCost + input.quantityGood * line.unitCost) /
+              (existingQty + input.quantityGood),
+          )
+        : line.unitCost;
+
     level.incoming = Math.max(0, level.incoming - totalBatch);
     level.available += input.quantityGood;
     level.damaged += dmg;
-    level.unitCost = line.unitCost;
+    level.unitCost = newWacCost;
     recomputeAndValidateInventoryLevel(level);
+
+    // Sync weighted average cost onto the variant
+    const product = db.products.find((p) => p.id === level.productId);
+    const variant = product?.variants.find((v) => v.id === level.variantId);
+    if (variant && newWacCost > 0) {
+      variant.purchaseCost = newWacCost;
+      variant.costIncomplete = false;
+      variant.profitMarginPercent =
+        variant.sellingPrice > 0
+          ? Number(
+              (((variant.sellingPrice - variant.purchaseCost) / variant.sellingPrice) * 100).toFixed(2),
+            )
+          : 0;
+    }
 
     line.quantityReceived += input.quantityGood;
     line.quantityDamaged += dmg;
@@ -832,21 +917,40 @@ export async function receivePurchaseOrderStock(input: {
  * 4. PRODUCT & VARIANT MANAGEMENT (WITH UNIQUE SKU ENFORCEMENT)
  */
 export async function createCatalogProduct(input: {
-  prefix?: "FIL" | "CAR" | "KIT";
+  prefix?: "FIL" | "CAR" | "KIT" | "ECO";
+  businessLine?: BusinessLine;
   title: string;
   handle?: string;
   description: string;
   category: string;
   subcategory?: string;
+  presentationTitle?: string;
+  stockUnitLabel?: string;
+  unitsPerPack?: number;
+  baseStockVariantId?: string | null;
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   sku: string;
   barcode?: string;
   purchaseCost: number;
+  costIncomplete?: boolean;
   sellingPrice: number;
   compareAtPrice?: number | null;
   initialWarehouseId: string;
   initialStock: number;
   reorderPoint?: number;
   imageUrl?: string;
+  images?: Array<{ url: string; altText?: string | null }>;
+  cardConfig?: Partial<ProductCardVisualConfig>;
+  sustainability?: Partial<ProductSustainabilityInfo>;
+  packVariants?: Array<{
+    sku: string;
+    title: string;
+    sellingPrice: number;
+    purchaseCost: number;
+    compareAtPrice?: number | null;
+    unitsPerPack: number;
+    stockUnitLabel?: string;
+  }>;
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
@@ -856,6 +960,16 @@ export async function createCatalogProduct(input: {
     const cleanSku = input.sku.trim().toUpperCase();
     if (!cleanSku) throw new Error("El SKU es obligatorio.");
 
+    if (input.sellingPrice <= 0) {
+      throw new Error("El precio de venta debe ser mayor a $0 COP.");
+    }
+    if (input.purchaseCost < 0) {
+      throw new Error("El costo de compra no puede ser negativo.");
+    }
+    if (input.initialStock < 0) {
+      throw new Error("El stock inicial no puede ser negativo.");
+    }
+
     // Prevent duplicate SKUs across the entire catalog
     const skuExists = db.products.some((p) =>
       p.variants.some((v) => v.sku.toUpperCase() === cleanSku),
@@ -864,7 +978,11 @@ export async function createCatalogProduct(input: {
       throw new Error(`El SKU '${cleanSku}' ya está asignado a otro producto o variante.`);
     }
 
-    const prefix = input.prefix ?? "FIL";
+    const businessLine: BusinessLine =
+      input.businessLine ??
+      (input.prefix === "ECO" ? "ECOLOGICAL_PRODUCTS" : "WATER_FILTERS");
+    const prefix =
+      input.prefix ?? (businessLine === "ECOLOGICAL_PRODUCTS" ? "ECO" : "FIL");
     const reference = nextCatalogRef(db, prefix);
     const handle =
       (input.handle ?? input.title)
@@ -881,6 +999,14 @@ export async function createCatalogProduct(input: {
     const productId = `prod-${crypto.randomUUID().slice(0, 8)}`;
     const variantId = `var-${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
+    const presentationTitle = input.presentationTitle?.trim() || "Presentación Estándar";
+    const defaultImg =
+      input.images?.[0]?.url ||
+      input.imageUrl ||
+      (businessLine === "ECOLOGICAL_PRODUCTS"
+        ? "/images/products/eco-vasos-bagazo.svg"
+        : "/images/products/quavite-chrome-1.webp");
+
     const margin =
       input.sellingPrice > 0
         ? Number(
@@ -894,9 +1020,10 @@ export async function createCatalogProduct(input: {
       sku: cleanSku,
       barcode: input.barcode ?? null,
       supplierSku: cleanSku,
-      title: "Presentación Estándar",
-      selectedOptions: [{ name: "Presentación", value: "Presentación Estándar" }],
+      title: presentationTitle,
+      selectedOptions: [{ name: "Presentación", value: presentationTitle }],
       purchaseCost: input.purchaseCost,
+      costIncomplete: Boolean(input.costIncomplete) || input.purchaseCost === 0,
       sellingPrice: input.sellingPrice,
       compareAtPrice: input.compareAtPrice ?? null,
       promotionalPrice: null,
@@ -906,8 +1033,72 @@ export async function createCatalogProduct(input: {
       dimensionsCm: { length: 14, width: 9, height: 16 },
       requiresShipping: true,
       availableForSale: true,
-      imageUrl: input.imageUrl ?? "/images/products/quavite-chrome-1.webp",
+      imageUrl: defaultImg,
+      stockUnitLabel: input.stockUnitLabel?.trim() || "unidad",
+      unitsPerPack: Math.max(1, input.unitsPerPack ?? 1),
+      baseStockVariantId: input.baseStockVariantId ?? null,
     };
+
+    const additionalPackVariants: EnterpriseVariant[] = (input.packVariants ?? []).map((pv) => {
+      const pvSku = pv.sku.trim().toUpperCase();
+      if (!pvSku || pvSku === cleanSku) {
+        throw new Error("Cada pack adicional debe tener un SKU único.");
+      }
+      if (
+        db.products.some((p) => p.variants.some((v) => v.sku.toUpperCase() === pvSku))
+      ) {
+        throw new Error(`El SKU de pack '${pvSku}' ya existe en el catálogo.`);
+      }
+      const pvMargin =
+        pv.sellingPrice > 0
+          ? Number((((pv.sellingPrice - pv.purchaseCost) / pv.sellingPrice) * 100).toFixed(2))
+          : 0;
+      return {
+        id: `var-${crypto.randomUUID().slice(0, 8)}`,
+        productId,
+        sku: pvSku,
+        barcode: null,
+        supplierSku: pvSku,
+        title: pv.title.trim(),
+        selectedOptions: [{ name: "Presentación", value: pv.title.trim() }],
+        purchaseCost: pv.purchaseCost,
+        costIncomplete: pv.purchaseCost <= 0,
+        sellingPrice: pv.sellingPrice,
+        compareAtPrice: pv.compareAtPrice ?? null,
+        promotionalPrice: null,
+        profitMarginPercent: pvMargin,
+        currencyCode: "COP",
+        weightGrams: 500 * Math.max(1, pv.unitsPerPack),
+        dimensionsCm: { length: 24, width: 18, height: 20 },
+        requiresShipping: true,
+        availableForSale: true,
+        imageUrl: defaultImg,
+        stockUnitLabel:
+          pv.stockUnitLabel?.trim() || `pack x ${Math.max(1, pv.unitsPerPack)} unidades`,
+        unitsPerPack: Math.max(1, pv.unitsPerPack),
+        baseStockVariantId: variantId,
+      };
+    });
+
+    const allVariants = [variant, ...additionalPackVariants];
+    const normalizedImages =
+      input.images && input.images.length > 0
+        ? input.images
+            .filter((img) => Boolean(img.url?.trim()))
+            .map((img) => ({
+              url: img.url.trim(),
+              altText: img.altText?.trim() || input.title.trim(),
+              width: 800,
+              height: 800,
+            }))
+        : [
+            {
+              url: defaultImg,
+              altText: input.title.trim(),
+              width: 800,
+              height: 800,
+            },
+          ];
 
     const newProduct: EnterpriseProduct = {
       id: productId,
@@ -918,40 +1109,65 @@ export async function createCatalogProduct(input: {
       descriptionHtml: `<p>${input.description.trim()}</p>`,
       seoTitle: input.title.trim(),
       seoDescription: input.description.trim().slice(0, 155),
-      brand: "Quavite",
+      brand: businessLine === "ECOLOGICAL_PRODUCTS" ? "VIDECOL" : "VIDECOL · Quavite",
+      businessLine,
       category: input.category,
       subcategory: input.subcategory ?? "General",
       supplierId: db.suppliers[0]?.id ?? null,
-      productType: prefix === "CAR" ? "REPLACEMENT_PART" : prefix === "KIT" ? "KIT" : "SIMPLE",
-      status: "ACTIVE",
-      manufacturerReference: `QUAV-${reference}`,
+      productType:
+        allVariants.length > 1
+          ? "VARIABLE"
+          : prefix === "CAR"
+            ? "REPLACEMENT_PART"
+            : prefix === "KIT"
+              ? "KIT"
+              : "SIMPLE",
+      status: input.status ?? "ACTIVE",
+      manufacturerReference: `VID-${reference}`,
       taxRatePercent: 19,
       trackInventory: true,
       allowBackorder: false,
-      tags: ["quavite", "agua-pura", prefix.toLowerCase()],
-      collections:
-        prefix === "CAR"
-          ? ["replacement-cartridges"]
-          : prefix === "KIT"
-            ? ["family-packs"]
-            : ["faucet-systems"],
-      images: [
-        {
-          url: input.imageUrl ?? "/images/products/quavite-chrome-1.webp",
-          altText: input.title.trim(),
-          width: 860,
-          height: 1075,
-        },
+      tags: [
+        "videcol",
+        businessLine === "ECOLOGICAL_PRODUCTS" ? "ecologico" : "filtro-agua",
+        prefix.toLowerCase(),
       ],
+      collections:
+        businessLine === "ECOLOGICAL_PRODUCTS"
+          ? ["ecological-products"]
+          : prefix === "CAR"
+            ? ["replacement-cartridges"]
+            : prefix === "KIT"
+              ? ["family-packs"]
+              : ["faucet-systems"],
+      images: normalizedImages,
       videoUrls: [],
-      options: [{ name: "Presentación", values: ["Presentación Estándar"] }],
-      variants: [variant],
+      options: [{ name: "Presentación", values: allVariants.map((v) => v.title) }],
+      variants: allVariants,
       bundleComponents: [],
+      cardConfig: {
+        backgroundColor:
+          input.cardConfig?.backgroundColor ||
+          (businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB"),
+        imageScale: input.cardConfig?.imageScale ?? 1,
+        imagePositionX: input.cardConfig?.imagePositionX ?? 50,
+        imagePositionY: input.cardConfig?.imagePositionY ?? 50,
+        objectFit: input.cardConfig?.objectFit ?? "contain",
+      },
+      sustainability: input.sustainability
+        ? {
+            isCompostable: Boolean(input.sustainability.isCompostable),
+            compostabilityType: input.sustainability.compostabilityType ?? null,
+            certificationStandard:
+              input.sustainability.certificationStandard?.trim() || null,
+            materialBase: input.sustainability.materialBase?.trim() || null,
+          }
+        : undefined,
       technicalSpecs: input.technicalSpecs ?? null,
       installationGuide: input.installationGuide ?? null,
       capacityInfo: input.capacityInfo ?? null,
-      warrantyInfo: "Garantía directa Quavite Colombia de 2 años.",
-      compatibility: ["Sistemas Quavite Estándar"],
+      warrantyInfo: "Garantía oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
+      compatibility: ["Catálogo Oficial VIDECOL"],
       documentationUrls: [],
       createdAt: now,
       updatedAt: now,
@@ -1156,7 +1372,9 @@ export async function createCheckoutOrder(input: {
       const unitPrice = variant.promotionalPrice ?? variant.sellingPrice;
       const lineTotal = unitPrice * line.quantity;
       const orderItemId = `oi-${crypto.randomUUID().slice(0, 8)}`;
-      const isBundle = product.bundleComponents.some((b) => b.bundleVariantId === variant.id);
+      const isBundle =
+        product.bundleComponents.some((b) => b.bundleVariantId === variant.id) ||
+        Boolean(variant.baseStockVariantId && (variant.unitsPerPack ?? 1) > 1);
 
       orderItems.push({
         id: orderItemId,
@@ -1165,13 +1383,22 @@ export async function createCheckoutOrder(input: {
         sku: variant.sku,
         productTitle: product.title,
         variantTitle: variant.title,
+        businessLineSnapshot: product.businessLine ?? "WATER_FILTERS",
+        categorySnapshot: product.category,
+        presentationSnapshot: variant.title,
+        stockUnitLabelSnapshot: variant.stockUnitLabel ?? "unidad",
+        unitsPerPackSnapshot: variant.unitsPerPack ?? 1,
         imageUrl: variant.imageUrl ?? product.images[0]?.url ?? null,
         quantity: line.quantity,
         fulfilledQuantity: 0,
         returnedQuantity: 0,
         unitCostSnapshot: variant.purchaseCost,
+        costIncompleteSnapshot: Boolean(variant.costIncomplete) || !(variant.purchaseCost > 0),
         unitPriceSnapshot: unitPrice,
         discountSnapshot: 0,
+        allocatedShippingCop: 0,
+        allocatedPaymentFeeCop: 0,
+        refundedAmountCop: 0,
         taxRateSnapshot: product.taxRatePercent,
         lineTotal,
         isBundle,
@@ -1310,6 +1537,44 @@ export async function createCheckoutOrder(input: {
     // Free shipping in Colombia for orders >= $250.000 COP
     const finalShippingCost = netMerchandise >= 250000 ? 0 : Math.max(0, input.shippingCostCop);
     const total = netMerchandise + finalShippingCost;
+
+    // 3b. Proportionally allocate shared discounts, shipping, and estimated gateway fees across orderItems
+    //     with exact integer remainder handling so the sum of item allocations equals the order totals.
+    const estimatedGatewayFeeTotal =
+      input.paymentProvider === "WOMPI" || input.paymentProvider === "MERCADO_PAGO"
+        ? Math.round(total * 0.029 + 800)
+        : 0;
+
+    if (orderItems.length > 0 && subtotal > 0) {
+      let remDiscount = discountAmountCop;
+      let remShipping = finalShippingCost;
+      let remFee = estimatedGatewayFeeTotal;
+
+      for (let i = 0; i < orderItems.length; i++) {
+        const item = orderItems[i];
+        const isLast = i === orderItems.length - 1;
+        const weight = item.lineTotal / subtotal;
+
+        const itemDisc = isLast
+          ? Math.max(0, remDiscount)
+          : Math.min(remDiscount, Math.round(discountAmountCop * weight));
+        remDiscount -= itemDisc;
+
+        const itemShip = isLast
+          ? Math.max(0, remShipping)
+          : Math.min(remShipping, Math.round(finalShippingCost * weight));
+        remShipping -= itemShip;
+
+        const itemFee = isLast
+          ? Math.max(0, remFee)
+          : Math.min(remFee, Math.round(estimatedGatewayFeeTotal * weight));
+        remFee -= itemFee;
+
+        item.discountSnapshot = itemDisc;
+        item.allocatedShippingCop = itemShip;
+        item.allocatedPaymentFeeCop = itemFee;
+      }
+    }
 
     // 4. Upsert Customer CRM profile
     const emailClean = input.customer.email.trim().toLowerCase();
@@ -3050,6 +3315,7 @@ export async function processReturnInspection(input: {
       const ordItem = order.items.find((i) => i.id === rmaItem.orderItemId);
       if (ordItem) {
         ordItem.returnedQuantity += rmaItem.quantityApproved;
+        ordItem.refundedAmountCop = (ordItem.refundedAmountCop ?? 0) + rma.refundAmountCop;
       }
       if (rma.refundAmountCop > 0) {
         order.paymentStatus =
@@ -3074,86 +3340,396 @@ export async function processReturnInspection(input: {
 }
 
 /**
- * 10. ENTERPRISE ANALYTICS ENGINE (100% REAL CALCULATED DATA)
+ * 10. ENTERPRISE & BUSINESS-LINE ANALYTICS ENGINE (100% REAL CALCULATED DATA)
+ * Supports the 3 required dashboard views:
+ *   - "ALL" (General)
+ *   - "WATER_FILTERS" (Filtros de agua)
+ *   - "ECOLOGICAL_PRODUCTS" (Productos ecológicos)
+ * plus optional filters by date range, product, category, payment status, and fulfillment status.
  */
-export function computeEnterpriseAnalytics(db: CommerceDatabaseState) {
-  const validOrders = db.orders.filter((o) => o.status !== "cancelled");
-  const paidOrders = validOrders.filter(
-    (o) =>
-      o.paymentStatus === "paid" ||
-      o.paymentStatus === "partially_refunded" ||
-      o.paymentLifecycleStatus === "APPROVED",
-  );
+export interface BusinessLineAnalyticsFilters {
+  businessLine?: "ALL" | BusinessLine;
+  dateFrom?: string;
+  dateTo?: string;
+  productId?: string;
+  category?: string;
+  paymentStatus?: string;
+  fulfillmentStatus?: string;
+}
 
-  // Only count verified (APPROVED / paid) orders in sales revenue and units sold
-  const grossSalesCop = paidOrders.reduce((sum, o) => sum + o.subtotal, 0);
-  const totalDiscountsCop = paidOrders.reduce((sum, o) => sum + o.discountTotal, 0);
-  const totalRefundsCop = db.returns
-    .filter((r) => r.status === "completed")
-    .reduce((sum, r) => sum + r.refundAmountCop, 0);
+export function computeBusinessLineAnalytics(
+  db: CommerceDatabaseState,
+  filters: BusinessLineAnalyticsFilters = {},
+) {
+  const lineFilter = filters.businessLine ?? "ALL";
 
-  const netSalesCop = Math.max(0, grossSalesCop - totalDiscountsCop - totalRefundsCop);
-  const shippingRevenueCop = paidOrders.reduce((sum, o) => sum + o.shippingCost, 0);
-  const totalCogsCop = paidOrders.reduce(
-    (sum, o) =>
-      sum + o.items.reduce((s, item) => s + item.unitCostSnapshot * item.quantity, 0),
-    0,
-  );
+  const resolveItemBusinessLine = (item: OrderItem): BusinessLine => {
+    if (item.businessLineSnapshot) return item.businessLineSnapshot;
+    const prod = db.products.find((p) => p.id === item.productId);
+    return prod?.businessLine ?? "WATER_FILTERS";
+  };
 
-  const grossProfitCop = netSalesCop - totalCogsCop;
-  const grossMarginPercent =
-    netSalesCop > 0 ? Number(((grossProfitCop / netSalesCop) * 100).toFixed(1)) : 0;
-  const averageOrderValueCop =
-    paidOrders.length > 0 ? Math.round(netSalesCop / paidOrders.length) : 0;
-  const totalUnitsSold = paidOrders.reduce(
-    (sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0),
-    0,
-  );
+  const resolveItemCategory = (item: OrderItem): string => {
+    if (item.categorySnapshot) return item.categorySnapshot;
+    const prod = db.products.find((p) => p.id === item.productId);
+    return prod?.category ?? "General";
+  };
 
-  // Inventory valuation
-  const inventoryValuationCostCop = db.inventoryLevels.reduce(
-    (sum, l) => sum + l.onHand * l.unitCost,
-    0,
-  );
-  const totalOnHandUnits = db.inventoryLevels.reduce((sum, l) => sum + l.onHand, 0);
-  const totalAvailableUnits = db.inventoryLevels.reduce((sum, l) => sum + l.available, 0);
-  const totalCommittedUnits = db.inventoryLevels.reduce((sum, l) => sum + l.committed, 0);
-  const totalUnavailableUnits = db.inventoryLevels.reduce((sum, l) => sum + l.unavailable, 0);
-  const totalIncomingUnits = db.inventoryLevels.reduce((sum, l) => sum + l.incoming, 0);
+  // Filter orders by date, paymentStatus, fulfillmentStatus
+  const candidateOrders = db.orders.filter((o) => {
+    if (filters.dateFrom && o.createdAt < filters.dateFrom) return false;
+    if (filters.dateTo && o.createdAt.slice(0, 10) > filters.dateTo.slice(0, 10)) return false;
+    if (
+      filters.paymentStatus &&
+      filters.paymentStatus !== "ALL" &&
+      o.paymentStatus !== filters.paymentStatus &&
+      o.paymentLifecycleStatus !== filters.paymentStatus
+    ) {
+      return false;
+    }
+    if (
+      filters.fulfillmentStatus &&
+      filters.fulfillmentStatus !== "ALL" &&
+      o.fulfillmentStatus !== filters.fulfillmentStatus &&
+      o.fulfillmentLifecycleStatus !== filters.fulfillmentStatus
+    ) {
+      return false;
+    }
+    return true;
+  });
 
-  const lowStockLevels = db.inventoryLevels.filter(
-    (l) => l.available > 0 && l.available <= l.reorderPoint,
-  );
-  const outOfStockLevels = db.inventoryLevels.filter((l) => l.available === 0);
-
-  // Sales by SKU & ABC classification
-  const skuMap = new Map<
-    string,
-    { sku: string; title: string; unitsSold: number; revenueCop: number; costCop: number }
-  >();
-  for (const ord of paidOrders) {
-    for (const item of ord.items) {
-      const existing = skuMap.get(item.sku) ?? {
-        sku: item.sku,
-        title: `${item.productTitle} — ${item.variantTitle}`,
-        unitsSold: 0,
-        revenueCop: 0,
-        costCop: 0,
-      };
-      existing.unitsSold += item.quantity;
-      existing.revenueCop += item.lineTotal;
-      existing.costCop += item.unitCostSnapshot * item.quantity;
-      skuMap.set(item.sku, existing);
+  // Identify mixed orders (containing both WATER_FILTERS and ECOLOGICAL_PRODUCTS)
+  let mixedOrdersCount = 0;
+  for (const ord of candidateOrders) {
+    if (ord.status === "cancelled") continue;
+    const linesSet = new Set(ord.items.map((i) => resolveItemBusinessLine(i)));
+    if (linesSet.has("WATER_FILTERS") && linesSet.has("ECOLOGICAL_PRODUCTS")) {
+      mixedOrdersCount += 1;
     }
   }
 
-  const salesBySku = [...skuMap.values()]
-    .sort((a, b) => b.revenueCop - a.revenueCop)
+  // Build map of approved product refunds by orderItemId from completed RMAs
+  const approvedRefundsByOrderItem = new Map<string, number>();
+  for (const rma of db.returns) {
+    if (rma.status !== "completed" || rma.refundAmountCop <= 0) continue;
+    const totalRmaItemsValue = rma.items.reduce(
+      (s, ri) => s + ri.unitPrice * ri.quantityApproved,
+      0,
+    );
+    let remRefund = rma.refundAmountCop;
+    for (let i = 0; i < rma.items.length; i++) {
+      const ri = rma.items[i];
+      const isLast = i === rma.items.length - 1;
+      const share =
+        isLast || totalRmaItemsValue <= 0
+          ? remRefund
+          : Math.min(
+              remRefund,
+              Math.round(
+                rma.refundAmountCop * ((ri.unitPrice * ri.quantityApproved) / totalRmaItemsValue),
+              ),
+            );
+      remRefund -= share;
+      approvedRefundsByOrderItem.set(
+        ri.orderItemId,
+        (approvedRefundsByOrderItem.get(ri.orderItemId) ?? 0) + share,
+      );
+    }
+  }
+
+  let paidProductSalesCop = 0;
+  let allocatedDiscountsCop = 0;
+  let approvedRefundsCop = 0;
+  let cogsCop = 0;
+  let allocatedShippingRevenueCop = 0;
+  let merchantFundedShippingCostCop = 0;
+  let allocatedPaymentFeesCop = 0;
+  let unitsSold = 0;
+  let distinctOrdersInView = 0;
+  let distinctPaidOrdersInView = 0;
+  const incompleteCostSkusSet = new Set<string>();
+
+  const skuStatsMap = new Map<
+    string,
+    {
+      sku: string;
+      productId: string;
+      businessLine: BusinessLine;
+      category: string;
+      title: string;
+      unitsSold: number;
+      grossSalesCop: number;
+      netSalesCop: number;
+      costCop: number;
+      costIncomplete: boolean;
+    }
+  >();
+
+  const dailyTrendsMap = new Map<
+    string,
+    {
+      date: string;
+      netSalesCop: number;
+      grossProfitCop: number;
+      ordersCount: number;
+      unitsSold: number;
+    }
+  >();
+
+  for (const ord of candidateOrders) {
+    // Filter items in this order that match businessLine, productId, and category
+    const matchingItems = ord.items.filter((item) => {
+      const itemLine = resolveItemBusinessLine(item);
+      const itemCat = resolveItemCategory(item);
+      if (lineFilter !== "ALL" && itemLine !== lineFilter) return false;
+      if (filters.productId && filters.productId !== "ALL" && item.productId !== filters.productId)
+        return false;
+      if (filters.category && filters.category !== "ALL" && itemCat !== filters.category)
+        return false;
+      return true;
+    });
+
+    if (matchingItems.length === 0) continue;
+    distinctOrdersInView += 1;
+
+    const isPaid =
+      ord.status !== "cancelled" &&
+      (ord.paymentStatus === "paid" ||
+        ord.paymentStatus === "partially_refunded" ||
+        ord.paymentStatus === "refunded" ||
+        ord.paymentLifecycleStatus === "APPROVED" ||
+        ord.paymentLifecycleStatus === "PARTIALLY_REFUNDED" ||
+        ord.paymentLifecycleStatus === "REFUNDED");
+
+    if (!isPaid) continue;
+    distinctPaidOrdersInView += 1;
+
+    // Ensure order-level discounts, shipping, and gateway fees are deterministically allocated across all items
+    const orderSubtotal = ord.items.reduce((s, i) => s + i.lineTotal, 0);
+    const estOrderFee =
+      ord.paymentProvider === "WOMPI" || ord.paymentProvider === "MERCADO_PAGO"
+        ? Math.round(ord.total * 0.029 + 800)
+        : 0;
+    // Actual carrier cost borne by merchant when shipping was free to customer
+    const orderShipmentsCost = db.shipments
+      .filter((s) => s.orderId === ord.id)
+      .reduce((s, x) => s + x.shippingCost, 0);
+    const orderMerchantShippingCost =
+      ord.shippingCost === 0
+        ? orderShipmentsCost > 0
+          ? orderShipmentsCost
+          : 12900
+        : Math.max(0, orderShipmentsCost - ord.shippingCost);
+
+    let remDisc = ord.discountTotal;
+    let remShip = ord.shippingCost;
+    let remMerchantShip = orderMerchantShippingCost;
+    let remFee = estOrderFee;
+
+    const itemAllocations = new Map<
+      string,
+      { disc: number; ship: number; merchantShip: number; fee: number }
+    >();
+
+    for (let i = 0; i < ord.items.length; i++) {
+      const it = ord.items[i];
+      const isLast = i === ord.items.length - 1;
+      const w = orderSubtotal > 0 ? it.lineTotal / orderSubtotal : 0;
+
+      const d = isLast ? remDisc : Math.min(remDisc, Math.round(ord.discountTotal * w));
+      remDisc -= d;
+      const sh = isLast ? remShip : Math.min(remShip, Math.round(ord.shippingCost * w));
+      remShip -= sh;
+      const msh = isLast
+        ? remMerchantShip
+        : Math.min(remMerchantShip, Math.round(orderMerchantShippingCost * w));
+      remMerchantShip -= msh;
+      const f = isLast ? remFee : Math.min(remFee, Math.round(estOrderFee * w));
+      remFee -= f;
+
+      itemAllocations.set(it.id, { disc: d, ship: sh, merchantShip: msh, fee: f });
+    }
+
+    const dayKey = ord.createdAt.slice(0, 10);
+    const dayEntry = dailyTrendsMap.get(dayKey) ?? {
+      date: dayKey,
+      netSalesCop: 0,
+      grossProfitCop: 0,
+      ordersCount: 0,
+      unitsSold: 0,
+    };
+    dayEntry.ordersCount += 1;
+
+    for (const item of matchingItems) {
+      const alloc = itemAllocations.get(item.id) ?? {
+        disc: item.discountSnapshot ?? 0,
+        ship: item.allocatedShippingCop ?? 0,
+        merchantShip: 0,
+        fee: item.allocatedPaymentFeeCop ?? 0,
+      };
+      const itemRefund =
+        approvedRefundsByOrderItem.get(item.id) ?? item.refundedAmountCop ?? 0;
+
+      const itemGross = item.lineTotal;
+      const itemNet = Math.max(0, itemGross - alloc.disc - itemRefund);
+      const isCostMissing =
+        Boolean(item.costIncompleteSnapshot) ||
+        item.unitCostSnapshot === null ||
+        item.unitCostSnapshot === undefined ||
+        item.unitCostSnapshot <= 0;
+
+      // Attribute COGS only for non-restocked sold units (if an item was returned and restocked as available, its COGS is reversed)
+      const netSoldQty = Math.max(0, item.quantity - item.returnedQuantity);
+      const itemCogs = isCostMissing ? 0 : item.unitCostSnapshot * netSoldQty;
+
+      if (isCostMissing) {
+        incompleteCostSkusSet.add(item.sku);
+      }
+
+      paidProductSalesCop += itemGross;
+      allocatedDiscountsCop += alloc.disc;
+      approvedRefundsCop += itemRefund;
+      cogsCop += itemCogs;
+      allocatedShippingRevenueCop += alloc.ship;
+      merchantFundedShippingCostCop += alloc.merchantShip;
+      allocatedPaymentFeesCop += alloc.fee;
+      unitsSold += item.quantity;
+
+      dayEntry.netSalesCop += itemNet;
+      dayEntry.grossProfitCop += itemNet - itemCogs;
+      dayEntry.unitsSold += item.quantity;
+
+      const itemLine = resolveItemBusinessLine(item);
+      const itemCat = resolveItemCategory(item);
+      const skuEntry = skuStatsMap.get(item.sku) ?? {
+        sku: item.sku,
+        productId: item.productId,
+        businessLine: itemLine,
+        category: itemCat,
+        title: `${item.productTitle} — ${item.variantTitle}`,
+        unitsSold: 0,
+        grossSalesCop: 0,
+        netSalesCop: 0,
+        costCop: 0,
+        costIncomplete: false,
+      };
+      skuEntry.unitsSold += item.quantity;
+      skuEntry.grossSalesCop += itemGross;
+      skuEntry.netSalesCop += itemNet;
+      skuEntry.costCop += itemCogs;
+      if (isCostMissing) skuEntry.costIncomplete = true;
+      skuStatsMap.set(item.sku, skuEntry);
+    }
+
+    dailyTrendsMap.set(dayKey, dayEntry);
+  }
+
+  // Net product sales, excluding taxes and shipping: Paid product sales minus allocated discounts and approved product refunds
+  const netProductSalesCop = Math.max(
+    0,
+    paidProductSalesCop - allocatedDiscountsCop - approvedRefundsCop,
+  );
+  const grossProfitCop = netProductSalesCop - cogsCop;
+  const grossMarginPercent =
+    netProductSalesCop > 0
+      ? Number(((grossProfitCop / netProductSalesCop) * 100).toFixed(2))
+      : 0;
+  const estimatedContributionCop =
+    grossProfitCop - allocatedPaymentFeesCop - merchantFundedShippingCostCop;
+
+  // Inventory filtered by business line, productId, category
+  const matchingProducts = db.products.filter((p) => {
+    const pLine = p.businessLine ?? "WATER_FILTERS";
+    if (lineFilter !== "ALL" && pLine !== lineFilter) return false;
+    if (filters.productId && filters.productId !== "ALL" && p.id !== filters.productId)
+      return false;
+    if (filters.category && filters.category !== "ALL" && p.category !== filters.category)
+      return false;
+    return true;
+  });
+  const matchingProductIds = new Set(matchingProducts.map((p) => p.id));
+
+  const filteredLevels = db.inventoryLevels.filter((l) => matchingProductIds.has(l.productId));
+  for (const lvl of filteredLevels) {
+    if (!(lvl.unitCost > 0)) {
+      incompleteCostSkusSet.add(lvl.sku);
+    }
+  }
+
+  const inventoryValueAtCostCop = filteredLevels.reduce(
+    (sum, l) => sum + l.onHand * Math.max(0, l.unitCost),
+    0,
+  );
+  const currentOnHandUnits = filteredLevels.reduce((sum, l) => sum + l.onHand, 0);
+  const availableUnits = filteredLevels.reduce((sum, l) => sum + l.available, 0);
+  const committedUnits = filteredLevels.reduce((sum, l) => sum + l.committed, 0);
+  const reservedUnits = filteredLevels.reduce((sum, l) => sum + l.reserved, 0);
+  const unavailableUnits = filteredLevels.reduce((sum, l) => sum + l.unavailable, 0);
+  const incomingUnits = filteredLevels.reduce((sum, l) => sum + l.incoming, 0);
+
+  const lowStockLevels = filteredLevels.filter(
+    (l) => l.available > 0 && l.available <= l.reorderPoint,
+  );
+  const outOfStockLevels = filteredLevels.filter((l) => l.available === 0);
+
+  const bestSellingProducts = [...skuStatsMap.values()]
+    .sort((a, b) => b.netSalesCop - a.netSalesCop)
     .map((item, idx) => ({
       ...item,
-      profitCop: item.revenueCop - item.costCop,
+      revenueCop: item.grossSalesCop,
+      profitCop: item.netSalesCop - item.costCop,
+      marginPercent:
+        item.netSalesCop > 0
+          ? Number((((item.netSalesCop - item.costCop) / item.netSalesCop) * 100).toFixed(2))
+          : 0,
       abcClass: idx === 0 ? ("A" as const) : idx === 1 ? ("B" as const) : ("C" as const),
     }));
+
+  const salesTrendsByDate = [...dailyTrendsMap.values()].sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
+
+  return {
+    businessLine: lineFilter,
+    paidProductSalesCop,
+    allocatedDiscountsCop,
+    approvedRefundsCop,
+    netProductSalesCop,
+    cogsCop,
+    hasIncompleteCosts: incompleteCostSkusSet.size > 0,
+    incompleteCostSkus: [...incompleteCostSkusSet],
+    grossProfitCop,
+    grossMarginPercent,
+    allocatedShippingRevenueCop,
+    merchantFundedShippingCostCop,
+    allocatedPaymentFeesCop,
+    estimatedContributionCop,
+    ordersCount: distinctOrdersInView,
+    paidOrdersCount: distinctPaidOrdersInView,
+    mixedOrdersCount,
+    unitsSold,
+    inventoryValueAtCostCop,
+    currentOnHandUnits,
+    availableUnits,
+    committedUnits,
+    reservedUnits,
+    unavailableUnits,
+    incomingUnits,
+    lowStockCount: lowStockLevels.length,
+    outOfStockCount: outOfStockLevels.length,
+    lowStockLevels,
+    outOfStockLevels,
+    bestSellingProducts,
+    salesTrendsByDate,
+  };
+}
+
+export function computeEnterpriseAnalytics(db: CommerceDatabaseState) {
+  const general = computeBusinessLineAnalytics(db, { businessLine: "ALL" });
+  const waterFilters = computeBusinessLineAnalytics(db, { businessLine: "WATER_FILTERS" });
+  const ecologicalProducts = computeBusinessLineAnalytics(db, {
+    businessLine: "ECOLOGICAL_PRODUCTS",
+  });
 
   // Stock by warehouse
   const stockByWarehouse = db.warehouses.map((wh) => {
@@ -3214,38 +3790,219 @@ export function computeEnterpriseAnalytics(db: CommerceDatabaseState) {
   };
 
   return {
-    grossSalesCop,
-    netSalesCop,
-    totalDiscountsCop,
-    totalRefundsCop,
-    shippingRevenueCop,
-    totalCogsCop,
-    grossProfitCop,
-    grossMarginPercent,
+    grossSalesCop: general.paidProductSalesCop,
+    netSalesCop: general.netProductSalesCop,
+    totalDiscountsCop: general.allocatedDiscountsCop,
+    totalRefundsCop: general.approvedRefundsCop,
+    shippingRevenueCop: general.allocatedShippingRevenueCop,
+    merchantFundedShippingCostCop: general.merchantFundedShippingCostCop,
+    allocatedPaymentFeesCop: general.allocatedPaymentFeesCop,
+    estimatedContributionCop: general.estimatedContributionCop,
+    totalCogsCop: general.cogsCop,
+    hasIncompleteCosts: general.hasIncompleteCosts,
+    incompleteCostSkus: general.incompleteCostSkus,
+    grossProfitCop: general.grossProfitCop,
+    grossMarginPercent: Number(general.grossMarginPercent.toFixed(1)),
     totalOrders: db.orders.length,
-    paidOrdersCount: paidOrders.length,
+    paidOrdersCount: general.paidOrdersCount,
+    mixedOrdersCount: general.mixedOrdersCount,
     pendingOrdersCount: db.orders.filter(
       (o) => o.status === "pending_payment" || o.status === "paid" || o.status === "processing",
     ).length,
     cancelledOrdersCount: db.orders.filter((o) => o.status === "cancelled").length,
     failedPaymentsCount: paymentStats.declinedCount + paymentStats.expiredCount,
-    averageOrderValueCop,
-    totalUnitsSold,
-    inventoryValuationCostCop,
-    totalOnHandUnits,
-    totalAvailableUnits,
-    totalCommittedUnits,
-    totalUnavailableUnits,
-    totalIncomingUnits,
-    lowStockCount: lowStockLevels.length,
-    outOfStockCount: outOfStockLevels.length,
+    averageOrderValueCop:
+      general.paidOrdersCount > 0
+        ? Math.round(general.netProductSalesCop / general.paidOrdersCount)
+        : 0,
+    totalUnitsSold: general.unitsSold,
+    inventoryValuationCostCop: general.inventoryValueAtCostCop,
+    totalOnHandUnits: general.currentOnHandUnits,
+    totalAvailableUnits: general.availableUnits,
+    totalCommittedUnits: general.committedUnits,
+    totalUnavailableUnits: general.unavailableUnits,
+    totalIncomingUnits: general.incomingUnits,
+    lowStockCount: general.lowStockCount,
+    outOfStockCount: general.outOfStockCount,
     totalCustomers: db.customers.length,
     repeatCustomersCount,
-    salesBySku,
+    salesBySku: general.bestSellingProducts,
+    salesTrendsByDate: general.salesTrendsByDate,
     stockByWarehouse,
     carrierStats,
     paymentStats,
     abandonedCartAnalytics,
+    byBusinessLine: {
+      ALL: general,
+      WATER_FILTERS: waterFilters,
+      ECOLOGICAL_PRODUCTS: ecologicalProducts,
+    },
+  };
+}
+
+/**
+ * 10b. COMPLETE 360° ORDER TRACEABILITY TIMELINE
+ * Links order creation, payment attempts/confirmations, stock reservations/movements,
+ * preparation/dispatch, carrier & tracking number, delivery, cancellations, returns, and refunds.
+ */
+export interface OrderTraceabilityEntry {
+  id: string;
+  timestamp: string;
+  stage:
+    | "ORDER_CREATED"
+    | "PAYMENT"
+    | "STOCK_RESERVATION"
+    | "INVENTORY_MOVEMENT"
+    | "FULFILLMENT"
+    | "SHIPMENT"
+    | "DELIVERY"
+    | "RETURN_REFUND"
+    | "CANCELLATION";
+  title: string;
+  description: string;
+  actor: string;
+  reference: string | null;
+  businessLine?: BusinessLine | null;
+}
+
+export function getOrderCompleteTraceability(
+  db: CommerceDatabaseState,
+  orderIdOrNumber: string,
+) {
+  const clean = orderIdOrNumber.trim();
+  const order = db.orders.find(
+    (o) => o.id === clean || o.orderNumber.toUpperCase() === clean.toUpperCase(),
+  );
+  if (!order) return null;
+
+  const entries: OrderTraceabilityEntry[] = [];
+
+  // 1. Order timeline events (creation, fulfillment transitions, cancellations)
+  for (const ev of order.timeline) {
+    entries.push({
+      id: `tl-${ev.id}`,
+      timestamp: ev.createdAt,
+      stage:
+        ev.type.includes("CANCEL")
+          ? "CANCELLATION"
+          : ev.type.includes("RETURN")
+            ? "RETURN_REFUND"
+            : ev.type.includes("DELIVER")
+              ? "DELIVERY"
+              : ev.type.includes("SHIP") || ev.type.includes("FULFILL")
+                ? "FULFILLMENT"
+                : ev.type.includes("PAY")
+                  ? "PAYMENT"
+                  : "ORDER_CREATED",
+      title: ev.title,
+      description: ev.description,
+      actor: ev.actor,
+      reference: order.orderNumber,
+    });
+  }
+
+  // 2. Payment transactions & state transitions
+  const orderPayments = (db.payments ?? []).filter(
+    (p) => p.orderId === order.id || p.reference === order.paymentTransactionRef,
+  );
+  for (const pay of orderPayments) {
+    for (const h of pay.history) {
+      entries.push({
+        id: `pay-${pay.id}-${h.timestamp}-${h.toState}`,
+        timestamp: h.timestamp,
+        stage: "PAYMENT",
+        title: `Pago ${pay.provider} (${pay.reference}): ${h.fromState ?? "INICIO"} → ${h.toState}`,
+        description: `${h.reason}${h.externalTransactionId ? ` · ID Pasarela: ${h.externalTransactionId}` : ""}`,
+        actor: h.actor,
+        reference: h.externalTransactionId ?? pay.reference,
+      });
+    }
+  }
+
+  // 3. Stock reservations
+  const orderReservations = db.reservations.filter((r) => r.orderId === order.id);
+  for (const res of orderReservations) {
+    entries.push({
+      id: `res-${res.id}`,
+      timestamp: res.createdAt,
+      stage: "STOCK_RESERVATION",
+      title: `Reserva de Inventario (${res.sku}) — Estado: ${res.status}`,
+      description: `Cantidad: ${res.quantity} uds en bodega ${res.warehouseId} (Expira: ${res.expiresAt.slice(0, 16).replace("T", " ")})`,
+      actor: "Motor de Inventario ACID",
+      reference: res.id,
+    });
+  }
+
+  // 4. Physical inventory movements linked to this order or its RMAs
+  const orderRmaIds = new Set(order.returnIds);
+  const orderMovements = db.inventoryMovements.filter(
+    (m) =>
+      m.relatedDocumentId === order.id ||
+      m.relatedDocumentRef === order.orderNumber ||
+      (m.relatedDocumentId && orderRmaIds.has(m.relatedDocumentId)),
+  );
+  for (const mov of orderMovements) {
+    entries.push({
+      id: `mov-${mov.id}`,
+      timestamp: mov.timestamp,
+      stage: "INVENTORY_MOVEMENT",
+      title: `Movimiento ${mov.reference} (${mov.category}) · SKU ${mov.sku}`,
+      description: `Delta: ${mov.quantityDelta > 0 ? `+${mov.quantityDelta}` : mov.quantityDelta} uds | Físico: ${mov.previousOnHand} → ${mov.newOnHand} | Disponible: ${mov.previousAvailable} → ${mov.newAvailable} | Motivo: ${mov.reason}`,
+      actor: mov.userResponsible,
+      reference: mov.reference,
+      businessLine: mov.businessLine ?? null,
+    });
+  }
+
+  // 5. Shipments & carrier tracking events
+  const orderShipments = db.shipments.filter((s) => s.orderId === order.id);
+  for (const shp of orderShipments) {
+    entries.push({
+      id: `shp-created-${shp.id}`,
+      timestamp: shp.dispatchedAt ?? shp.createdAt,
+      stage: "SHIPMENT",
+      title: `Despacho ${shp.shipmentReference} · ${shp.carrierName} (Guía ${shp.trackingNumber ?? "Pendiente"})`,
+      description: `Servicio: ${shp.carrierService} · Bodega: ${shp.warehouseName} → Destino: ${shp.destinationCity}, ${shp.destinationDepartment}`,
+      actor: "Logística & Despachos",
+      reference: shp.trackingNumber ?? shp.shipmentReference,
+    });
+    for (const tev of shp.events) {
+      entries.push({
+        id: `shp-ev-${tev.id}`,
+        timestamp: tev.occurredAt,
+        stage: tev.normalizedStatus === "DELIVERED" ? "DELIVERY" : "SHIPMENT",
+        title: `${shp.carrierName} [${shp.trackingNumber ?? shp.shipmentReference}]: ${tev.title}`,
+        description: `${tev.description}${tev.locationCity ? ` (${tev.locationCity})` : ""}`,
+        actor: shp.carrierName,
+        reference: shp.trackingNumber ?? shp.shipmentReference,
+      });
+    }
+  }
+
+  // 6. Returns (RMAs) and refunds
+  const orderReturns = db.returns.filter((r) => r.orderId === order.id);
+  for (const rma of orderReturns) {
+    entries.push({
+      id: `rma-${rma.id}`,
+      timestamp: rma.updatedAt || rma.createdAt,
+      stage: "RETURN_REFUND",
+      title: `Devolución / RMA ${rma.rmaReference} — Estado: ${rma.status.toUpperCase()}`,
+      description: `Motivo: ${rma.reason} · Resolución: ${rma.resolutionType} · Reembolso: $${rma.refundAmountCop.toLocaleString("es-CO")} COP${rma.items[0] ? ` · Decisión Stock: ${rma.items[0].restockDecision} (${rma.items[0].condition})` : ""}`,
+      actor: "Calidad & Postventa",
+      reference: rma.rmaReference,
+    });
+  }
+
+  entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  return {
+    order,
+    payments: orderPayments,
+    reservations: orderReservations,
+    movements: orderMovements,
+    shipments: orderShipments,
+    returns: orderReturns,
+    timeline: entries,
   };
 }
 
@@ -3253,14 +4010,56 @@ export function computeEnterpriseAnalytics(db: CommerceDatabaseState) {
  * 11. FULL CRUD OPERATIONS WITH IMMUTABLE AUDIT LOGGING
  */
 
+export async function updateInventoryLowStockThreshold(input: {
+  variantId: string;
+  warehouseId: string;
+  reorderPoint: number;
+  reorderQuantity?: number;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (input.reorderPoint < 0) {
+    throw new Error("El umbral de alerta de stock bajo no puede ser negativo.");
+  }
+  return commerceDb.withTransaction((db, outbox) => {
+    const level = db.inventoryLevels.find(
+      (l) => l.variantId === input.variantId && l.warehouseId === input.warehouseId,
+    );
+    if (!level) throw new Error("Registro de inventario no encontrado.");
+    const prevPoint = level.reorderPoint;
+    level.reorderPoint = Math.round(input.reorderPoint);
+    if (input.reorderQuantity !== undefined && input.reorderQuantity > 0) {
+      level.reorderQuantity = Math.round(input.reorderQuantity);
+    }
+    level.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "LOW_STOCK_THRESHOLD_UPDATED",
+      entityType: "InventoryLevel",
+      entityId: level.id,
+      summary: `Umbral de stock bajo para SKU ${level.sku} (${level.warehouseId}) actualizado: ${prevPoint} → ${level.reorderPoint} uds.`,
+    });
+    outbox.emit("inventory.updated", { sku: level.sku, warehouseId: level.warehouseId });
+    return level;
+  });
+}
+
 export async function updateCatalogProductAndVariant(input: {
   productId: string;
   variantId?: string;
   title?: string;
+  businessLine?: BusinessLine;
+  category?: string;
+  description?: string;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
+  images?: Array<{ url: string; altText?: string | null }>;
+  cardConfig?: Partial<ProductCardVisualConfig>;
+  sustainability?: Partial<ProductSustainabilityInfo>;
   actorEmail: string;
   actorRole: UserRole;
 }) {
@@ -3273,9 +4072,58 @@ export async function updateCatalogProductAndVariant(input: {
       changes.push(`Título: "${product.title}" → "${input.title.trim()}"`);
       product.title = input.title.trim();
     }
+    if (input.businessLine && input.businessLine !== product.businessLine) {
+      changes.push(`Línea de negocio: ${product.businessLine} → ${input.businessLine}`);
+      product.businessLine = input.businessLine;
+    }
+    if (input.category && input.category.trim() !== product.category) {
+      changes.push(`Categoría: "${product.category}" → "${input.category.trim()}"`);
+      product.category = input.category.trim();
+    }
+    if (input.description && input.description.trim() !== product.description) {
+      product.description = input.description.trim();
+      product.descriptionHtml = `<p>${input.description.trim()}</p>`;
+      changes.push("Descripción actualizada");
+    }
     if (input.status && input.status !== product.status) {
       changes.push(`Estado: ${product.status} → ${input.status}`);
       product.status = input.status;
+    }
+    if (input.images && input.images.length > 0) {
+      product.images = input.images
+        .filter((img) => Boolean(img.url?.trim()))
+        .map((img) => ({
+          url: img.url.trim(),
+          altText: img.altText?.trim() || product.title,
+          width: 800,
+          height: 800,
+        }));
+      changes.push(`Imágenes actualizadas (${product.images.length})`);
+    }
+    if (input.cardConfig) {
+      product.cardConfig = {
+        backgroundColor:
+          input.cardConfig.backgroundColor ??
+          product.cardConfig?.backgroundColor ??
+          "#F4F8FB",
+        imageScale: input.cardConfig.imageScale ?? product.cardConfig?.imageScale ?? 1,
+        imagePositionX:
+          input.cardConfig.imagePositionX ?? product.cardConfig?.imagePositionX ?? 50,
+        imagePositionY:
+          input.cardConfig.imagePositionY ?? product.cardConfig?.imagePositionY ?? 50,
+        objectFit: input.cardConfig.objectFit ?? product.cardConfig?.objectFit ?? "contain",
+      };
+      changes.push("Apariencia de tarjeta actualizada");
+    }
+    if (input.sustainability) {
+      product.sustainability = {
+        isCompostable: Boolean(input.sustainability.isCompostable),
+        compostabilityType: input.sustainability.compostabilityType ?? null,
+        certificationStandard:
+          input.sustainability.certificationStandard?.trim() || null,
+        materialBase: input.sustainability.materialBase?.trim() || null,
+      };
+      changes.push("Certificación ecológica actualizada");
     }
 
     const variant = input.variantId
@@ -3294,6 +4142,12 @@ export async function updateCatalogProductAndVariant(input: {
           `Costo (${variant.sku}): $${variant.purchaseCost.toLocaleString("es-CO")} → $${input.purchaseCost.toLocaleString("es-CO")} COP`,
         );
         variant.purchaseCost = input.purchaseCost;
+        variant.costIncomplete = input.purchaseCost === 0;
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.variantId === variant.id) {
+            lvl.unitCost = input.purchaseCost;
+          }
+        }
       }
       if (input.compareAtPrice !== undefined) {
         variant.compareAtPrice = input.compareAtPrice;

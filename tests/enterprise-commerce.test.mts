@@ -20,6 +20,7 @@ import {
   adjustInventoryStock,
   cancelOrderAndReleaseStock,
   clearOperationalData,
+  computeBusinessLineAnalytics,
   computeEnterpriseAnalytics,
   confirmOrderPayment,
   createAndDispatchTransfer,
@@ -29,8 +30,10 @@ import {
   createReturnRequest,
   createShipmentForOrder,
   expireStaleReservations,
+  getOrderCompleteTraceability,
   getVariantAvailableStock,
   lookupPublicOrderTracking,
+  mapEnterpriseProductToStorefrontProduct,
   markPaymentDisbursedToBank,
   processAuthoritativePaymentTransition,
   processReturnInspection,
@@ -1064,6 +1067,223 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
     assert.equal(deliveredCod.paymentLifecycleStatus, "APPROVED");
     assert.equal(deliveredCod.status, "completed");
   });
+
+  await t.test(
+    "17. Two Business Lines (WATER_FILTERS & ECOLOGICAL_PRODUCTS): Mixed Orders, Pack-to-Unit Conversion, WAC Costing, Financial Attribution & 360° Order Traceability",
+    async () => {
+      // Reset to clean seed state to verify exact separate and combined financial totals
+      await commerceDb.resetToSeed();
+
+      // 1. Verify existing filter products migrated to WATER_FILTERS with 150 stock preserved,
+      //    and ecological products present under ECOLOGICAL_PRODUCTS
+      const initialCatalogCheck = commerceDb.read((db) => ({
+        filterProducts: db.products.filter((p) => p.businessLine === "WATER_FILTERS").length,
+        ecoProducts: db.products.filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS").length,
+        filterStock150: getVariantAvailableStock(db, "var-fil-001-ind"),
+        ecoCupPack50Stock: getVariantAvailableStock(db, "var-eco-001-p50"),
+        ecoCupBox500Stock: getVariantAvailableStock(db, "var-eco-001-c500"),
+      }));
+      assert.equal(initialCatalogCheck.filterProducts, 3);
+      assert.equal(initialCatalogCheck.ecoProducts, 4);
+      assert.equal(initialCatalogCheck.filterStock150, 150);
+      assert.equal(initialCatalogCheck.ecoCupPack50Stock, 280); // 200 BOG + 80 MED
+      assert.equal(
+        initialCatalogCheck.ecoCupBox500Stock,
+        28,
+        "Pack of 10 base units must compute available stock via explicit pack-to-unit conversion (280 / 10 = 28)",
+      );
+
+      // 2. Create a new Ecological Compostable product with custom cardConfig, pack variant, and verified compostability claim
+      const customEcoProd = await createCatalogProduct({
+        prefix: "ECO",
+        businessLine: "ECOLOGICAL_PRODUCTS",
+        title: "Platos Biodegradables Bagazo 9 Pulgadas",
+        description: "Platos resistentes 100% fibra de caña compostable.",
+        category: "Platos y Contenedores",
+        presentationTitle: "Paquete x 20 Platos",
+        stockUnitLabel: "paquete x 20 uds",
+        sku: "ECO-999-P20",
+        purchaseCost: 8500,
+        sellingPrice: 17000,
+        initialWarehouseId: "wh-bog-01",
+        initialStock: 100,
+        reorderPoint: 20,
+        cardConfig: {
+          backgroundColor: "#ECFDF5",
+          imageScale: 1.05,
+          imagePositionX: 50,
+          imagePositionY: 50,
+          objectFit: "contain",
+        },
+        sustainability: {
+          isCompostable: true,
+          compostabilityType: "HOME_COMPOSTABLE",
+          certificationStandard: "ASTM D6400 · OK Compost HOME",
+        },
+        packVariants: [
+          {
+            sku: "ECO-999-C100",
+            title: "Caja x 5 Paquetes (100 Platos)",
+            sellingPrice: 78000,
+            purchaseCost: 42500,
+            unitsPerPack: 5,
+          },
+        ],
+      });
+      assert.equal(customEcoProd.businessLine, "ECOLOGICAL_PRODUCTS");
+      assert.equal(customEcoProd.variants.length, 2);
+
+      // Verify StorefrontProduct mapping preserves square contain cardConfig and compostability claim
+      const mappedStorefront = commerceDb.read((db) =>
+        mapEnterpriseProductToStorefrontProduct(db, customEcoProd),
+      );
+      assert.equal(mappedStorefront.businessLine, "ECOLOGICAL_PRODUCTS");
+      assert.equal(mappedStorefront.cardConfig?.backgroundColor, "#ECFDF5");
+      assert.equal(mappedStorefront.cardConfig?.objectFit, "contain");
+      assert.equal(mappedStorefront.sustainability?.isCompostable, true);
+      assert.equal(
+        mappedStorefront.sustainability?.certificationStandard,
+        "ASTM D6400 · OK Compost HOME",
+      );
+
+      // 3. Require reason for manual stock adjustments
+      await assert.rejects(
+        () =>
+          adjustInventoryStock({
+            variantId: "var-eco-001-p50",
+            warehouseId: "wh-bog-01",
+            operation: "ADD_AVAILABLE",
+            quantity: 5,
+            reason: "",
+          }),
+        /motivo/i,
+        "Manual stock adjustments without a reason must be rejected",
+      );
+
+      // 4. Create a MIXED ORDER containing both WATER_FILTERS and ECOLOGICAL_PRODUCTS (including a pack variant)
+      //    with a 10% discount code (AGUAPURA10)
+      //    - 1x FIL-001-IND (Water Filter: price 189,000, cost 78,000)
+      //    - 1x ECO-001-C500 (Ecological Box of 10 packs: price 168,000, cost 92,000, deducts 10 base packs from var-eco-001-p50)
+      const mixedOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Laura",
+          lastName: "Gómez",
+          email: "laura.mixto@videcol.co",
+          phone: "+57 310 555 8899",
+          documentType: "NIT",
+          documentNumber: "901674642-1",
+          companyName: "EcoRestaurantes Colombia SAS",
+          addressLine1: "Calle 85 # 12-40",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [
+          { variantId: "var-fil-001-ind", quantity: 1 },
+          { variantId: "var-eco-001-c500", quantity: 1 },
+        ],
+        discountCode: "AGUAPURA10",
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 14000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "PSE Corporativo",
+        autoConfirmPayment: false,
+      });
+
+      // Verify immutable order-item snapshots and proportional discount allocation
+      assert.equal(mixedOrder.items.length, 2);
+      const filterItem = mixedOrder.items.find((i) => i.sku === "FIL-001-IND")!;
+      const ecoItem = mixedOrder.items.find((i) => i.sku === "ECO-001-C500")!;
+      assert.equal(filterItem.businessLineSnapshot, "WATER_FILTERS");
+      assert.equal(ecoItem.businessLineSnapshot, "ECOLOGICAL_PRODUCTS");
+      assert.equal(ecoItem.unitsPerPackSnapshot, 10);
+      assert.equal(
+        filterItem.discountSnapshot + ecoItem.discountSnapshot,
+        mixedOrder.discountTotal,
+        "Allocated item discounts must sum to exact order discount total",
+      );
+
+      // Verify pack-to-unit stock reservation: 1 box of ECO-001-C500 must reserve 10 base packs of var-eco-001-p50
+      const ecoStockAfterReserve = commerceDb.read((db) =>
+        getVariantAvailableStock(db, "var-eco-001-p50"),
+      );
+      assert.equal(
+        ecoStockAfterReserve,
+        280 - 10,
+        "1 box of 10 packs must deduct 10 base units from var-eco-001-p50",
+      );
+
+      // 5. Approve payment via authoritative transition & verify duplicate webhook idempotency
+      const approveRes1 = await processAuthoritativePaymentTransition({
+        orderId: mixedOrder.id,
+        reference: mixedOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-MIXED-${mixedOrder.id}`,
+        externalTransactionId: "WMP-TX-MIXED-001",
+        rawStatus: "APPROVED",
+        amountInCents: Math.round(mixedOrder.total * 100),
+        currency: "COP",
+      });
+      assert.equal(approveRes1.duplicateIgnored, false);
+      assert.equal(approveRes1.order.paymentStatus, "paid");
+
+      const approveResDuplicate = await processAuthoritativePaymentTransition({
+        orderId: mixedOrder.id,
+        reference: mixedOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-MIXED-${mixedOrder.id}`,
+        externalTransactionId: "WMP-TX-MIXED-001",
+        rawStatus: "APPROVED",
+        amountInCents: Math.round(mixedOrder.total * 100),
+        currency: "COP",
+      });
+      assert.equal(approveResDuplicate.duplicateIgnored, true);
+
+      // 6. Verify Business-Line Analytics Attribution (General vs. Filtros de agua vs. Productos ecológicos)
+      const analytics = commerceDb.read((db) => computeEnterpriseAnalytics(db));
+      const allView = analytics.byBusinessLine.ALL;
+      const waterView = analytics.byBusinessLine.WATER_FILTERS;
+      const ecoView = analytics.byBusinessLine.ECOLOGICAL_PRODUCTS;
+
+      // Mixed order is counted ONCE in General, and appears in both filtered views
+      assert.equal(allView.paidOrdersCount, 1);
+      assert.equal(allView.mixedOrdersCount, 1);
+      assert.equal(waterView.paidOrdersCount, 1);
+      assert.equal(ecoView.paidOrdersCount, 1);
+
+      // Separate business-line financial totals must sum to exact combined General totals
+      assert.equal(
+        waterView.paidProductSalesCop + ecoView.paidProductSalesCop,
+        allView.paidProductSalesCop,
+      );
+      assert.equal(
+        waterView.allocatedDiscountsCop + ecoView.allocatedDiscountsCop,
+        allView.allocatedDiscountsCop,
+      );
+      assert.equal(
+        waterView.netProductSalesCop + ecoView.netProductSalesCop,
+        allView.netProductSalesCop,
+      );
+      assert.equal(waterView.cogsCop + ecoView.cogsCop, allView.cogsCop);
+      assert.equal(
+        waterView.grossProfitCop + ecoView.grossProfitCop,
+        allView.grossProfitCop,
+      );
+      assert.equal(
+        waterView.allocatedPaymentFeesCop + ecoView.allocatedPaymentFeesCop,
+        allView.allocatedPaymentFeesCop,
+      );
+
+      // 7. Verify Complete 360° Order Traceability timeline
+      const trace = commerceDb.read((db) =>
+        getOrderCompleteTraceability(db, mixedOrder.orderNumber),
+      );
+      assert.ok(trace);
+      assert.equal(trace.order.orderNumber, mixedOrder.orderNumber);
+      assert.ok(trace.timeline.length >= 4, "Traceability timeline must link creation, payment, reservations, and movements");
+      assert.ok(trace.timeline.some((e) => e.stage === "ORDER_CREATED"));
+      assert.ok(trace.timeline.some((e) => e.stage === "PAYMENT"));
+      assert.ok(trace.timeline.some((e) => e.stage === "STOCK_RESERVATION"));
+      assert.ok(trace.timeline.some((e) => e.stage === "INVENTORY_MOVEMENT"));
+    },
+  );
 
   // Restore clean seed state after test run
   await commerceDb.resetToSeed();

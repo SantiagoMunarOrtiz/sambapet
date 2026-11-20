@@ -23,7 +23,7 @@ import { getCollections, getProducts } from "@/lib/shopify";
  */
 export default async function HomePage() {
   const [products, collections] = await Promise.all([
-    getProducts({ first: 6 }),
+    getProducts({ first: 16 }),
     getCollections(),
   ]);
 

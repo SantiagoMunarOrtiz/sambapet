@@ -59,12 +59,12 @@ export const site = {
     },
   ],
   nav: [
-    { label: "Productos", href: "/products" },
+    { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
+    { label: "Productos ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
+    { label: "Catálogo", href: "/products" },
     { label: "Rastrear Pedido", href: "/rastrear" },
     { label: "Reseñas", href: "/#reviews" },
-    { label: "Tecnología", href: "/#manufacturing" },
-    { label: "Certificación", href: "/#quality" },
-    { label: "Contacto", href: "/#contact" },
+    { label: "Contacto B2B", href: "/#contact" },
   ],
 } as const;
 

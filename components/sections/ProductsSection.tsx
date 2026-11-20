@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 import type { Collection, Product } from "@/lib/shopify/types";
 
 /**
- * Sección 04 — Línea de Productos Destacados.
+ * Sección 04 — Catálogo Dual VIDECOL:
+ * 1. Filtros de agua y cartuchos de recambio (WATER_FILTERS)
+ * 2. Productos ecológicos y compostables (ECOLOGICAL_PRODUCTS)
  */
 export function ProductsSection({
   products,
@@ -18,6 +20,27 @@ export function ProductsSection({
   collections: Collection[];
 }) {
   const sectionRef = useRef<HTMLElement>(null);
+  const [selectedLine, setSelectedLine] = useState<
+    "ALL" | "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS"
+  >("ALL");
+
+  const filteredProducts = useMemo(() => {
+    if (selectedLine === "ALL") return products;
+    return products.filter(
+      (p) => (p.businessLine ?? "WATER_FILTERS") === selectedLine,
+    );
+  }, [products, selectedLine]);
+
+  const waterCount = useMemo(
+    () =>
+      products.filter((p) => (p.businessLine ?? "WATER_FILTERS") === "WATER_FILTERS")
+        .length,
+    [products],
+  );
+  const ecoCount = useMemo(
+    () => products.filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS").length,
+    [products],
+  );
 
   useGSAP(
     () => {
@@ -71,39 +94,100 @@ export function ProductsSection({
       <div className="container-x">
         <div className="flex flex-col items-start justify-between gap-5 border-b border-line pb-8 md:flex-row md:items-end md:pb-12">
           <div>
-            <p className="eyebrow text-sage-deep">02 · Purificadores y Cartuchos</p>
+            <p className="eyebrow text-[#047857]">02 · Catálogo Oficial VIDECOL</p>
             <h2 id="products-heading" className="display-l mt-2.5 text-ink sm:mt-3">
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Agua Pura en Casa.
+                  Filtros de Agua y
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Sin Botellones Plásticos.
+                  Productos Ecológicos.
                 </span>
               </span>
             </h2>
             <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-mute">
-              Elige tu purificador de grifo o kit de recambio Aragon. Envío rápido a toda Colombia.
+              Dos líneas de negocio para tu hogar o empresa: purificadores de agua Geyser Aragon y línea ecológica 100% compostable VIDECOL.
             </p>
           </div>
 
           <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center">
-            <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto py-1 md:w-auto">
-              {collections.map((col) => (
-                <Link
-                  key={col.id}
-                  href={`/collections/${col.handle}`}
-                  className="shrink-0 rounded-full border border-line bg-bone-2/70 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-ink hover:bg-bone-2"
-                >
-                  {col.title}
-                </Link>
-              ))}
-            </div>
-            <Link href="/products" className="btn btn-primary arrow-link w-full md:w-auto">
+            <Link
+              href="/products?linea=WATER_FILTERS"
+              className="btn btn-ghost w-full border-emerald-800/30 text-xs text-ink md:w-auto"
+            >
+              💧 Filtros de agua ({waterCount})
+            </Link>
+            <Link
+              href="/products?linea=ECOLOGICAL_PRODUCTS"
+              className="btn btn-ghost w-full border-emerald-800/30 text-xs text-emerald-900 md:w-auto"
+            >
+              🌱 Productos ecológicos ({ecoCount})
+            </Link>
+            <Link
+              href="/products"
+              className="btn arrow-link w-full bg-[#047857] text-white hover:bg-[#065f46] md:w-auto"
+            >
               Ver Catálogo Completo <ArrowRight />
             </Link>
+          </div>
+        </div>
+
+        {/* Selector Rápido de Línea de Negocio */}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="tablist" aria-label="Filtrar por línea de negocio">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedLine === "ALL"}
+              onClick={() => setSelectedLine("ALL")}
+              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+                selectedLine === "ALL"
+                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
+                  : "border-line bg-white text-ink hover:border-emerald-700"
+              }`}
+            >
+              Todas las Líneas ({products.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedLine === "WATER_FILTERS"}
+              onClick={() => setSelectedLine("WATER_FILTERS")}
+              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+                selectedLine === "WATER_FILTERS"
+                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
+                  : "border-line bg-white text-ink hover:border-emerald-700"
+              }`}
+            >
+              💧 Filtros de agua ({waterCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedLine === "ECOLOGICAL_PRODUCTS"}
+              onClick={() => setSelectedLine("ECOLOGICAL_PRODUCTS")}
+              className={`rounded-full border px-4 py-2 text-xs font-bold transition-colors ${
+                selectedLine === "ECOLOGICAL_PRODUCTS"
+                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
+                  : "border-line bg-white text-ink hover:border-emerald-700"
+              }`}
+            >
+              🌱 Productos ecológicos ({ecoCount})
+            </button>
+          </div>
+
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto py-1">
+            {collections.map((col) => (
+              <Link
+                key={col.id}
+                href={`/collections/${col.handle}`}
+                className="shrink-0 rounded-full border border-line bg-white px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-emerald-700"
+              >
+                {col.title}
+              </Link>
+            ))}
           </div>
         </div>
 
@@ -156,7 +240,7 @@ export function ProductsSection({
           data-prod-grid
           className="mt-8 grid grid-cols-1 gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3"
         >
-          {products.slice(0, 6).map((product) => (
+          {filteredProducts.slice(0, 9).map((product) => (
             <div key={product.id} data-prod-card className="h-auto w-full">
               <ProductCard product={product} priority={false} />
             </div>
