@@ -194,11 +194,11 @@ export function CatalogExplorerClient({
             </p>
           </div>
 
-          {/* Selector Principal de Línea de Negocio */}
+          {/* Selector Principal de Línea de Negocio (Deslizable en Mobile y Tablet) */}
           <div
             role="tablist"
             aria-label="Línea de negocio"
-            className="flex flex-wrap items-center gap-2"
+            className="no-scrollbar -mx-1 flex w-full snap-x snap-mandatory items-center gap-2 overflow-x-auto px-1 pb-1 lg:w-auto lg: pb-0"
           >
             <button
               type="button"
@@ -208,7 +208,7 @@ export function CatalogExplorerClient({
                 setSelectedLine("ALL");
                 setSelectedCategory("ALL");
               }}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ALL"
                   ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -224,7 +224,7 @@ export function CatalogExplorerClient({
                 setSelectedLine("WATER_FILTERS");
                 setSelectedCategory("ALL");
               }}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "WATER_FILTERS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -240,7 +240,7 @@ export function CatalogExplorerClient({
                 setSelectedLine("ECOLOGICAL_PRODUCTS");
                 setSelectedCategory("ALL");
               }}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ECOLOGICAL_PRODUCTS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -318,16 +318,16 @@ export function CatalogExplorerClient({
           </div>
         </div>
 
-        {/* Fila de Categorías y Contador de Resultados */}
-        <div className="no-scrollbar mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-mute">
+        {/* Fila Deslizable de Categorías y Contador de Resultados (Mobile, Tablet & Desktop) */}
+        <div className="mt-3 flex flex-col justify-between gap-2.5 border-t border-line pt-3 sm:flex-row sm:items-center">
+          <div className="no-scrollbar -mx-1 flex snap-x snap-mandatory items-center gap-1.5 overflow-x-auto px-1 py-0.5">
+            <span className="mr-1 shrink-0 text-[11px] font-bold uppercase tracking-wider text-mute">
               Categoría:
             </span>
             <button
               type="button"
               onClick={() => setSelectedCategory("ALL")}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`shrink-0 snap-start rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 effectiveCategory === "ALL"
                   ? "border-[#047857] bg-[#047857] text-white"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -340,7 +340,7 @@ export function CatalogExplorerClient({
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`shrink-0 snap-start rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   effectiveCategory === cat
                     ? "border-[#047857] bg-[#047857] text-white"
                     : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -351,7 +351,7 @@ export function CatalogExplorerClient({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-mute">
+          <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-mute sm:justify-end">
             <span>
               Mostrando <strong className="text-ink">{filteredAndSortedProducts.length}</strong>{" "}
               {filteredAndSortedProducts.length === 1 ? "producto" : "productos"}
@@ -369,7 +369,7 @@ export function CatalogExplorerClient({
         </div>
       </div>
 
-      {/* Cuadrícula de Productos con Altura 100% Uniforme en Cada Fila */}
+      {/* Cuadrícula de Productos con Altura 100% Uniforme (1 col Mobile, 2 col Tablet, 3 col Desktop) */}
       {filteredAndSortedProducts.length === 0 ? (
         <div className="rounded-2xl border border-emerald-950/12 bg-white py-14 text-center shadow-2xs">
           <p className="display-s text-ink">
@@ -389,7 +389,7 @@ export function CatalogExplorerClient({
       ) : (
         <div
           data-testid="catalog-product-grid"
-          className="grid grid-cols-1 items-stretch gap-6 md:grid-cols-2 md:gap-7 lg:grid-cols-3"
+          className="grid grid-cols-1 items-stretch gap-5 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3 lg:gap-7"
         >
           {filteredAndSortedProducts.map((product, index) => (
             <div key={product.id} className="flex h-full w-full">

@@ -112,37 +112,29 @@ export function ProductsSection({
             </p>
           </div>
 
-          <div className="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center">
-            <Link
-              href="/products?linea=WATER_FILTERS"
-              className="btn btn-ghost w-full border-emerald-800/30 text-xs text-ink md:w-auto"
-            >
-              💧 Filtros de agua ({waterCount})
-            </Link>
-            <Link
-              href="/products?linea=ECOLOGICAL_PRODUCTS"
-              className="btn btn-ghost w-full border-emerald-800/30 text-xs text-emerald-900 md:w-auto"
-            >
-              🌱 Desechables ecológicos ({ecoCount})
-            </Link>
+          <div className="flex w-full sm:w-auto">
             <Link
               href="/products"
-              className="btn arrow-link w-full bg-[#047857] text-white hover:bg-[#065f46] md:w-auto"
+              className="btn arrow-link w-full bg-[#047857] text-white hover:bg-[#065f46] sm:w-auto"
             >
               Ver Catálogo Completo <ArrowRight />
             </Link>
           </div>
         </div>
 
-        {/* Selector Consolidado de Línea de Negocio */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs">
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" role="tablist" aria-label="Filtrar por línea de negocio">
+        {/* Selector Deslizable de Línea de Negocio (Optimizado para Mobile, Tablet y Desktop) */}
+        <div className="mt-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center">
+          <div
+            className="no-scrollbar -mx-1 flex w-full snap-x snap-mandatory items-center gap-2 overflow-x-auto px-1 pb-0.5 lg:w-auto lg:pb-0"
+            role="tablist"
+            aria-label="Filtrar por línea de negocio"
+          >
             <button
               type="button"
               role="tab"
               aria-selected={selectedLine === "ALL"}
               onClick={() => setSelectedLine("ALL")}
-              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ALL"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -155,7 +147,7 @@ export function ProductsSection({
               role="tab"
               aria-selected={selectedLine === "WATER_FILTERS"}
               onClick={() => setSelectedLine("WATER_FILTERS")}
-              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "WATER_FILTERS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -168,7 +160,7 @@ export function ProductsSection({
               role="tab"
               aria-selected={selectedLine === "ECOLOGICAL_PRODUCTS"}
               onClick={() => setSelectedLine("ECOLOGICAL_PRODUCTS")}
-              className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+              className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
                 selectedLine === "ECOLOGICAL_PRODUCTS"
                   ? "border-[#047857] bg-[#047857] text-white shadow-xs"
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
@@ -179,14 +171,14 @@ export function ProductsSection({
           </div>
 
           <p className="text-xs font-medium text-[#047857]">
-            🚚 Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
+            🚚 Envío gratis pagando en línea · Pago Contra Entrega en toda Colombia.
           </p>
         </div>
 
-        {/* Grid de Productos: 1 sola columna en móvil (<768px), 2 en tablet, 3 en escritorio con altura uniforme */}
+        {/* Grid de Productos: 1 columna en móvil (<640px), 2 en tablet (640px-1023px), 3 en escritorio (>=1024px) */}
         <div
           data-prod-grid
-          className="mt-8 grid grid-cols-1 items-stretch gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3"
+          className="mt-7 grid grid-cols-1 items-stretch gap-5 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:mt-10 lg:grid-cols-3 lg:gap-8"
         >
           {filteredProducts.slice(0, 9).map((product) => (
             <div key={product.id} data-prod-card className="flex h-full w-full">

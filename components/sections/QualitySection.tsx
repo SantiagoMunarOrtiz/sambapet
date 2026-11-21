@@ -76,6 +76,7 @@ export function QualitySection() {
   const sectionRef = useRef<HTMLElement>(null);
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
 
   const nextSlide = useCallback(() => {
     setActiveSlide((prev) => (prev + 1) % QUALITY_SLIDES.length);
@@ -196,17 +197,34 @@ export function QualitySection() {
               </span>
             </h2>
             <p className="lede text-mute">
-              La ingeniería de Quavite une aleaciones de grado quirúrgico, polímeros de intercambio iónico patentados y sellos hidrostáticos de alta precisión.
+              La ingeniería distribuida por VIDECOL une aleaciones de grado quirúrgico, polímeros de intercambio iónico patentados Geyser Aragon y sellos hidrostáticos de alta precisión.
             </p>
 
-            {/* Slider / Carrusel Editorial de Operación, Control de Calidad y Logística Real */}
+            {/* Slider / Carrusel Editorial de Operación, Control de Calidad y Logística Real (Optimizado Mobile, Tablet y Desktop) */}
             <div
               onMouseEnter={() => setIsPaused(true)}
               onMouseLeave={() => setIsPaused(false)}
+              onTouchStart={(e) => {
+                setIsPaused(true);
+                touchStartXRef.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                if (touchStartXRef.current !== null) {
+                  const deltaX =
+                    (e.changedTouches[0]?.clientX ?? touchStartXRef.current) -
+                    touchStartXRef.current;
+                  touchStartXRef.current = null;
+                  if (Math.abs(deltaX) >= 36) {
+                    if (deltaX < 0) nextSlide();
+                    else prevSlide();
+                  }
+                }
+                setIsPaused(false);
+              }}
               className="group relative overflow-hidden rounded-3xl border border-line bg-char text-bone shadow-[0_24px_60px_-15px_rgba(8,13,19,0.22)]"
             >
               {/* Barra de pestañas / progreso superior */}
-              <div className="grid grid-cols-3 gap-2 border-b border-white/10 bg-char-2/95 px-4 py-3 sm:px-5">
+              <div className="grid grid-cols-3 gap-1.5 border-b border-white/10 bg-char-2/95 px-3 py-2.5 sm:gap-2 sm:px-5 sm:py-3">
                 {QUALITY_SLIDES.map((slide, idx) => {
                   const isActive = idx === activeSlide;
                   return (
@@ -215,7 +233,7 @@ export function QualitySection() {
                       type="button"
                       onClick={() => setActiveSlide(idx)}
                       className={cn(
-                        "flex flex-col gap-1.5 rounded-xl px-2.5 py-1.5 text-left transition-colors",
+                        "flex flex-col gap-1.5 rounded-xl px-2 py-1.5 text-left transition-colors sm:px-2.5",
                         isActive ? "bg-white/10" : "hover:bg-white/5",
                       )}
                     >
@@ -245,20 +263,18 @@ export function QualitySection() {
                 })}
               </div>
 
-              {/* Visor Principal de Imagen con Transición Suave */}
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-char sm:aspect-[16/11]">
-                {QUALITY_SLIDES.map((slide, idx) => {
-                  const isActive = idx === activeSlide;
-                  return (
+              {/* Visor Principal de Imagen con Pista Deslizante Fluida */}
+              <div className="relative aspect-[4/3] w-full overflow-hidden bg-char sm:aspect-[16/10]">
+                <div
+                  style={{
+                    transform: `translate3d(-${activeSlide * 100}%, 0, 0)`,
+                  }}
+                  className="flex h-full w-full transition-transform duration-500 ease-[var(--ease-out-expo)] will-change-transform"
+                >
+                  {QUALITY_SLIDES.map((slide) => (
                     <div
                       key={slide.id}
-                      aria-hidden={!isActive}
-                      className={cn(
-                        "absolute inset-0 transition-all duration-700 ease-out",
-                        isActive
-                          ? "z-10 scale-100 opacity-100"
-                          : "pointer-events-none z-0 scale-105 opacity-0",
-                      )}
+                      className="relative h-full w-full shrink-0"
                     >
                       <Image
                         src={slide.src}
@@ -271,59 +287,71 @@ export function QualitySection() {
                       />
                       <div
                         aria-hidden
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-char via-char/25 to-char/35"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-char/75 via-transparent to-char/35"
                       />
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
 
                 {/* Badges Superiores sobre el Slider */}
-                <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-4 sm:p-5">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-char/75 px-3 py-1 text-[11px] font-semibold text-bone backdrop-blur-md">
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-3 sm:p-4">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-char/80 px-2.5 py-1 text-[10px] font-semibold text-bone backdrop-blur-md sm:px-3 sm:text-[11px]">
                     <VerifiedBadgeIcon size={13} className="text-sand" />
                     <span>{QUALITY_SLIDES[activeSlide].badge}</span>
                   </span>
-                  <span className="rounded-full border border-sand/35 bg-char/75 px-3 py-1 font-mono text-[11px] font-semibold text-sand backdrop-blur-md">
+                  <span className="rounded-full border border-sand/35 bg-char/80 px-2.5 py-1 font-mono text-[10px] font-semibold text-sand backdrop-blur-md sm:px-3 sm:text-[11px]">
                     {QUALITY_SLIDES[activeSlide].metric}
                   </span>
                 </div>
 
                 {/* Controles Laterales Prev / Next */}
-                <div className="absolute inset-x-3 top-1/2 z-20 flex -translate-y-1/2 items-center justify-between pointer-events-none">
+                <div className="pointer-events-none absolute inset-x-2.5 top-1/2 z-20 flex -translate-y-1/2 items-center justify-between sm:inset-x-3">
                   <button
                     type="button"
                     onClick={prevSlide}
                     aria-label="Imagen anterior"
-                    className="pointer-events-auto grid size-10 place-items-center rounded-full border border-white/25 bg-char/75 text-bone shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white hover:bg-char sm:size-11"
+                    className="pointer-events-auto grid size-9 place-items-center rounded-full border border-white/25 bg-char/80 text-bone shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white hover:bg-char sm:size-11"
                   >
-                    <ArrowRight size={16} className="rotate-180" />
+                    <ArrowRight size={15} className="rotate-180" />
                   </button>
                   <button
                     type="button"
                     onClick={nextSlide}
                     aria-label="Siguiente imagen"
-                    className="pointer-events-auto grid size-10 place-items-center rounded-full border border-white/25 bg-char/75 text-bone shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white hover:bg-char sm:size-11"
+                    className="pointer-events-auto grid size-9 place-items-center rounded-full border border-white/25 bg-char/80 text-bone shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-white hover:bg-char sm:size-11"
                   >
-                    <ArrowRight size={16} />
+                    <ArrowRight size={15} />
                   </button>
                 </div>
+              </div>
 
-                {/* Información Inferior de la Diapositiva Activa */}
-                <div className="absolute inset-x-0 bottom-0 z-20 p-4 sm:p-6">
-                  <div className="flex items-end justify-between gap-4">
-                    <div>
-                      <p className="font-mono text-[11px] uppercase tracking-widest text-sand">
-                        {QUALITY_SLIDES[activeSlide].code} · Operación Real Quavite
-                      </p>
-                      <h3 className="mt-1 font-[family-name:var(--font-display)] text-lg font-semibold leading-snug text-bone sm:text-xl">
-                        {QUALITY_SLIDES[activeSlide].title}
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-bone/80 sm:text-sm">
-                        {QUALITY_SLIDES[activeSlide].subtitle}
-                      </p>
-                    </div>
+              {/* Pie de Información de la Diapositiva Activa (Separado de la foto para 100% legibilidad en Mobile, Tablet y Desktop) */}
+              <div className="border-t border-white/10 bg-char-2/95 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-sand">
+                    {QUALITY_SLIDES[activeSlide].code} · Operación Real VIDECOL
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    {QUALITY_SLIDES.map((s, idx) => (
+                      <button
+                        key={`q-dot-${s.id}`}
+                        type="button"
+                        onClick={() => setActiveSlide(idx)}
+                        aria-label={`Ir a diapositiva ${idx + 1}`}
+                        className={cn(
+                          "h-2 rounded-full transition-all",
+                          idx === activeSlide ? "w-5 bg-sand" : "w-2 bg-white/25",
+                        )}
+                      />
+                    ))}
                   </div>
                 </div>
+                <h3 className="mt-1.5 font-[family-name:var(--font-display)] text-base font-semibold leading-snug text-bone sm:text-lg">
+                  {QUALITY_SLIDES[activeSlide].title}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-bone/80 sm:text-sm">
+                  {QUALITY_SLIDES[activeSlide].subtitle}
+                </p>
               </div>
             </div>
           </div>

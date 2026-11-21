@@ -124,3 +124,25 @@ Se crea [`components/products/ProductDetailInteractive.tsx`](components/products
 5. **[`components/products/CatalogExplorerClient.tsx`](components/products/CatalogExplorerClient.tsx:1)** y **[`app/products/page.tsx`](app/products/page.tsx:1)** — Explorador de catálogo con búsqueda, filtros de precio/stock, ordenamiento y cuadrícula de altura uniforme.
 6. **[`components/sections/ProductsSection.tsx`](components/sections/ProductsSection.tsx:1)**, **[`app/collections/[handle]/page.tsx`](app/collections/[handle]/page.tsx:1)**, **[`app/search/page.tsx`](app/search/page.tsx:1)** y **[`app/products/[handle]/page.tsx`](app/products/[handle]/page.tsx:1)** — Estandarización de contenedores Grid (`items-stretch`, `h-full`) y paleta verde VIDECOL.
 7. **[`tests/postgres-production-verification.test.mts`](tests/postgres-production-verification.test.mts:1)** — Pruebas automatizadas del flujo Admin → PostgreSQL → Storefront (creación, borrador oculto, publicación, imágenes en galería, variantes, búsqueda y compra).
+
+---
+
+## 9. Optimización 100% Responsiva de Galería Slide y Selectores de Producto en Móvil, Tablet y Escritorio
+
+1. **Galería Slide de Producto ([`components/products/ProductImageGallery.tsx`](components/products/ProductImageGallery.tsx:23)):**
+   - **Track Deslizante Hardware-Accelerated (`translate3d`):** Reemplazar el desmontaje brusco de imagen única por un carrusel deslizante fluido con todas las imágenes en un riel `flex transition-transform duration-500 ease-[var(--ease-out-expo)]` (`transform: translate3d(-${safeIndex * 100}%, 0, 0)`), con soporte táctil `onTouchStart` / `onTouchMove` / `onTouchEnd` y botones laterales que no tapen el producto en pantallas pequeñas.
+   - **Proporción y Tamaño en las 3 Versiones (Mobile, Tablet, Desktop):**
+     - **Móvil (`< 640px`):** Escenario cuadrado compacto (`aspect-square max-h-[380px]`), puntos indicadores táctiles (`tablist`) + riel horizontal de miniaturas (`size-16`) centrado y con scroll suave automático hacia la miniatura activa.
+     - **Tablet (`640px – 1023px`):** En [`components/products/ProductDetailInteractive.tsx`](components/products/ProductDetailInteractive.tsx:117), activar diseño balanceado para que la galería no ocupe 900px de alto; limitar el escenario en tablet o usar grid `md:grid-cols-12` (`md:col-span-6 lg:col-span-7` y `md:col-span-6 lg:col-span-5`) para que en Tablet el usuario vea la galería y el selector de presentaciones lado a lado sin tener que hacer scroll excesivo.
+     - **Escritorio (`>= 1024px`):** Escenario de alta resolución con riel de miniaturas (`size-20`) y zoom en pantalla completa con navegación por teclado (`ArrowLeft`, `ArrowRight`, `Escape`).
+   - **Modal Lightbox Responsivo:** Cabecera adaptable en móvil/tablet (`line-clamp-1` en el título, botones compactos de zoom y cierre siempre visibles sin desbordar).
+
+2. **Selector Rápido de Producto / Presentación en Ficha de Producto ([`components/products/ProductDetailInteractive.tsx`](components/products/ProductDetailInteractive.tsx:264)) y [`app/products/[handle]/page.tsx`](app/products/[handle]/page.tsx:201):**
+   - **Riel Deslizable de Cambio Rápido entre Productos de la Línea (*Product Switcher Slide*):** Agregar un riel horizontal interactivo (`snap-x snap-mandatory overflow-x-auto`) en la parte superior/media para que en Móvil, Tablet y Escritorio el usuario pueda deslizar y escoger rápidamente entre los productos de la línea (con miniatura, nombre claro y precio) sin que se corte ni se deforme.
+   - **Tarjetas de Selección de Presentación / Variante (`Selecciona tu presentación`):** Eliminar el `truncate` que cortaba el nombre de la presentación en móvil y tablet (`"Pack Familiar (Filtro + 3 Cartuchos)"`); usar diseño de tarjeta limpia de 2 líneas con radio visual (`●` / `○`), título completo legible, badge de ahorro/unidades y precio alineado a la derecha.
+
+3. **Tarjetas del Catálogo ([`components/products/ProductCard.tsx`](components/products/ProductCard.tsx:29)) y Rieles de Categoría ([`components/products/CatalogExplorerClient.tsx`](components/products/CatalogExplorerClient.tsx:198), [`components/sections/ProductsSection.tsx`](components/sections/ProductsSection.tsx:138)):**
+   - **Mini-Slider de Imágenes en `ProductCard`:** Cuando un producto tiene 2 o más fotos, incluir controles táctiles/puntos en la tarjeta para que en Móvil y Tablet (donde no existe `hover`) el usuario pueda deslizar o tocar para ver todas las fotos del producto desde la tarjeta.
+   - **Selector de Presentación en `ProductCard`:** Evitar que el texto de la presentación se trunque agresivamente en móvil y tablet; mostrar nombre claro y precio bien proporcionado.
+   - **Rieles de Línea de Negocio y Categorías:** Convertir las filas de pestañas/categorías en rieles deslizables horizontales (`overflow-x-auto snap-x no-scrollbar`) en móvil y tablet con botones de ancho completo o píldoras `shrink-0` perfectamente alineadas.
+

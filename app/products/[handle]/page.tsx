@@ -61,12 +61,12 @@ async function ProductDetailContent({ params }: Props) {
   const businessLineHref = `/products?linea=${product.businessLine ?? "WATER_FILTERS"}`;
 
   // Strict business-line isolation: related products come ONLY from the same business line
-  const related = allProducts
-    .filter(
-      (p) =>
-        p.handle !== product.handle &&
-        (p.businessLine ?? "WATER_FILTERS") === (product.businessLine ?? "WATER_FILTERS"),
-    )
+  const lineProducts = allProducts.filter(
+    (p) =>
+      (p.businessLine ?? "WATER_FILTERS") === (product.businessLine ?? "WATER_FILTERS"),
+  );
+  const related = lineProducts
+    .filter((p) => p.handle !== product.handle)
     .slice(0, 3);
 
   const crossSellProduct =
@@ -200,6 +200,7 @@ async function ProductDetailContent({ params }: Props) {
 
         <ProductDetailInteractive
           product={product}
+          lineProducts={lineProducts}
           businessLineLabel={businessLineLabel}
           isEcological={isEcological}
           cardBg={cardBg}
@@ -348,7 +349,7 @@ async function ProductDetailContent({ params }: Props) {
 
 export default function ProductDetailPage(props: Props) {
   return (
-    <div className="bg-bone pb-20 pt-[calc(var(--header-h)+2.5rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+3rem)] md:pb-32">
+    <div className="bg-bone pb-28 pt-[calc(var(--header-h)+1.75rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+2.5rem)] md:pb-32 md:pt-[calc(var(--header-h)+3rem)]">
       <Suspense
         fallback={
           <div className="container-x py-16 text-sm text-mute">

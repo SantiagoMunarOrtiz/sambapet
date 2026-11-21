@@ -36,7 +36,13 @@ export function refinementOrder(count: number, focus = 0): number[] {
   return order;
 }
 
-/** Cover-fit draw that never distorts, with a horizontal focal point (0–1 of image width). */
+/**
+ * Responsive cover-fit draw for Mobile, Tablet, and Desktop:
+ * - On landscape Desktop viewports (`cr >= 1.15`), performs full-bleed cover.
+ * - On portrait Mobile (`cr < 0.68`) and portrait Tablet (`0.68 <= cr < 1.15`),
+ *   prevents 3.5x horizontal over-cropping of the 16:9 3D product frames by fitting
+ *   the product stage proportionally in the viewport and blending seamlessly into `#071913`.
+ */
 export function drawCover(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -46,17 +52,31 @@ export function drawCover(
 ) {
   const ir = img.naturalWidth / img.naturalHeight;
   const cr = cw / ch;
+
+  ctx.fillStyle = "#071913";
+  ctx.fillRect(0, 0, cw, ch);
+
   let dw: number;
   let dh: number;
-  if (ir > cr) {
+  let dy: number;
+
+  if (cr < 1.1) {
+    // Mobile (<0.68) and Tablet Portrait (0.68..1.1): keep the 3D purifier & cartridge visible without extreme side cropping
+    const heightRatio = cr < 0.68 ? 0.64 : 0.78;
+    dh = ch * heightRatio;
+    dw = Math.max(cw, dh * ir);
+    dy = (ch - dh) * (cr < 0.68 ? 0.58 : 0.52);
+  } else if (ir > cr) {
     dh = ch;
     dw = ch * ir;
+    dy = (ch - dh) / 2;
   } else {
     dw = cw;
     dh = cw / ir;
+    dy = (ch - dh) / 2;
   }
+
   const dx = Math.min(0, Math.max(cw - dw, cw / 2 - focalX * dw));
-  const dy = (ch - dh) / 2;
   ctx.drawImage(img, dx, dy, dw, dh);
 }
 

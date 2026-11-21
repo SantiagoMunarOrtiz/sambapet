@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import {
   CheckIcon,
@@ -36,19 +36,31 @@ export function ProductCard({
   const router = useRouter();
   const { addItem } = useCart();
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [adding, setAdding] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
 
   const activeVariant =
     product.variants[selectedVariantIdx] ??
     product.variants.find((v) => v.availableForSale) ??
     product.variants[0];
 
+  const galleryImages =
+    product.images.length > 0
+      ? product.images
+      : product.featuredImage
+        ? [product.featuredImage]
+        : [];
+  const safeImgIdx = activeImageIdx < galleryImages.length ? activeImageIdx : 0;
   const primaryImage =
-    activeVariant?.image ?? product.featuredImage ?? product.images[0] ?? null;
+    galleryImages[safeImgIdx] ??
+    activeVariant?.image ??
+    product.featuredImage ??
+    null;
   const secondaryImage =
-    product.images.find((img) => img.url !== primaryImage?.url) ?? null;
+    safeImgIdx === 0 && galleryImages.length > 1 ? galleryImages[1]! : null;
   const ratingSummary = getProductRatingSummary(product.handle, product.reviewSummary);
 
   const isEcological = product.businessLine === "ECOLOGICAL_PRODUCTS";
@@ -115,9 +127,28 @@ export function ProductCard({
       data-testid="product-card"
       className="group relative flex h-full w-full max-w-full flex-col justify-between rounded-2xl border border-emerald-950/12 bg-white p-4 shadow-xs transition-all duration-300 hover:border-[#047857]/45 hover:shadow-md sm:p-5"
     >
-      {/* 1. Contenedor de Imagen Cuadrado Estandarizado (Sin doble padding) */}
+      {/* 1. Contenedor de Imagen Cuadrado con Slide Táctil (Mobile, Tablet & Desktop) */}
       <div
         style={{ backgroundColor: cardBg }}
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current === null || galleryImages.length <= 1) return;
+          const deltaX =
+            (e.changedTouches[0]?.clientX ?? touchStartXRef.current) -
+            touchStartXRef.current;
+          touchStartXRef.current = null;
+          if (Math.abs(deltaX) >= 32) {
+            if (deltaX < 0) {
+              setActiveImageIdx((prev) => (prev + 1) % galleryImages.length);
+            } else {
+              setActiveImageIdx(
+                (prev) => (prev - 1 + galleryImages.length) % galleryImages.length,
+              );
+            }
+          }
+        }}
         className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border border-emerald-950/10"
       >
         <Link
@@ -141,7 +172,7 @@ export function ProductCard({
                 decoding="async"
                 sizes="(min-width: 1024px) 30vw, (min-width: 768px) 45vw, 94vw"
                 style={{ objectPosition: `${imgPosX}% ${imgPosY}%` }}
-                className="object-contain p-1"
+                className="object-contain p-1.5"
               />
               {secondaryImage && (
                 <Image
@@ -152,7 +183,7 @@ export function ProductCard({
                   decoding="async"
                   sizes="(min-width: 1024px) 30vw, (min-width: 768px) 45vw, 94vw"
                   style={{ objectPosition: `${imgPosX}% ${imgPosY}%` }}
-                  className="object-contain p-1 opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+                  className="hidden object-contain p-1.5 opacity-0 transition-opacity duration-500 lg:block lg:group-hover:opacity-100"
                 />
               )}
             </div>
@@ -168,44 +199,44 @@ export function ProductCard({
           )}
         </Link>
 
-        {/* Insignias superiores: Línea de Negocio + Calificación / Ahorro */}
-        <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1.5">
+        {/* Insignias superiores sin colisión en pantallas pequeñas */}
+        <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-1.5 sm:inset-x-2.5 sm:top-2.5">
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wide shadow-2xs backdrop-blur-md ${
+            className={`inline-flex max-w-[58%] items-center gap-1 truncate rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide shadow-2xs backdrop-blur-md sm:text-[11px] ${
               isEcological
                 ? "border-[#047857] bg-[#047857] text-white"
                 : "border-[#047857]/30 bg-[#ECFDF5]/95 text-[#047857]"
             }`}
           >
             <span aria-hidden>{isEcological ? "🌱" : "💧"}</span>
-            <span>{businessLineLabel}</span>
+            <span className="truncate">{businessLineLabel}</span>
           </span>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {hasValidDiscount && discountPercent > 0 && (
               <span className="inline-flex items-center rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-2xs">
                 -{discountPercent}%
               </span>
             )}
             {(ratingSummary.verifiedCount ?? 0) > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-2xs backdrop-blur-md">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2 py-0.5 text-[11px] font-bold text-ink shadow-2xs backdrop-blur-md">
                 <StarIcon size={12} className="text-[#EAB308]" />
                 <span>
                   {ratingSummary.rating.toFixed(1)} ({ratingSummary.verifiedCount})
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-[#047857] shadow-2xs backdrop-blur-md">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-[#047857] shadow-2xs backdrop-blur-md">
                 <span>Garantía Oficial</span>
               </span>
             )}
           </div>
         </div>
 
-        {/* Estado de Stock y Categoría en Esquina Inferior */}
-        <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2">
+        {/* Estado de Stock + Selector de Fotos Táctil en Esquina Inferior */}
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-1.5 sm:inset-x-2.5 sm:bottom-2.5">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-2xs backdrop-blur-md ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold shadow-2xs backdrop-blur-md sm:text-[11px] ${
               !isAvailable
                 ? "bg-red-600/95 text-white"
                 : availableQty <= 15
@@ -231,10 +262,29 @@ export function ProductCard({
             </span>
           </span>
 
-          {product.category && (
-            <span className="max-w-[46%] truncate rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-ink/80 shadow-2xs backdrop-blur-md">
-              {product.category}
-            </span>
+          {galleryImages.length > 1 ? (
+            <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-emerald-950/12 bg-white/95 px-2 py-1 shadow-2xs backdrop-blur-md">
+              {galleryImages.map((img, idx) => {
+                const isCurrent = idx === safeImgIdx;
+                return (
+                  <button
+                    key={`card-dot-${img.url}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImageIdx(idx)}
+                    aria-label={`Ver foto ${idx + 1} de ${product.title}`}
+                    className={`h-2 rounded-full transition-all ${
+                      isCurrent ? "w-4 bg-[#047857]" : "w-2 bg-emerald-950/25 hover:bg-[#047857]/60"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            product.category && (
+              <span className="max-w-[44%] truncate rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-ink/80 shadow-2xs backdrop-blur-md">
+                {product.category}
+              </span>
+            )
           )}
         </div>
       </div>
@@ -274,7 +324,7 @@ export function ProductCard({
           {/* Slot D: Selector de Presentación / Variantes en Pila Uniforme (min-h-[5.1rem]) */}
           <div className="mt-3 min-h-[5.1rem]">
             <p className="text-[11px] font-bold uppercase tracking-wider text-mute">
-              Presentación:
+              Selecciona presentación:
             </p>
             <div className="mt-1.5 grid grid-cols-1 gap-1.5">
               {product.variants.slice(0, 2).map((v, idx) => {
@@ -286,16 +336,18 @@ export function ProductCard({
                     onClick={() => setSelectedVariantIdx(idx)}
                     aria-pressed={selected}
                     title={v.title}
-                    className={`flex h-8 w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#047857] ${
+                    className={`flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#047857] ${
                       selected
                         ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
                         : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
                     }`}
                   >
-                    <span className="truncate">{v.title}</span>
+                    <span className="line-clamp-2 flex-1 text-[11px] leading-tight sm:text-xs">
+                      {v.title}
+                    </span>
                     <span
-                      className={`shrink-0 font-mono text-[11px] tabular-nums ${
-                        selected ? "text-emerald-100" : "text-[#047857]/85"
+                      className={`shrink-0 font-mono text-[11px] font-bold tabular-nums ${
+                        selected ? "text-emerald-100" : "text-[#047857]/90"
                       }`}
                     >
                       {formatMoney(v.price)}
@@ -306,7 +358,7 @@ export function ProductCard({
               {product.variants.length === 1 && (
                 <div
                   aria-hidden
-                  className="flex h-8 w-full items-center justify-between rounded-lg border border-dashed border-emerald-900/12 bg-bone/50 px-2.5 text-[11px] text-mute"
+                  className="flex min-h-8 w-full items-center justify-between rounded-lg border border-dashed border-emerald-900/12 bg-bone/50 px-2.5 py-1 text-[11px] text-mute"
                 >
                   <span>Unidad individual verificada</span>
                   <span className="font-semibold text-[#047857]">Envío inmediato</span>

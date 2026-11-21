@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import { ProductImageGallery } from "@/components/products/ProductImageGallery";
 import {
@@ -18,6 +18,7 @@ import { cn, formatMoney } from "@/lib/utils";
 
 export interface ProductDetailInteractiveProps {
   product: Product;
+  lineProducts?: Product[];
   businessLineLabel: string;
   isEcological: boolean;
   cardBg: string;
@@ -35,11 +36,13 @@ export interface ProductDetailInteractiveProps {
  * Phase 5 — Complete Product Detail Experience:
  * - Synchronizes variant selection across the image gallery, price, compare-at price,
  *   savings badge, SKU, real-time stock count, and cart/checkout actions.
- * - Includes a sticky mobile purchase bar for thumb-friendly conversion.
- * - Uses the unified VIDECOL emerald brand palette (#047857 / #ECFDF5).
+ * - Includes a horizontal Product Switcher Slide Rail for Mobile, Tablet, and Desktop.
+ * - Uses a balanced 2-column grid on Tablet (md) and Desktop (lg) and a clean single-column
+ *   stack with a sticky mobile purchase bar on Mobile (<768px).
  */
 export function ProductDetailInteractive({
   product,
+  lineProducts = [],
   businessLineLabel,
   isEcological,
   cardBg,
@@ -49,6 +52,7 @@ export function ProductDetailInteractive({
 }: ProductDetailInteractiveProps) {
   const router = useRouter();
   const { addItem } = useCart();
+  const switcherRailRef = useRef<HTMLDivElement>(null);
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>(
     product.variants.find((v) => v.availableForSale)?.id ??
@@ -59,6 +63,12 @@ export function ProductDetailInteractive({
   const [adding, setAdding] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
+
+  const scrollSwitcherRail = (dir: -1 | 1) => {
+    const rail = switcherRailRef.current;
+    if (!rail) return;
+    rail.scrollBy({ left: dir * 260, behavior: "smooth" });
+  };
 
   const selectedVariant: ProductVariant | undefined =
     product.variants.find((v) => v.id === selectedVariantId) ??
@@ -114,9 +124,98 @@ export function ProductDetailInteractive({
 
   return (
     <>
-      <div className="mt-6 grid items-start gap-8 sm:mt-8 lg:grid-cols-12 lg:gap-14">
+      {/* Riel Deslizable de Selección Rápida de Producto (Mobile, Tablet y Desktop) */}
+      {lineProducts.length > 1 && (
+        <div
+          data-testid="product-switcher-slide"
+          className="mt-4 rounded-2xl border border-[#047857]/20 bg-white p-3 shadow-2xs sm:mt-5 sm:p-3.5"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#ECFDF5] text-xs">
+                {isEcological ? "🌱" : "💧"}
+              </span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                Escoge tu producto en {businessLineLabel} ({lineProducts.length}):
+              </span>
+            </div>
+            <div className="hidden items-center gap-1.5 sm:flex">
+              <button
+                type="button"
+                onClick={() => scrollSwitcherRail(-1)}
+                aria-label="Deslizar productos a la izquierda"
+                className="grid size-7 place-items-center rounded-full border border-emerald-950/15 bg-bone text-xs font-bold text-ink transition-colors hover:border-[#047857] hover:bg-[#047857] hover:text-white"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollSwitcherRail(1)}
+                aria-label="Deslizar productos a la derecha"
+                className="grid size-7 place-items-center rounded-full border border-emerald-950/15 bg-bone text-xs font-bold text-ink transition-colors hover:border-[#047857] hover:bg-[#047857] hover:text-white"
+              >
+                ›
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={switcherRailRef}
+            className="no-scrollbar flex snap-x snap-mandatory items-stretch gap-2.5 overflow-x-auto pb-1"
+            role="navigation"
+            aria-label={`Cambiar entre productos de ${businessLineLabel}`}
+          >
+            {lineProducts.map((item) => {
+              const isCurrentProduct = item.handle === product.handle;
+              const thumbUrl =
+                item.featuredImage?.url ??
+                item.images[0]?.url ??
+                "/images/products/quavite-chrome-1.webp";
+              return (
+                <Link
+                  key={item.id}
+                  href={`/products/${item.handle}`}
+                  aria-current={isCurrentProduct ? "page" : undefined}
+                  className={cn(
+                    "flex w-[225px] shrink-0 snap-start items-center gap-2.5 rounded-xl border p-2 transition-all sm:w-[250px] md:w-[260px]",
+                    isCurrentProduct
+                      ? "border-[#047857] bg-[#ECFDF5] ring-2 ring-[#047857]/20 shadow-2xs"
+                      : "border-emerald-950/12 bg-bone/50 hover:border-[#047857]/45 hover:bg-white",
+                  )}
+                >
+                  <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-emerald-950/10 bg-white">
+                    <Image
+                      src={thumbUrl}
+                      alt={item.title}
+                      fill
+                      sizes="48px"
+                      className="object-contain p-1"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className={cn(
+                        "line-clamp-2 text-xs font-bold leading-tight",
+                        isCurrentProduct ? "text-[#047857]" : "text-ink",
+                      )}
+                    >
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-mute">
+                      {formatMoney(item.priceRange.minVariantPrice)}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Layout Principal de 2 Columnas desde Tablet (md >= 768px) y Escritorio (lg >= 1024px) */}
+      <div className="mt-5 grid items-start gap-6 sm:mt-6 md:grid-cols-12 md:gap-7 lg:mt-8 lg:gap-12">
         {/* Columna Izquierda: Galería Interactiva Profesional */}
-        <div className="lg:col-span-7">
+        <div className="w-full min-w-0 md:sticky md:top-24 md:col-span-6 lg:static lg:col-span-7">
           <ProductImageGallery
             images={product.images}
             productTitle={product.title}
@@ -126,7 +225,7 @@ export function ProductDetailInteractive({
         </div>
 
         {/* Columna Derecha: Jerarquía de Compra y Confianza */}
-        <div className="lg:sticky lg:top-28 lg:col-span-5">
+        <div className="w-full min-w-0 md:col-span-6 lg:sticky lg:top-28 lg:col-span-5">
           {/* Insignias Superiores Unificadas en Verde VIDECOL */}
           <div className="flex flex-wrap items-center gap-2">
             <span
@@ -260,13 +359,13 @@ export function ProductDetailInteractive({
               )}
             </div>
 
-            {/* Selector de Presentación / Variante */}
+            {/* Selector de Presentación / Variante (Legible 100% en Mobile, Tablet y Desktop sin cortar texto) */}
             {product.variants.length > 1 && (
-              <fieldset className="space-y-2">
+              <fieldset className="space-y-2.5">
                 <legend className="text-xs font-bold uppercase tracking-wider text-mute">
                   Selecciona tu presentación ({product.variants.length} opciones):
                 </legend>
-                <div className="grid grid-cols-1 gap-2 pt-1">
+                <div className="grid grid-cols-1 gap-2.5 pt-1">
                   {product.variants.map((variant) => {
                     const active = variant.id === selectedVariant?.id;
                     const varQty =
@@ -280,28 +379,57 @@ export function ProductDetailInteractive({
                         onClick={() => setSelectedVariantId(variant.id)}
                         aria-pressed={active}
                         className={cn(
-                          "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-all focus-visible:outline-2 focus-visible:outline-[#047857]",
+                          "flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#047857]",
                           active
-                            ? "border-[#047857] bg-[#047857] text-white shadow-xs"
+                            ? "border-[#047857] bg-[#047857] text-white ring-2 ring-[#047857]/20 shadow-xs"
                             : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]",
                           !varAvail && "cursor-not-allowed opacity-45 line-through",
                         )}
                       >
-                        <div className="min-w-0">
-                          <span className="block truncate">{variant.title}</span>
-                          {variant.sku && (
-                            <span
-                              className={`block font-mono text-[11px] ${
-                                active ? "text-emerald-100" : "text-[#047857]/75"
-                              }`}
-                            >
-                              SKU: {variant.sku} · {varQty} disp.
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border text-[10px] font-bold",
+                              active
+                                ? "border-white bg-white text-[#047857]"
+                                : "border-[#047857] bg-white/80 text-transparent",
+                            )}
+                          >
+                            ●
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <span className="block text-xs font-bold leading-snug sm:text-sm">
+                              {variant.title}
                             </span>
-                          )}
+                            {variant.sku && (
+                              <span
+                                className={`mt-0.5 block font-mono text-[11px] ${
+                                  active ? "text-emerald-100" : "text-[#047857]/80"
+                                }`}
+                              >
+                                SKU: {variant.sku} · {varQty} disp.
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <span className="shrink-0 font-mono text-sm font-bold tabular-nums">
-                          {formatMoney(variant.price)}
-                        </span>
+                        <div className="shrink-0 text-right">
+                          <span className="block font-mono text-xs font-extrabold tabular-nums sm:text-sm">
+                            {formatMoney(variant.price)}
+                          </span>
+                          {variant.compareAtPrice &&
+                            Number(variant.compareAtPrice.amount) >
+                              Number(variant.price.amount) && (
+                              <span
+                                className={cn(
+                                  "block font-mono text-[10px] line-through tabular-nums",
+                                  active ? "text-emerald-200" : "text-mute",
+                                )}
+                              >
+                                {formatMoney(variant.compareAtPrice)}
+                              </span>
+                            )}
+                        </div>
                       </button>
                     );
                   })}
@@ -507,14 +635,14 @@ export function ProductDetailInteractive({
                       />
                     </div>
                   )}
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <Link
                       href={`/products/${crossSellProduct.handle}`}
-                      className="block truncate text-xs font-bold text-ink hover:text-[#047857]"
+                      className="line-clamp-2 text-xs font-bold leading-snug text-ink hover:text-[#047857]"
                     >
                       {crossSellProduct.title}
                     </Link>
-                    <span className="block font-mono text-xs font-bold text-[#047857]">
+                    <span className="mt-0.5 block font-mono text-xs font-bold text-[#047857]">
                       {formatMoney(crossSellProduct.priceRange.minVariantPrice)}
                     </span>
                   </div>
@@ -534,10 +662,10 @@ export function ProductDetailInteractive({
       </div>
 
       {/* Barra Fija Inferior de Compra Rápida en Móvil (Sticky Mobile Purchase Bar) */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/15 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md sm:hidden">
-        <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-ink">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/15 bg-white/95 px-3.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2.5 shadow-lg backdrop-blur-md sm:hidden">
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-1 text-[11px] font-bold leading-tight text-ink">
               {selectedVariant?.title ?? product.title}
             </p>
             <p className="font-mono text-sm font-extrabold tabular-nums text-[#047857]">
