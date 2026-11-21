@@ -70,6 +70,17 @@ export type Product = {
     count: number;
     verifiedCount: number;
   };
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
+  authenticityInfo?: {
+    manufacturerName: string;
+    distributorName: string;
+    referenceCode: string;
+    hasVerifiedSupplier: boolean;
+    certificationStandard: string | null;
+    technicalDocSummary: string;
+    compatibilityList: string[];
+  };
   featuredImage: ShopImage | null;
   images: ShopImage[];
   options: ProductOption[];

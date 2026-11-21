@@ -13,6 +13,7 @@ import {
 import {
   getPublishedReviewsAction,
   submitCustomerReviewAction,
+  verifyReviewPurchaseEligibilityAction,
 } from "@/app/actions/commerce";
 import {
   CameraIcon,
@@ -23,7 +24,6 @@ import {
   VerifiedBadgeIcon,
 } from "@/components/ui/Icons";
 import type { BusinessLine, CustomerReview } from "@/lib/commerce/types";
-import { RESTORED_PUBLISHED_REVIEWS } from "@/lib/commerce/seed";
 import {
   PRODUCT_REVIEW_OPTIONS,
   type ReviewProductHandle,
@@ -31,6 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const HELPFUL_STORAGE_KEY = "videcol_helpful_votes_v1";
+const PAGE_SIZE = 9;
 
 const RATING_LABELS: Record<number, string> = {
   5: "5/5 · Excelente calidad y experiencia",
@@ -39,6 +40,8 @@ const RATING_LABELS: Record<number, string> = {
   2: "2/5 · Regular, tiene aspectos por mejorar",
   1: "1/5 · No cumplió mis expectativas",
 };
+
+type ReviewSortMode = "NEWEST" | "HIGHEST" | "LOWEST" | "HELPFUL";
 
 function formatReviewDate(iso: string): string {
   try {
@@ -55,7 +58,7 @@ function formatReviewDate(iso: string): string {
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
   }
   return name.trim().slice(0, 2).toUpperCase() || "VC";
 }
@@ -67,6 +70,7 @@ export function ReviewsSection({
   strictProductIsolation = false,
   productTitleContext,
   standalonePage = false,
+  mercadoLibreUrl = null,
 }: {
   defaultProductHandle?: ReviewProductHandle | "all";
   defaultBusinessLine?: "ALL" | BusinessLine;
@@ -74,10 +78,12 @@ export function ReviewsSection({
   strictProductIsolation?: boolean;
   productTitleContext?: string;
   standalonePage?: boolean;
+  mercadoLibreUrl?: string | null;
 }) {
   const [isPending, startTransition] = useTransition();
-  const [reviews, setReviews] = useState<CustomerReview[]>(RESTORED_PUBLISHED_REVIEWS);
-  const [loaded, setLoaded] = useState(true);
+  // Production starts with zero fabricated or unverified reviews
+  const [reviews, setReviews] = useState<CustomerReview[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [catalogProducts, setCatalogProducts] = useState<
     Array<{
       id: string;
@@ -106,11 +112,25 @@ export function ReviewsSection({
     defaultProductHandle,
   );
   const [starFilter, setStarFilter] = useState<number | null>(null);
+  const [sortBy, setSortBy] = useState<ReviewSortMode>("NEWEST");
+  const [currentPage, setCurrentPage] = useState(1);
   const [votedIds, setVotedIds] = useState<Record<string, boolean>>({});
-  const [visibleCount, setVisibleCount] = useState(9);
 
-  // Post-delivery / customer review submission modal/form
+  // Purchase Verification Gate & Review Submission Form State
   const [showForm, setShowForm] = useState(false);
+  const [verifyingPurchase, setVerifyingPurchase] = useState(false);
+  const [purchaseVerifiedState, setPurchaseVerifiedState] = useState<{
+    eligible: boolean;
+    message?: string;
+    error?: string;
+    orderNumber?: string;
+    customerName?: string;
+    customerEmail?: string;
+    city?: string;
+    variantTitle?: string;
+  } | null>(null);
+  const [invitationToken, setInvitationToken] = useState<string>("");
+
   const [submitting, setSubmitting] = useState(false);
   const [submittedSuccess, setSubmittedSuccess] = useState<{
     verifiedPurchase: boolean;
@@ -143,28 +163,27 @@ export function ReviewsSection({
   const [comment, setComment] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | undefined>(undefined);
 
+  const effectiveMercadoLibreUrl =
+    mercadoLibreUrl ??
+    (defaultProductHandle === "quavite-chrome-pro"
+      ? "https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/up/MCOU2436395688?matt_tool=15401541&pdp_filters=item_id%3AMCO849526856&ua=V6QZK-v7-h5Adjl5Owzb4rYBn0pYyL679t0T7nOpLBJA7GY#origin=share&sid=share&wid=MCO849526856"
+      : null);
+
   const loadReviews = useCallback(() => {
     startTransition(async () => {
       try {
-        const res = await getPublishedReviewsAction(
-          strictProductIsolation && defaultProductHandle !== "all"
+        const res = await getPublishedReviewsAction({
+          ...(strictProductIsolation && defaultProductHandle !== "all"
             ? { productHandle: defaultProductHandle }
-            : undefined,
-        );
-        if (res.reviews && res.reviews.length > 0) {
-          setReviews(res.reviews);
-        } else if (strictProductIsolation && defaultProductHandle !== "all") {
-          setReviews(
-            RESTORED_PUBLISHED_REVIEWS.filter(
-              (r) => r.productHandle === defaultProductHandle,
-            ),
-          );
-        }
+            : {}),
+          verifiedOnly: true,
+        });
+        setReviews((res.reviews ?? []).filter((r) => r.verifiedPurchase && !r.isTestData));
         if (res.catalogProducts && res.catalogProducts.length > 0) {
           setCatalogProducts(res.catalogProducts);
         }
       } catch {
-        // Fallback to empty state
+        setReviews([]);
       } finally {
         setLoaded(true);
       }
@@ -179,12 +198,56 @@ export function ReviewsSection({
         if (saved) {
           setVotedIds(JSON.parse(saved) as Record<string, boolean>);
         }
+        // Check URL query params for guest review invitation link (?orden=...&inv=...)
+        const params = new URLSearchParams(window.location.search);
+        const urlOrder = params.get("orden")?.trim() ?? "";
+        const urlInv = params.get("inv")?.trim() ?? "";
+        const urlProd = params.get("producto")?.trim() ?? "";
+        if (urlProd && defaultProductHandle === "all") {
+          setFormProductHandle(urlProd);
+        }
+        if (urlOrder) setOrderNumber(urlOrder);
+        if (urlInv) {
+          setInvitationToken(urlInv);
+          setShowForm(true);
+          const targetHandle =
+            (strictProductIsolation && defaultProductHandle !== "all"
+              ? defaultProductHandle
+              : urlProd || formProductHandle) ?? "quavite-chrome-pro";
+          void verifyReviewPurchaseEligibilityAction({
+            productHandle: targetHandle,
+            orderNumber: urlOrder || undefined,
+            invitationToken: urlInv,
+          }).then((verRes) => {
+            if (verRes.eligible) {
+              setPurchaseVerifiedState({
+                eligible: true,
+                message: verRes.message,
+                orderNumber: verRes.orderNumber,
+                customerName: verRes.customerName,
+                customerEmail: verRes.customerEmail,
+                city: verRes.city,
+                variantTitle: verRes.variantTitle,
+              });
+              setCustomerName(verRes.customerName);
+              setCustomerEmail(verRes.customerEmail);
+              setCustomerCity(verRes.city);
+              setOrderNumber(verRes.orderNumber);
+              setVariantTitle(verRes.variantTitle);
+            } else {
+              setPurchaseVerifiedState({
+                eligible: false,
+                error: verRes.error,
+              });
+            }
+          });
+        }
       } catch {
         // Ignore storage error
       }
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [loadReviews]);
+  }, [loadReviews, strictProductIsolation, defaultProductHandle, formProductHandle]);
 
   const availableCategories = useMemo(() => {
     const source =
@@ -206,44 +269,10 @@ export function ReviewsSection({
     });
   }, [catalogProducts, selectedBusinessLine, selectedCategory]);
 
-  // Filtered reviews according to current view isolation & filters
-  const filteredReviews = useMemo(() => {
-    return reviews.filter((r) => {
-      if (strictProductIsolation && defaultProductHandle !== "all") {
-        if (r.productHandle !== defaultProductHandle) return false;
-      } else {
-        if (selectedBusinessLine !== "ALL" && r.businessLine !== selectedBusinessLine) {
-          return false;
-        }
-        if (selectedCategory !== "ALL" && r.category !== selectedCategory) {
-          return false;
-        }
-        if (
-          selectedProductHandle !== "all" &&
-          selectedProductHandle !== "ALL" &&
-          r.productHandle !== selectedProductHandle
-        ) {
-          return false;
-        }
-      }
-      if (starFilter !== null && r.rating !== starFilter) {
-        return false;
-      }
-      return true;
-    });
-  }, [
-    reviews,
-    strictProductIsolation,
-    defaultProductHandle,
-    selectedBusinessLine,
-    selectedCategory,
-    selectedProductHandle,
-    starFilter,
-  ]);
-
-  // Summary metrics calculated strictly from published reviews matching the current product/line scope
+  // Scoped verified reviews for rating summary
   const scopedReviewsForSummary = useMemo(() => {
     return reviews.filter((r) => {
+      if (!r.verifiedPurchase || r.isTestData) return false;
       if (strictProductIsolation && defaultProductHandle !== "all") {
         return r.productHandle === defaultProductHandle;
       }
@@ -271,6 +300,35 @@ export function ReviewsSection({
     selectedProductHandle,
   ]);
 
+  // Filtered and sorted reviews
+  const filteredReviews = useMemo(() => {
+    const base = scopedReviewsForSummary.filter((r) => {
+      if (starFilter !== null && r.rating !== starFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    const sorted = [...base];
+    if (sortBy === "HIGHEST") {
+      sorted.sort((a, b) => b.rating - a.rating);
+    } else if (sortBy === "LOWEST") {
+      sorted.sort((a, b) => a.rating - b.rating);
+    } else if (sortBy === "HELPFUL") {
+      sorted.sort((a, b) => b.helpfulCount - a.helpfulCount);
+    } else {
+      sorted.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+    return sorted;
+  }, [scopedReviewsForSummary, starFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredReviews.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedReviews = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredReviews.slice(start, start + PAGE_SIZE);
+  }, [filteredReviews, safePage]);
+
   const summary = useMemo(() => {
     const total = scopedReviewsForSummary.length;
     const avg =
@@ -292,6 +350,7 @@ export function ReviewsSection({
 
   const handleFormProductChange = (newHandle: string) => {
     setFormProductHandle(newHandle);
+    setPurchaseVerifiedState(null);
     const found = catalogProducts.find((p) => p.handle === newHandle);
     if (found && found.variants[0]) {
       setVariantTitle(found.variants[0]);
@@ -324,12 +383,81 @@ export function ReviewsSection({
     }
   };
 
+  const handleVerifyPurchaseClick = async () => {
+    setFormError(null);
+    const targetHandle =
+      strictProductIsolation && defaultProductHandle !== "all"
+        ? defaultProductHandle
+        : formProductHandle;
+
+    if (!invitationToken && (!orderNumber.trim() || !customerEmail.includes("@"))) {
+      setPurchaseVerifiedState({
+        eligible: false,
+        error: "Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una reseña.",
+      });
+      setFormError(
+        "Ingresa el número de pedido (ej. ORD-2026-000001) y el correo electrónico registrado en tu compra para verificar tu titularidad.",
+      );
+      return;
+    }
+
+    setVerifyingPurchase(true);
+    try {
+      const res = await verifyReviewPurchaseEligibilityAction({
+        productHandle: targetHandle,
+        customerEmail: customerEmail.trim(),
+        orderNumber: orderNumber.trim(),
+        invitationToken: invitationToken || undefined,
+      });
+
+      if (!res.eligible) {
+        setPurchaseVerifiedState({
+          eligible: false,
+          error: res.error,
+        });
+        setFormError(
+          res.reason && res.reason !== "RATE_LIMIT"
+            ? `${res.error} (${res.reason})`
+            : res.error,
+        );
+      } else {
+        setPurchaseVerifiedState({
+          eligible: true,
+          message: res.message,
+          orderNumber: res.orderNumber,
+          customerName: res.customerName,
+          customerEmail: res.customerEmail,
+          city: res.city,
+          variantTitle: res.variantTitle,
+        });
+        if (!customerName.trim()) setCustomerName(res.customerName);
+        setCustomerEmail(res.customerEmail);
+        if (!customerCity.trim()) setCustomerCity(res.city);
+        setOrderNumber(res.orderNumber);
+        setVariantTitle(res.variantTitle);
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "No fue posible verificar el pedido.",
+      );
+    } finally {
+      setVerifyingPurchase(false);
+    }
+  };
+
   const handleSubmitReview = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
     setSubmittedSuccess(null);
 
-    if (!customerName.trim() || !customerEmail.includes("@")) {
+    if (!purchaseVerifiedState?.eligible) {
+      setFormError(
+        "Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una reseña.",
+      );
+      return;
+    }
+
+    if (!customerName.trim() || (!customerEmail.includes("@") && !invitationToken)) {
       setFormError("Ingresa tu nombre y el correo electrónico usado en tu pedido.");
       return;
     }
@@ -352,6 +480,7 @@ export function ReviewsSection({
         customerEmail: customerEmail.trim(),
         customerCity: customerCity.trim() || "Colombia",
         orderNumber: orderNumber.trim() || undefined,
+        invitationToken: invitationToken || undefined,
         rating,
         title: title.trim(),
         comment: comment.trim(),
@@ -363,6 +492,8 @@ export function ReviewsSection({
         productTitle: created.productTitle,
       });
       setShowForm(false);
+      setPurchaseVerifiedState(null);
+      setInvitationToken("");
       setCustomerName("");
       setCustomerEmail("");
       setCustomerCity("");
@@ -399,27 +530,28 @@ export function ReviewsSection({
       )}
     >
       <div className="container-x">
-        {/* Encabezado y Resumen Calculado de Reseñas Publicadas */}
+        {/* Encabezado y Resumen Calculado Exclusivamente de Compras Verificadas */}
         <div className="grid gap-8 rounded-3xl border border-emerald-900/12 bg-white p-6 shadow-xs sm:p-8 lg:grid-cols-12 lg:items-center">
           <div className="lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/20 bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#047857]">
               <VerifiedBadgeIcon size={14} />
               <span>
                 {strictProductIsolation && productTitleContext
-                  ? `Reseñas del Producto · ${productTitleContext}`
-                  : "Reseñas de Clientes · VIDECOL Colombia"}
+                  ? `Reseñas de Compradores Verificados · ${productTitleContext}`
+                  : "Sistema Oficial de Reseñas Verificadas · VIDECOL Colombia"}
               </span>
             </div>
 
             <h2 id="reviews-heading" className="display-m mt-3 text-ink">
               {strictProductIsolation && productTitleContext
-                ? `Opiniones sobre ${productTitleContext}`
-                : "Lo que opinan nuestros clientes en Colombia"}
+                ? `Opiniones Verificadas sobre ${productTitleContext}`
+                : "Opiniones de Compradores Verificados en Colombia"}
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mute">
-              {strictProductIsolation
-                ? "Mostrando únicamente las reseñas reales publicadas para este producto. La insignia Compra verificada se otorga automáticamente cuando existe un pedido real asociado."
-                : "Explora reseñas reales de compradores de nuestras dos líneas: Filtros de agua Geyser Aragon y Productos ecológicos 100% compostables (bolsas biodegradables, vasos, contenedores y cubiertos)."}
+              En VIDECOL solo publicamos reseñas respaldadas por compras reales verificadas en
+              nuestro sistema. Cada reseña con la insignia{" "}
+              <strong className="text-[#047857]">✓ Compra verificada</strong> corresponde a un
+              pedido confirmado y entregado.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -432,21 +564,26 @@ export function ReviewsSection({
                 }}
                 className="btn bg-[#047857] text-white hover:bg-[#065f46]"
               >
-                {showForm ? "Cerrar formulario" : "Escribir una reseña"}
+                {showForm ? "Cerrar verificación de compra" : "Dejar reseña de mi compra"}
               </button>
-              {summary.total > 0 && (
+              {summary.total > 0 ? (
                 <span className="text-xs text-mute">
-                  {summary.total}{" "}
-                  {summary.total === 1 ? "reseña publicada" : "reseñas publicadas"} ·{" "}
                   <strong className="text-[#047857]">
-                    {summary.verifiedCount} con compra verificada
+                    ✓ {summary.verifiedCount}{" "}
+                    {summary.verifiedCount === 1
+                      ? "compra verificada"
+                      : "compras verificadas"}
                   </strong>
+                </span>
+              ) : (
+                <span className="text-xs font-medium text-mute">
+                  Este producto aún no tiene reseñas de compradores verificados.
                 </span>
               )}
             </div>
           </div>
 
-          {/* Tarjeta de Resumen de Calificación Real */}
+          {/* Tarjeta de Resumen de Calificación Real (Sin fabricar 5.0 cuando hay 0 verificadas) */}
           <div className="rounded-2xl border border-line bg-bone/60 p-5 lg:col-span-5">
             {summary.total > 0 ? (
               <div className="grid gap-5 sm:grid-cols-12 sm:items-center">
@@ -463,9 +600,11 @@ export function ReviewsSection({
                       />
                     ))}
                   </div>
-                  <p className="mt-1.5 text-xs font-medium text-mute">
-                    Basado en {summary.total}{" "}
-                    {summary.total === 1 ? "reseña" : "reseñas"}
+                  <p className="mt-1.5 text-xs font-medium text-[#047857]">
+                    ✓ {summary.verifiedCount}{" "}
+                    {summary.verifiedCount === 1
+                      ? "compra verificada"
+                      : "compras verificadas"}
                   </p>
                 </div>
 
@@ -474,9 +613,10 @@ export function ReviewsSection({
                     <button
                       key={row.stars}
                       type="button"
-                      onClick={() =>
-                        setStarFilter((prev) => (prev === row.stars ? null : row.stars))
-                      }
+                      onClick={() => {
+                        setStarFilter((prev) => (prev === row.stars ? null : row.stars));
+                        setCurrentPage(1);
+                      }}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-1.5 py-0.5 text-xs transition-colors",
                         starFilter === row.stars
@@ -499,22 +639,23 @@ export function ReviewsSection({
                 </div>
               </div>
             ) : (
-              <div className="text-center">
+              <div data-testid="zero-verified-reviews-state" className="text-center">
                 <div className="mx-auto flex size-11 items-center justify-center rounded-full bg-emerald-50 text-[#047857]">
-                  <StarIcon size={20} />
+                  <VerifiedBadgeIcon size={20} />
                 </div>
-                <p className="mt-2.5 text-sm font-semibold text-ink">
-                  Sin calificaciones registradas aún
+                <p className="mt-2.5 text-sm font-bold text-ink">
+                  Este producto aún no tiene reseñas de compradores verificados.
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-mute">
-                  En VIDECOL solo mostramos reseñas auténticas de clientes reales. Si ya recibiste tu pedido, comparte tu experiencia.
+                  En VIDECOL nunca inventamos calificaciones de 5 estrellas. Solo los clientes que
+                  han comprado y recibido este producto pueden publicar su calificación verificada.
                 </p>
               </div>
             )}
           </div>
         </div>
 
-        {/* Confirmación después de enviar reseña */}
+        {/* Confirmación después de enviar reseña verificada */}
         {submittedSuccess && (
           <div className="mt-6 flex items-start justify-between gap-4 rounded-2xl border border-emerald-600/30 bg-emerald-50 p-4 text-sm text-emerald-950">
             <div className="flex items-start gap-3">
@@ -523,12 +664,12 @@ export function ReviewsSection({
               </span>
               <div>
                 <p className="font-semibold">
-                  ¡Gracias! Tu reseña para {submittedSuccess.productTitle} fue publicada.
+                  ¡Gracias! Tu reseña para {submittedSuccess.productTitle} fue publicada con la
+                  insignia ✓ Compra verificada.
                 </p>
                 <p className="mt-0.5 text-xs text-emerald-800">
-                  {submittedSuccess.verifiedPurchase
-                    ? "Validamos tu pedido en el sistema y tu reseña lleva la insignia oficial de Compra verificada."
-                    : "Tu reseña ha sido registrada. Recuerda que la insignia Compra verificada solo se muestra cuando coincide con un pedido entregado o pagado en el sistema."}
+                  Tu compra fue validada en PostgreSQL y tu opinión ya hace parte de las
+                  calificaciones verificadas de VIDECOL.
                 </p>
               </div>
             </div>
@@ -543,17 +684,19 @@ export function ReviewsSection({
           </div>
         )}
 
-        {/* Formulario de Recolección Post-Entrega / Reseña de Cliente */}
+        {/* Puerta de Verificación de Compra Obligatoria + Formulario de Reseña (Sección 10) */}
         {showForm && (
-          <form
-            onSubmit={handleSubmitReview}
+          <div
+            data-testid="review-submission-gate"
             className="mt-6 rounded-3xl border border-emerald-700/25 bg-white p-6 shadow-md sm:p-8"
           >
             <div className="flex items-center justify-between gap-4 border-b border-line pb-4">
               <div>
-                <p className="eyebrow text-[#047857]">Recolección Post-Compra · VIDECOL</p>
+                <p className="eyebrow text-[#047857]">Verificación de Compra Real · VIDECOL</p>
                 <h3 className="display-s mt-1 text-ink">
-                  Comparte tu experiencia real con nuestro producto
+                  {purchaseVerifiedState?.eligible
+                    ? "Tu compra fue verificada. ¡Comparte tu experiencia!"
+                    : "Verifica tu pedido para publicar una reseña"}
                 </h3>
               </div>
               <button
@@ -566,315 +709,367 @@ export function ReviewsSection({
               </button>
             </div>
 
-            {formError && (
-              <div className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-                {formError}
-              </div>
-            )}
+            {/* Aviso Obligatorio para Visitantes sin Compra Verificada */}
+            {!purchaseVerifiedState?.eligible ? (
+              <div className="mt-5 space-y-5">
+                <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 text-xs text-amber-950">
+                  <p className="font-bold">
+                    Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una reseña.
+                  </p>
+                  <p className="mt-1 text-amber-900/85">
+                    Ingresa el número de tu pedido (ej. <code>ORD-2026-000001</code>) y el correo
+                    electrónico registrado en tu compra (o utiliza el enlace seguro enviado a tu
+                    correo tras la entrega).
+                  </p>
+                </div>
 
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              {/* Selector de Producto (Fijo si estamos en la página de un producto específico) */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Producto reseñado *
-                </label>
-                {strictProductIsolation && defaultProductHandle !== "all" ? (
-                  <input
-                    type="text"
-                    readOnly
-                    value={activeFormProduct?.title ?? productTitleContext ?? defaultProductHandle}
-                    className="mt-1.5 h-11 w-full rounded-xl border border-line bg-bone-2 px-3.5 text-sm font-medium text-ink"
-                  />
-                ) : (
-                  <select
-                    value={formProductHandle}
-                    onChange={(e) => handleFormProductChange(e.target.value)}
-                    className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
-                  >
-                    <optgroup label="🌱 Productos ecológicos y compostables">
-                      {catalogProducts
-                        .filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS")
-                        .map((p) => (
-                          <option key={p.handle} value={p.handle}>
-                            {p.title}
-                          </option>
-                        ))}
-                    </optgroup>
-                    <optgroup label="💧 Filtros de agua y cartuchos">
-                      {catalogProducts
-                        .filter((p) => p.businessLine === "WATER_FILTERS")
-                        .map((p) => (
-                          <option key={p.handle} value={p.handle}>
-                            {p.title}
-                          </option>
-                        ))}
-                    </optgroup>
-                  </select>
-                )}
-              </div>
-
-              {/* Presentación / Pack */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Presentación adquirida
-                </label>
-                <select
-                  value={variantTitle}
-                  onChange={(e) => setVariantTitle(e.target.value)}
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
-                >
-                  {(activeFormProduct?.variants ?? ["Presentación Estándar"]).map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Calificación en Estrellas (1 a 5 elegibles por igual) */}
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Tu calificación general *
-                </label>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1">
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const active = (hoverRating ?? rating) >= star;
-                      return (
-                        <button
-                          key={star}
-                          type="button"
-                          onMouseEnter={() => setHoverRating(star)}
-                          onMouseLeave={() => setHoverRating(null)}
-                          onClick={() => setRating(star)}
-                          className="rounded-lg p-1 transition-transform hover:scale-110"
-                          aria-label={`${star} estrellas`}
-                        >
-                          <StarIcon
-                            size={26}
-                            filled={active}
-                            className={active ? "text-[#EAB308]" : "text-line"}
-                          />
-                        </button>
-                      );
-                    })}
+                {formError && (
+                  <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
+                    {formError}
                   </div>
-                  <span className="text-xs font-medium text-ink">
-                    {RATING_LABELS[hoverRating ?? rating]}
-                  </span>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Producto comprado *
+                    </label>
+                    {strictProductIsolation && defaultProductHandle !== "all" ? (
+                      <input
+                        type="text"
+                        readOnly
+                        value={
+                          activeFormProduct?.title ??
+                          productTitleContext ??
+                          defaultProductHandle
+                        }
+                        className="mt-1.5 h-11 w-full rounded-xl border border-line bg-bone-2 px-3.5 text-xs font-medium text-ink"
+                      />
+                    ) : (
+                      <select
+                        value={formProductHandle}
+                        onChange={(e) => handleFormProductChange(e.target.value)}
+                        className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3 text-xs text-ink focus:border-[#047857] focus:outline-none"
+                      >
+                        {catalogProducts.map((p) => (
+                          <option key={p.handle} value={p.handle}>
+                            {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Número de Pedido *
+                    </label>
+                    <input
+                      type="text"
+                      value={orderNumber}
+                      onChange={(e) => setOrderNumber(e.target.value)}
+                      placeholder="Ej. ORD-2026-000001"
+                      className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 font-mono text-xs text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Correo Electrónico de Compra *
+                    </label>
+                    <input
+                      type="email"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      placeholder="cliente@ejemplo.com"
+                      className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-xs text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyPurchaseClick()}
+                    disabled={verifyingPurchase}
+                    className="btn btn-primary h-11 px-5 text-xs"
+                  >
+                    {verifyingPurchase
+                      ? "Verificando compra en el servidor…"
+                      : "Verificar mi compra en VIDECOL"}
+                  </button>
                 </div>
               </div>
+            ) : (
+              /* Formulario Habilitado Solo Tras Verificación Autoritativa de Compra */
+              <form onSubmit={handleSubmitReview} className="mt-5 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#047857]/30 bg-[#ECFDF5] px-4 py-3 text-xs font-bold text-[#047857]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <VerifiedBadgeIcon size={15} />
+                    <span>Tu compra fue verificada. ¡Comparte tu experiencia!</span>
+                  </span>
+                  <span className="font-mono text-[11px]">
+                    Pedido #{purchaseVerifiedState.orderNumber} · {variantTitle}
+                  </span>
+                </div>
 
-              {/* Nombre del cliente */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Tu nombre o alias público *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Ej. Carolina Gómez / Restaurante La Huerta"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Correo electrónico para validar orden */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Correo electrónico de tu compra *
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder="tucorreo@ejemplo.com"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Ciudad */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Ciudad / Municipio
-                </label>
-                <input
-                  type="text"
-                  value={customerCity}
-                  onChange={(e) => setCustomerCity(e.target.value)}
-                  placeholder="Ej. Bogotá D.C., Medellín, Cali"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Número de Pedido (opcional, para insignia Compra Verificada) */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Número de pedido (opcional para Compra Verificada)
-                </label>
-                <input
-                  type="text"
-                  value={orderNumber}
-                  onChange={(e) => setOrderNumber(e.target.value)}
-                  placeholder="Ej. ORD-2026-1001"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 font-mono text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Título de la reseña */}
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Título de tu reseña *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ej. Bolsas muy resistentes y realmente compostables / Agua sin sabor a cloro"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Texto de la reseña */}
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                  Tu opinión detallada *
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  placeholder="Cuéntanos cómo te funcionó el producto, calidad del material, resistencia o facilidad de instalación..."
-                  className="mt-1.5 w-full rounded-xl border border-line bg-white p-3.5 text-base text-ink focus:border-[#047857] focus:outline-none sm:text-sm"
-                />
-              </div>
-
-              {/* Fotografía opcional */}
-              <div className="sm:col-span-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-emerald-700/40 bg-emerald-50/50 px-4 py-2.5 text-xs font-semibold text-[#047857] hover:bg-emerald-50">
-                  <CameraIcon size={16} />
-                  <span>{photoPreview ? "Cambiar foto adjunta" : "Adjuntar foto real del producto (opcional)"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoUpload}
-                    className="hidden"
-                  />
-                </label>
-                {photoPreview && (
-                  <div className="mt-3 flex items-center gap-3">
-                    <div className="relative size-16 overflow-hidden rounded-xl border border-line">
-                      <Image
-                        src={photoPreview}
-                        alt="Vista previa"
-                        fill
-                        unoptimized
-                        className="object-cover"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setPhotoPreview(undefined)}
-                      className="text-xs text-red-600 underline"
-                    >
-                      Quitar foto
-                    </button>
+                {formError && (
+                  <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+                    {formError}
                   </div>
                 )}
-              </div>
-            </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
-              <p className="text-xs text-mute">
-                Publicamos reseñas auténticas tanto positivas como críticas constructivas.
-              </p>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="btn bg-[#047857] text-white hover:bg-[#065f46] disabled:opacity-50"
-              >
-                {submitting ? "Enviando reseña…" : "Publicar reseña"}
-              </button>
-            </div>
-          </form>
+                <div className="grid gap-5 sm:grid-cols-2">
+                  {/* Calificación en Estrellas */}
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Tu calificación general *
+                    </label>
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((star) => {
+                          const active = (hoverRating ?? rating) >= star;
+                          return (
+                            <button
+                              key={star}
+                              type="button"
+                              onMouseEnter={() => setHoverRating(star)}
+                              onMouseLeave={() => setHoverRating(null)}
+                              onClick={() => setRating(star)}
+                              className="rounded-lg p-1 transition-transform hover:scale-110"
+                              aria-label={`${star} estrellas`}
+                            >
+                              <StarIcon
+                                size={26}
+                                filled={active}
+                                className={active ? "text-[#EAB308]" : "text-line"}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-xs font-medium text-ink">
+                        {RATING_LABELS[hoverRating ?? rating]}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Tu nombre público *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Ciudad / Municipio
+                    </label>
+                    <input
+                      type="text"
+                      value={customerCity}
+                      onChange={(e) => setCustomerCity(e.target.value)}
+                      className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Título de tu reseña *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Ej. Excelente purificación del agua y montaje en 2 minutos"
+                      className="mt-1.5 h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
+                      Tu opinión detallada *
+                    </label>
+                    <textarea
+                      rows={4}
+                      required
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      placeholder="Cuéntanos cómo te funcionó el producto, calidad, instalación o entrega..."
+                      className="mt-1.5 w-full rounded-xl border border-line bg-white p-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-emerald-700/40 bg-emerald-50/50 px-4 py-2.5 text-xs font-semibold text-[#047857] hover:bg-emerald-50">
+                      <CameraIcon size={16} />
+                      <span>
+                        {photoPreview
+                          ? "Cambiar foto adjunta"
+                          : "Adjuntar foto real del producto (opcional)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {photoPreview && (
+                      <div className="mt-3 flex items-center gap-3">
+                        <div className="relative size-16 overflow-hidden rounded-xl border border-line">
+                          <Image
+                            src={photoPreview}
+                            alt="Vista previa"
+                            fill
+                            unoptimized
+                            className="object-cover"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPhotoPreview(undefined)}
+                          className="text-xs text-red-600 underline"
+                        >
+                          Quitar foto
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#047857]">
+                    <VerifiedBadgeIcon size={14} />
+                    <span>Se publicará con insignia ✓ Compra verificada</span>
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="btn bg-[#047857] text-white hover:bg-[#065f46] disabled:opacity-50"
+                  >
+                    {submitting ? "Publicando reseña…" : "Publicar reseña verificada"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
-        {/* Controles de Filtro por Línea de Negocio, Categoría y Producto (cuando no estamos aislados a 1 solo producto) */}
-        {!strictProductIsolation && (
-          <div className="mt-8 space-y-4 rounded-2xl border border-line bg-white p-4 sm:p-5">
+        {/* Controles de Filtro y Ordenamiento */}
+        {(!strictProductIsolation || filteredReviews.length > 1) && (
+          <div className="mt-8 rounded-2xl border border-line bg-white p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
+              {!strictProductIsolation ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: "ALL", label: "Todas las líneas" },
+                      { id: "WATER_FILTERS", label: "💧 Filtros de agua y cartuchos" },
+                      { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Desechables ecológicos" },
+                    ] as const
+                  ).map((tab) => {
+                    const active = selectedBusinessLine === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedBusinessLine(tab.id);
+                          setSelectedCategory("ALL");
+                          setSelectedProductHandle("all");
+                          setCurrentPage(1);
+                        }}
+                        className={cn(
+                          "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                          active
+                            ? "border-[#047857] bg-[#047857] text-white"
+                            : "border-line bg-bone/60 text-ink hover:border-[#047857]/40",
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="text-xs font-semibold text-ink">
+                  Mostrando {filteredReviews.length}{" "}
+                  {filteredReviews.length === 1
+                    ? "reseña verificada"
+                    : "reseñas verificadas"}
+                </span>
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    { id: "ALL", label: "Todas las líneas" },
-                    { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Productos ecológicos y bolsas" },
-                    { id: "WATER_FILTERS", label: "💧 Filtros de agua y cartuchos" },
-                  ] as const
-                ).map((tab) => {
-                  const active = selectedBusinessLine === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedBusinessLine(tab.id);
-                        setSelectedCategory("ALL");
+                {!strictProductIsolation && (
+                  <>
+                    <select
+                      aria-label="Filtrar reseñas por categoría"
+                      value={selectedCategory}
+                      onChange={(e) => {
+                        setSelectedCategory(e.target.value);
                         setSelectedProductHandle("all");
+                        setCurrentPage(1);
                       }}
-                      className={cn(
-                        "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                        active
-                          ? "border-[#047857] bg-[#047857] text-white"
-                          : "border-line bg-bone/60 text-ink hover:border-[#047857]/40",
-                      )}
+                      className="h-9 rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
                     >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+                      <option value="ALL">Todas las categorías</option>
+                      {availableCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
 
-              {/* Filtro por Producto y Categoría */}
-              <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Filtrar reseñas por producto"
+                      value={selectedProductHandle}
+                      onChange={(e) => {
+                        setSelectedProductHandle(e.target.value);
+                        setCurrentPage(1);
+                      }}
+                      className="h-9 max-w-[240px] rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
+                    >
+                      <option value="all">Todos los productos</option>
+                      {availableProductsForFilter.map((p) => (
+                        <option key={p.handle} value={p.handle}>
+                          {p.title}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
                 <select
-                  aria-label="Filtrar reseñas por categoría"
-                  value={selectedCategory}
+                  aria-label="Ordenar reseñas"
+                  value={sortBy}
                   onChange={(e) => {
-                    setSelectedCategory(e.target.value);
-                    setSelectedProductHandle("all");
+                    setSortBy(e.target.value as ReviewSortMode);
+                    setCurrentPage(1);
                   }}
-                  className="h-9 rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
+                  className="h-9 rounded-xl border border-line bg-bone/50 px-3 text-xs font-semibold text-ink focus:border-[#047857] focus:outline-none"
                 >
-                  <option value="ALL">Todas las categorías</option>
-                  {availableCategories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Filtrar reseñas por producto"
-                  value={selectedProductHandle}
-                  onChange={(e) => setSelectedProductHandle(e.target.value)}
-                  className="h-9 max-w-[260px] rounded-xl border border-line bg-bone/50 px-3 text-xs font-medium text-ink focus:border-[#047857] focus:outline-none"
-                >
-                  <option value="all">Todos los productos</option>
-                  {availableProductsForFilter.map((p) => (
-                    <option key={p.handle} value={p.handle}>
-                      {p.title}
-                    </option>
-                  ))}
+                  <option value="NEWEST">Ordenar: Más recientes</option>
+                  <option value="HIGHEST">Mayor calificación</option>
+                  <option value="LOWEST">Menor calificación</option>
+                  <option value="HELPFUL">Más útiles</option>
                 </select>
 
                 {starFilter !== null && (
                   <button
                     type="button"
-                    onClick={() => setStarFilter(null)}
+                    onClick={() => {
+                      setStarFilter(null);
+                      setCurrentPage(1);
+                    }}
                     className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900"
                   >
                     <span>{starFilter} ★</span>
@@ -886,11 +1081,11 @@ export function ReviewsSection({
           </div>
         )}
 
-        {/* Listado de Tarjetas de Reseñas o Estado Vacío Invitador */}
+        {/* Listado de Tarjetas de Reseñas Verificadas o Estado Vacío Honesto */}
         <div className="mt-8">
           {!loaded && isPending ? (
             <div className="rounded-3xl border border-line bg-white p-12 text-center text-sm text-mute">
-              Cargando reseñas de clientes…
+              Verificando reseñas de compradores…
             </div>
           ) : filteredReviews.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-emerald-800/25 bg-white p-10 text-center sm:p-14">
@@ -898,12 +1093,12 @@ export function ReviewsSection({
                 <VerifiedBadgeIcon size={28} />
               </div>
               <h3 className="display-s mt-4 text-ink">
-                {strictProductIsolation && productTitleContext
-                  ? `Sé el primero en reseñar ${productTitleContext}`
-                  : "Aún no hay reseñas publicadas para este filtro"}
+                Este producto aún no tiene reseñas de compradores verificados.
               </h3>
               <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-mute">
-                En VIDECOL nunca publicamos testimonios inventados ni calificaciones artificiales. Todas las reseñas provienen de clientes reales tras recibir sus pedidos de filtros de agua, bolsas biodegradables o empaques compostables.
+                Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una
+                reseña. Si ya realizaste tu compra y recibiste tu pedido, verifica tu número de
+                orden para compartir tu opinión.
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -911,40 +1106,21 @@ export function ReviewsSection({
                   onClick={() => setShowForm(true)}
                   className="btn bg-[#047857] text-white hover:bg-[#065f46]"
                 >
-                  Escribir una reseña ahora
+                  Verificar mi pedido y dejar reseña
                 </button>
-                {(selectedBusinessLine !== "ALL" ||
-                  selectedCategory !== "ALL" ||
-                  selectedProductHandle !== "all" ||
-                  starFilter !== null) &&
-                  !strictProductIsolation && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedBusinessLine("ALL");
-                        setSelectedCategory("ALL");
-                        setSelectedProductHandle("all");
-                        setStarFilter(null);
-                      }}
-                      className="btn btn-ghost"
-                    >
-                      Ver todas las líneas
-                    </button>
-                  )}
               </div>
             </div>
           ) : (
             <>
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {filteredReviews.slice(0, visibleCount).map((rev) => {
+              <div className="grid items-stretch gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {paginatedReviews.map((rev) => {
                   const isEco = rev.businessLine === "ECOLOGICAL_PRODUCTS";
                   return (
                     <article
                       key={rev.id}
-                      className="flex flex-col justify-between rounded-2xl border border-line bg-white p-5 shadow-2xs transition-shadow hover:shadow-md sm:p-6"
+                      className="flex h-full flex-col justify-between rounded-2xl border border-line bg-white p-5 shadow-2xs transition-shadow hover:shadow-md sm:p-6"
                     >
                       <div>
-                        {/* Cabecera: Estrellas, Fecha y Línea de Negocio */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-0.5 text-[#EAB308]">
                             {[1, 2, 3, 4, 5].map((n) => (
@@ -959,19 +1135,18 @@ export function ReviewsSection({
                           </time>
                         </div>
 
-                        {/* Producto reseñado y categoría */}
                         <div className="mt-3 flex flex-wrap items-center gap-1.5">
                           <span
                             className={cn(
                               "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold",
                               isEco
-                                ? "bg-emerald-100 text-emerald-900"
-                                : "bg-sky-100 text-sky-900",
+                                ? "bg-[#047857] text-white"
+                                : "bg-[#ECFDF5] text-[#047857]",
                             )}
                           >
                             <span>{isEco ? "🌱" : "💧"}</span>
                             <span>
-                              {isEco ? "Productos ecológicos" : "Filtros de agua"}
+                              {isEco ? "Desechables ecológicos" : "Filtros de agua"}
                             </span>
                           </span>
                           <span className="truncate rounded-full bg-bone px-2.5 py-0.5 text-[11px] font-medium text-ink">
@@ -1003,13 +1178,21 @@ export function ReviewsSection({
                             />
                           </div>
                         )}
+
+                        {rev.adminResponse && (
+                          <div className="mt-3 rounded-xl border border-[#047857]/20 bg-[#ECFDF5]/70 p-3 text-xs">
+                            <p className="font-bold text-[#047857]">
+                              Respuesta Oficial VIDECOL:
+                            </p>
+                            <p className="mt-0.5 text-ink/85">{rev.adminResponse}</p>
+                          </div>
+                        )}
                       </div>
 
-                      {/* Pie de Tarjeta: Cliente, Ciudad y Compra Verificada Real */}
                       <div className="mt-5 border-t border-line pt-4">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
-                            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-900 text-xs font-bold text-white">
+                            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#047857] text-xs font-bold text-white">
                               {getInitials(rev.customerDisplayName)}
                             </span>
                             <div>
@@ -1020,10 +1203,12 @@ export function ReviewsSection({
                             </div>
                           </div>
 
-                          {rev.verifiedPurchase && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#047857]">
-                              <VerifiedBadgeIcon size={13} />
-                              <span>Compra verificada</span>
+                          {rev.verifiedPurchase && !rev.isTestData && (
+                            <span
+                              data-testid="verified-purchase-badge"
+                              className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]"
+                            >
+                              <span>✓ Compra verificada</span>
                             </span>
                           )}
                         </div>
@@ -1032,7 +1217,7 @@ export function ReviewsSection({
                           <span>
                             {rev.verifiedPurchase && rev.orderNumber
                               ? `Pedido verificado #${rev.orderNumber}`
-                              : "Opinión de cliente"}
+                              : "Comprador verificado"}
                           </span>
                           <button
                             type="button"
@@ -1041,7 +1226,7 @@ export function ReviewsSection({
                             className={cn(
                               "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 transition-colors",
                               votedIds[rev.id]
-                                ? "border-emerald-700/30 bg-emerald-50 text-[#047857]"
+                                ? "border-[#047857]/30 bg-[#ECFDF5] text-[#047857]"
                                 : "border-line hover:border-ink/40",
                             )}
                           >
@@ -1055,20 +1240,65 @@ export function ReviewsSection({
                 })}
               </div>
 
-              {filteredReviews.length > visibleCount && (
-                <div className="mt-8 text-center">
+              {/* Paginación */}
+              {totalPages > 1 && (
+                <div className="mt-8 flex items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setVisibleCount((c) => c + 6)}
-                    className="btn btn-ghost"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-semibold text-ink disabled:opacity-40"
                   >
-                    Mostrar más reseñas ({filteredReviews.length - visibleCount} restantes)
+                    ← Anterior
+                  </button>
+                  <span className="px-3 text-xs font-semibold text-ink">
+                    Página {safePage} de {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-semibold text-ink disabled:opacity-40"
+                  >
+                    Siguiente →
                   </button>
                 </div>
               )}
             </>
           )}
         </div>
+
+        {/* Sección Separada: Opiniones en Mercado Libre (Sección 3 — Nunca fusionada con conteos de VIDECOL) */}
+        {effectiveMercadoLibreUrl && (
+          <div
+            data-testid="mercadolibre-separate-reviews-section"
+            className="mt-10 rounded-3xl border border-amber-400/50 bg-white p-6 shadow-2xs sm:p-7"
+          >
+            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFE600] px-3 py-1 text-[11px] font-extrabold text-slate-900">
+                  <span>Fuente Externa Independiente · Mercado Libre Colombia</span>
+                </span>
+                <h3 className="display-s mt-2 text-ink">Opiniones en Mercado Libre</h3>
+                <p className="mt-1 max-w-2xl text-xs leading-relaxed text-mute">
+                  Las opiniones publicadas en Mercado Libre pertenecen a dicha plataforma externa y
+                  no se contabilizan ni se mezclan con las reseñas de{" "}
+                  <strong>✓ Compra verificada</strong> de la tienda oficial VIDECOL. Puedes
+                  consultar la ficha pública directamente en Mercado Libre.
+                </p>
+              </div>
+              <a
+                href={effectiveMercadoLibreUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-900/15 bg-[#FFE600] px-4 py-2.5 text-xs font-extrabold text-slate-900 shadow-2xs transition-colors hover:bg-[#f5dc00]"
+              >
+                <span>Ver publicación en Mercado Libre</span>
+                <span aria-hidden>↗</span>
+              </a>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

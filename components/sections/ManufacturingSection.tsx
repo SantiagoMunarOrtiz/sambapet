@@ -470,7 +470,7 @@ export function ManufacturingSection() {
                 <div className="relative aspect-[16/10] w-full">
                   <Image
                     src="/images/imagen.jpeg"
-                    alt="Despiece 3D de alta precisión del purificador Quavite Chrome Pro y su cartucho interno Aragon"
+                    alt="Despiece 3D de alta precisión del purificador de grifo VIDECOL y su cartucho interno Aragon"
                     fill
                     loading="lazy"
                     decoding="async"

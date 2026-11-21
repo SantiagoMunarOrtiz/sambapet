@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  assertWarehouseScope,
   hasPermission,
+  validateActiveStaffSession,
   verifySessionToken,
   verifyTrackingToken,
 } from "@/lib/commerce/auth";
@@ -23,18 +25,23 @@ function escapeHtml(value: string | number | null | undefined): string {
 
 /**
  * Generates a printable 10x15cm Logistics Shipping Label (Rótulo de Despacho)
- * Protected against IDOR (requires authenticated admin session with shipping:read/orders:read
- * or valid cryptographic tracking token) and XSS (all dynamic fields HTML-escaped).
+ * Protected against IDOR (requires authenticated active admin session with shipping:read/orders:read
+ * and matching warehouse scope, or valid cryptographic tracking token) and XSS (all dynamic fields HTML-escaped).
  */
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  const { shipment, order } = commerceDb.read((db) => {
+  const { shipment, order, staffAccounts, revokedList } = commerceDb.read((db) => {
     const shp = db.shipments.find((s) => s.id === id);
     const ord = shp ? db.orders.find((o) => o.id === shp.orderId) : undefined;
-    return { shipment: shp, order: ord };
+    return {
+      shipment: shp,
+      order: ord,
+      staffAccounts: db.staffAccounts ?? [],
+      revokedList: db.revokedSessionIds ?? [],
+    };
   });
 
   if (!shipment) {
@@ -42,9 +49,21 @@ export async function GET(
   }
 
   const store = await cookies();
-  const session = verifySessionToken(store.get("quavite_admin_session")?.value);
+  const parsedToken = verifySessionToken(store.get("quavite_admin_session")?.value);
+  const session = validateActiveStaffSession(parsedToken, staffAccounts, revokedList);
+
+  let warehouseScopeAllowed = true;
+  if (session) {
+    try {
+      assertWarehouseScope(session, shipment.warehouseId);
+    } catch {
+      warehouseScopeAllowed = false;
+    }
+  }
+
   const adminAuthorized =
     session !== null &&
+    warehouseScopeAllowed &&
     (hasPermission(session.role, "shipping:read") ||
       hasPermission(session.role, "orders:read"));
 
@@ -58,12 +77,66 @@ export async function GET(
         : false));
 
   if (!adminAuthorized && !tokenAuthorized) {
+    const status = session && !warehouseScopeAllowed ? 403 : 401;
     return NextResponse.json(
       {
         ok: false,
-        error: "No autorizado para acceder al rótulo logístico de este envío.",
+        error:
+          session && !warehouseScopeAllowed
+            ? `Acceso denegado por alcance de bodega: tu cuenta está asignada a '${session.assignedWarehouseId}' y este envío pertenece a '${shipment.warehouseId}'.`
+            : "No autorizado para acceder al rótulo logístico de este envío.",
       },
-      { status: 401 },
+      { status },
+    );
+  }
+
+  // Hold label generation if the underlying order is missing, on_hold, cancelled, or has an unknown/unverified collectible balance
+  if (!order || order.status === "on_hold" || order.status === "cancelled") {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Generación de rótulo retenida para revisión: el pedido se encuentra en retención (on_hold), cancelado o sin orden válida asociada.",
+      },
+      { status: 409 },
+    );
+  }
+
+  const codMode = order.codControl?.codPaymentMode;
+  const isCodMode =
+    codMode === "COD_FULL_ON_DELIVERY" ||
+    codMode === "COD_SHIPPING_PREPAID" ||
+    order.paymentProvider === "CASH_ON_DELIVERY";
+
+  if (
+    codMode === "COD_SHIPPING_PREPAID" &&
+    (order.paidAmountCop ?? 0) < (order.amountDueNowCop ?? order.shippingCost)
+  ) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Generación de rótulo retenida: falta confirmar el pago anticipado del flete antes de emitir el rótulo de despacho.",
+      },
+      { status: 409 },
+    );
+  }
+
+  const collectibleCop = order.remainingBalanceOnDeliveryCop;
+  if (
+    isCodMode &&
+    order.paymentStatus !== "paid" &&
+    (typeof collectibleCop !== "number" ||
+      !Number.isFinite(collectibleCop) ||
+      collectibleCop <= 0)
+  ) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Generación de rótulo retenida para revisión: el saldo contraentrega a recaudar por la transportadora es desconocido o inconsistente.",
+      },
+      { status: 409 },
     );
   }
 
@@ -86,11 +159,17 @@ export async function GET(
   );
   const safeService = escapeHtml(shipment.carrierService);
   const isCodToCollect =
-    order?.paymentProvider === "CASH_ON_DELIVERY" && order?.paymentStatus !== "paid";
+    isCodMode &&
+    order.paymentStatus !== "paid" &&
+    typeof collectibleCop === "number" &&
+    collectibleCop > 0;
+  const safeCollectible = isCodToCollect
+    ? escapeHtml(Math.round(collectibleCop).toLocaleString("es-CO"))
+    : "0";
   const codBannerHtml = isCodToCollect
     ? `<div class="section" style="background:#0f172a;color:#ffffff;padding:12px;border-radius:8px;margin-top:8px;text-align:center;">
          <div style="font-size:10px;letter-spacing:0.1em;font-weight:800;color:#38bdf8;">MODALIDAD RECAUDO CONTRA ENTREGA (COD)</div>
-         <div style="font-size:17px;font-weight:900;margin-top:4px;">COBRAR AL DESTINATARIO: $${safeDeclared} COP</div>
+         <div style="font-size:17px;font-weight:900;margin-top:4px;">COBRAR AL DESTINATARIO: $${safeCollectible} COP</div>
        </div>`
     : `<div class="section" style="background:#f1f5f9;padding:8px 12px;border-radius:6px;margin-top:8px;text-align:center;font-size:11px;font-weight:700;">
          PAGO YA CONFIRMADO — NO COBRAR AL ENTREGAR

@@ -70,15 +70,27 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
   return data.products.nodes.map(normalizeProduct);
 }
 
+const PRODUCT_HANDLE_ALIASES: Record<string, string> = {
+  "videcol-chrome-pro": "quavite-chrome-pro",
+  "purificador-grifo-videcol": "quavite-chrome-pro",
+  "videcol-titanium-matte": "quavite-titanium-matte",
+  "purificador-grifo-videcol-titanio-mate": "quavite-titanium-matte",
+};
+
 export async function getProduct(handle: string): Promise<Product | null> {
+  const canonicalHandle = PRODUCT_HANDLE_ALIASES[handle] ?? handle;
   if (!isShopifyConfigured) {
     return commerceDb.read((db) => {
-      const ep = db.products.find((p) => p.handle === handle && p.status === "ACTIVE");
+      const ep = db.products.find(
+        (p) => (p.handle === canonicalHandle || p.handle === handle) && p.status === "ACTIVE",
+      );
       return ep ? mapEnterpriseProductToStorefrontProduct(db, ep) : null;
     });
   }
 
-  const data = await storefrontFetch<{ product: RawProduct | null }>(PRODUCT_QUERY, { handle });
+  const data = await storefrontFetch<{ product: RawProduct | null }>(PRODUCT_QUERY, {
+    handle: canonicalHandle,
+  });
   return data.product ? normalizeProduct(data.product) : null;
 }
 

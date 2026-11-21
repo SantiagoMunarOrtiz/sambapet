@@ -100,25 +100,6 @@ export function CartDrawer() {
         setReminderSuccess(
           `¡Listo! Guardamos tu carrito y activamos el recordatorio para ${res.customerEmail}.`,
         );
-        // También notifica al comercio sobre el carrito guardado por el cliente
-        window
-          .fetch("https://formsubmit.co/ajax/munarsantiago1@gmail.com", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
-            body: JSON.stringify({
-              _subject: `[Carrito Guardado / Abandonado Quavite] ${res.customerEmail} ($${res.subtotalCop.toLocaleString("es-CO")} COP)`,
-              _replyto: res.customerEmail,
-              _template: "table",
-              Cliente_Correo: res.customerEmail,
-              Productos: res.itemsSummary,
-              Subtotal_COP: `$${res.subtotalCop.toLocaleString("es-CO")} COP`,
-              Link_Recuperacion: res.recoveryUrl,
-            }),
-          })
-          .catch(() => undefined);
       }
     } catch {
       setReminderError("No se pudo guardar el recordatorio. Intenta nuevamente.");

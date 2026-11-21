@@ -13,7 +13,10 @@
     "build": "UV_THREADPOOL_SIZE=64 next build",
     "start": "UV_THREADPOOL_SIZE=64 next start",
     "lint": "eslint",
-    "test": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/enterprise-commerce.test.mts",
+    "test": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/enterprise-commerce.test.mts tests/postgres-production-verification.test.mts",
+    "test:postgres": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/postgres-production-verification.test.mts",
+    "db:migrate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",
+    "db:verify": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",
     "automate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/run-automation.mts"
   },
   "dependencies": {
@@ -21,12 +24,14 @@
     "@shopify/hydrogen-react": "^2026.4.4",
     "gsap": "^3.15.0",
     "next": "16.4.6",
+    "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

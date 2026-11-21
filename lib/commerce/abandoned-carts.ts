@@ -82,12 +82,15 @@ export async function upsertPersistentCartSession(input: {
     const nowIso = input.lastActivityAt ?? new Date().toISOString();
     const isUnsubscribed = db.unsubscribedEmails.includes(cleanEmail);
 
-    const existing = db.abandonedCarts.find(
-      (c) =>
-        (c.customerEmail.toLowerCase() === cleanEmail ||
-          (input.sessionId && c.sessionId === input.sessionId)) &&
-        c.status !== "CONVERTED",
-    );
+    const existing = db.abandonedCarts.find((c) => {
+      if (c.status === "CONVERTED") return false;
+      // NEW-06: If caller supplied a sessionId, only allow mutating an existing cart
+      // that matches that exact sessionId (preventing unauthenticated overwrite/hijack by email alone).
+      if (input.sessionId && input.sessionId.trim()) {
+        return c.sessionId === input.sessionId.trim();
+      }
+      return c.customerEmail.toLowerCase() === cleanEmail;
+    });
 
     if (existing) {
       existing.customerEmail = cleanEmail;

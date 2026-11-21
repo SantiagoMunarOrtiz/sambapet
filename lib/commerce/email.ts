@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import tls from "node:tls";
+import { getCustomerTokenSecret } from "./auth";
 import type { AbandonedCartItem, Order, RecoveryReminderStage } from "./types";
 
 export interface TransactionalEmailInput {
@@ -147,10 +148,7 @@ function escapeHtml(str: string): string {
  * Generates an HMAC-SHA256 unsubscribe token for an email address.
  */
 export function signUnsubscribeToken(email: string): string {
-  const secret =
-    process.env.JWT_SECRET ??
-    process.env.TRACKING_TOKEN_SECRET ??
-    "quavite-enterprise-secret-key-colombia-2026";
+  const secret = getCustomerTokenSecret();
   return crypto
     .createHmac("sha256", secret)
     .update(`unsubscribe:${email.trim().toLowerCase()}`)
@@ -172,10 +170,7 @@ export function verifyUnsubscribeToken(email: string, token: string): boolean {
  * Generates an HMAC-SHA256 cart recovery token.
  */
 export function signCartRecoveryToken(cartId: string, customerEmail: string): string {
-  const secret =
-    process.env.JWT_SECRET ??
-    process.env.TRACKING_TOKEN_SECRET ??
-    "quavite-enterprise-secret-key-colombia-2026";
+  const secret = getCustomerTokenSecret();
   const nonce = crypto.randomBytes(6).toString("hex");
   const sig = crypto
     .createHmac("sha256", secret)
@@ -195,10 +190,7 @@ export function verifyCartRecoveryTokenSignature(
   const [cartId, nonce, providedSig] = parts;
   if (cartId !== expectedCartId || !nonce || !providedSig) return false;
 
-  const secret =
-    process.env.JWT_SECRET ??
-    process.env.TRACKING_TOKEN_SECRET ??
-    "quavite-enterprise-secret-key-colombia-2026";
+  const secret = getCustomerTokenSecret();
   const expectedSig = crypto
     .createHmac("sha256", secret)
     .update(`recover:${cartId}:${customerEmail.trim().toLowerCase()}:${nonce}`)

@@ -708,6 +708,11 @@ function timingSafeHexEqual(a: string, b: string): boolean {
 
 /**
  * Verifies an incoming Wompi webhook signature using constant-time comparison.
+ * - Case 1 (Official Wompi Event): Requires `signature.properties` to include at minimum
+ *   `transaction.id`, `transaction.status`, and `transaction.amount_in_cents`, signed with `WOMPI_EVENTS_SECRET`.
+ * - Case 2 (Direct HMAC-SHA256 webhook): Verifies HMAC-SHA256 of the raw body using `WOMPI_EVENTS_SECRET`.
+ * - NEVER accepts `computeWompiIntegritySignature` (`WOMPI_INTEGRITY_SECRET`), because the integrity
+ *   signature is disclosed to the buyer's browser during checkout and does not cover `status` (SEC-01A).
  */
 export function verifyWompiWebhookSignature(input: {
   rawBody: string;
@@ -729,7 +734,24 @@ export function verifyWompiWebhookSignature(input: {
     const sigObj = payload.signature as { properties?: unknown; checksum?: unknown };
     const properties = Array.isArray(sigObj.properties)
       ? sigObj.properties.filter((p): p is string => typeof p === "string")
-      : ["transaction.id", "transaction.status", "transaction.amount_in_cents"];
+      : [];
+
+    const requiredSignedProperties = [
+      "transaction.id",
+      "transaction.status",
+      "transaction.amount_in_cents",
+    ];
+    const hasAllRequiredProperties = requiredSignedProperties.every((reqProp) =>
+      properties.includes(reqProp),
+    );
+    if (!hasAllRequiredProperties) {
+      return {
+        valid: false,
+        reason:
+          "Webhook Wompi rechazado (SEC-01B): signature.properties debe cubrir obligatoriamente transaction.id, transaction.status y transaction.amount_in_cents.",
+      };
+    }
+
     const providedChecksum =
       (input.headerChecksum?.trim() || (typeof sigObj.checksum === "string" ? sigObj.checksum : "")) ??
       "";
@@ -757,7 +779,7 @@ export function verifyWompiWebhookSignature(input: {
     return { valid: true };
   }
 
-  // Case 2: Direct webhook payload with explicit HMAC-SHA256 or Integrity Signature
+  // Case 2: Direct webhook payload signed with explicit HMAC-SHA256 over rawBody using WOMPI_EVENTS_SECRET
   const providedSig =
     input.headerChecksum?.trim() ||
     (typeof payload.signature === "string" ? payload.signature.trim() : "");
@@ -778,29 +800,19 @@ export function verifyWompiWebhookSignature(input: {
     return { valid: true };
   }
 
-  if (
-    typeof payload.idempotencyKey === "string" &&
-    typeof payload.amountInCents === "number"
-  ) {
-    const currency = typeof payload.currency === "string" ? payload.currency : "COP";
-    const expectedIntegrity = computeWompiIntegritySignature(
-      payload.idempotencyKey,
-      payload.amountInCents,
-      currency,
-    );
-    if (timingSafeHexEqual(providedSig, expectedIntegrity)) {
-      return { valid: true };
-    }
-  }
-
   return {
     valid: false,
-    reason: "Firma criptográfica de webhook Wompi inválida.",
+    reason:
+      "Firma criptográfica de webhook Wompi inválida (la firma pública de integridad de checkout no es válida para autenticar webhooks).",
   };
 }
 
 /**
- * Validates that the payment webhook parameters match the authoritative server-side order.
+ * Validates that the payment webhook/reconciliation parameters match the authoritative server-side order.
+ * - Requires a finite positive `amountInCents` matching the expected installment (`amountDueNowCop` for
+ *   unpaid `COD_SHIPPING_PREPAID` freight advances, or `order.total` for full payment).
+ * - A missing `amountInCents` (`null` or `undefined`) is rejected so incomplete confirmations remain pending.
+ * - Enforces environment (`PRODUCTION` vs `SANDBOX`) and merchant ID matching when configured.
  */
 export function validateAuthoritativeOrderPayment(input: {
   order: Order;
@@ -808,6 +820,7 @@ export function validateAuthoritativeOrderPayment(input: {
   currency?: string | null;
   reference?: string | null;
   merchantId?: string | null;
+  providerEnvironment?: "PRODUCTION" | "SANDBOX" | "prod" | "test" | null;
 }): { valid: boolean; error?: string } {
   const isShippingAdvanceOnly =
     input.order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
@@ -819,7 +832,6 @@ export function validateAuthoritativeOrderPayment(input: {
     ? (input.order.amountDueNowCop ?? input.order.shippingCost)
     : input.order.total;
   const expectedAmountInCents = Math.round(expectedCop * 100);
-  const fullOrderAmountInCents = Math.round(input.order.total * 100);
   const expectedCurrency = input.order.currencyCode || "COP";
 
   if (
@@ -834,14 +846,22 @@ export function validateAuthoritativeOrderPayment(input: {
   }
 
   if (
-    input.amountInCents !== undefined &&
-    input.amountInCents !== null &&
-    Math.round(input.amountInCents) !== expectedAmountInCents &&
-    Math.round(input.amountInCents) !== fullOrderAmountInCents
+    input.amountInCents === undefined ||
+    input.amountInCents === null ||
+    typeof input.amountInCents !== "number" ||
+    !Number.isFinite(input.amountInCents) ||
+    input.amountInCents <= 0
   ) {
     return {
       valid: false,
-      error: `Monto de transacción no coincide con el pedido: se esperaba ${expectedAmountInCents} centavos ($${expectedCop} COP) pero se recibió ${input.amountInCents} centavos.`,
+      error: `Confirmación de pago incompleta: falta el monto autoritativo de la transacción (se esperaba ${expectedAmountInCents} centavos = $${expectedCop} COP). El pago permanece pendiente de conciliación.`,
+    };
+  }
+
+  if (Math.round(input.amountInCents) !== expectedAmountInCents) {
+    return {
+      valid: false,
+      error: `Monto de transacción no coincide con la cuota esperada del pedido: se esperaba ${expectedAmountInCents} centavos ($${expectedCop} COP) pero se recibió ${input.amountInCents} centavos.`,
     };
   }
 
@@ -866,6 +886,21 @@ export function validateAuthoritativeOrderPayment(input: {
       valid: false,
       error: `La transacción pertenece a otro comercio Wompi (${input.merchantId} != ${expectedMerchantId}).`,
     };
+  }
+
+  if (input.providerEnvironment) {
+    const cfg = inspectWompiConfiguration();
+    const normalizedProviderEnv =
+      input.providerEnvironment === "prod" || input.providerEnvironment === "PRODUCTION"
+        ? "PRODUCTION"
+        : "SANDBOX";
+    if (cfg.environment === "PRODUCTION" && normalizedProviderEnv !== "PRODUCTION") {
+      return {
+        valid: false,
+        error:
+          "Violación de aislamiento de entorno: No se aceptan transacciones de prueba (SANDBOX/test) cuando la tienda opera en modo PRODUCCIÓN.",
+      };
+    }
   }
 
   return { valid: true };
@@ -972,7 +1007,10 @@ export async function createPaymentGatewaySession(
   }
 
   // Enforce explicit merchant authorization and real production keys when in PRODUCTION
-  if (order.paymentProvider === "WOMPI" && cfg.environment === "PRODUCTION") {
+  const isWompiGateway =
+    order.paymentProvider === "WOMPI" ||
+    (order.paymentProvider === "CASH_ON_DELIVERY" && isShippingAdvanceOnly);
+  if (isWompiGateway && cfg.environment === "PRODUCTION") {
     if (!cfg.livePaymentsAuthorized) {
       throw new Error(
         "Seguridad de Producción Wompi: Los cobros reales en pesos colombianos (COP) requieren autorización explícita del comercio (activa la autorización en Panel Administrativo -> Monitoreo Pagos Wompi o configura WOMPI_LIVE_PAYMENTS_AUTHORIZED=true).",
@@ -992,8 +1030,8 @@ export async function createPaymentGatewaySession(
     ? `${options.mobileDeepLinkBaseUrl.trim().replace(/\?$/, "")}?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`
     : undefined;
 
-  // 1. WOMPI BANCOLOMBIA OFFICIAL WEB CHECKOUT (PRODUCTION OR SANDBOX)
-  if (order.paymentProvider === "WOMPI") {
+  // 1. WOMPI BANCOLOMBIA OFFICIAL WEB CHECKOUT (PRODUCTION OR SANDBOX, including COD_SHIPPING_PREPAID freight advance)
+  if (isWompiGateway) {
     const wompiPubKey = (
       process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY ?? process.env.WOMPI_PUBLIC_KEY
     )?.trim();
@@ -1141,18 +1179,19 @@ export async function createPaymentGatewaySession(
   const gatewayParams = new URLSearchParams({
     orderId: order.id,
     orderNumber: order.orderNumber,
-    provider: order.paymentProvider,
+    provider: isWompiGateway ? "WOMPI" : order.paymentProvider,
     env: cfg.environment,
-    amount: String(order.total),
+    amount: String(payableCop),
     reference,
     sig: integritySignature,
     token: order.trackingToken,
   });
 
   return {
-    provider:
-      order.paymentProvider === "WOMPI" || order.paymentProvider === "MERCADO_PAGO"
-        ? order.paymentProvider
+    provider: isWompiGateway
+      ? "WOMPI"
+      : order.paymentProvider === "MERCADO_PAGO"
+        ? "MERCADO_PAGO"
         : "MANUAL_TRANSFER",
     mode: "INTERACTIVE_GATEWAY",
     environment: "SANDBOX",

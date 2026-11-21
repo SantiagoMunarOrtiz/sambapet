@@ -29,14 +29,14 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     id: "rev-01",
     productId: "prod-fil-001",
     productHandle: "quavite-chrome-pro",
-    productTitle: "Purificador de Grifo Quavite Chrome Pro (Geyser Euro)",
+    productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     variantTitle: "Pack Familiar (Filtro + 3 Cartuchos)",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
     rating: 5,
     title: "¡El cambio en el sabor del agua y del café de la mañana es impresionante!",
     comment:
-      "En nuestro edificio el agua salía con un olor a cloro muy marcado y comprábamos 3 botellones por semana. Instalamos el Quavite Chrome Pro en literalmente dos minutos sin llamar a ningún plomero. El agua sale cristalina, fresca, con un caudal excelente y la grifería se ve de revista. Ya cumplimos 4 meses sin cargar un solo garrafón.",
+      "En nuestro edificio el agua salía con un olor a cloro muy marcado y comprábamos 3 botellones por semana. Instalamos el purificador de grifo VIDECOL en literalmente dos minutos sin llamar a ningún plomero. El agua sale cristalina, fresca, con un caudal excelente y la grifería se ve de revista. Ya cumplimos 4 meses sin cargar un solo garrafón.",
     customerDisplayName: "Camila Restrepo",
     customerEmail: "camila.restrepo@cliente.co",
     city: "Medellín, Colombia",
@@ -45,7 +45,7 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     verifiedPurchase: false,
     status: "PUBLISHED",
     photoUrl: "/images/resenas/foto1-resena.jpeg",
-    photoCaption: "Kit completo Quavite Geyser Euro recién recibido en casa con válvula y adaptadores",
+    photoCaption: "Kit completo VIDECOL Geyser Euro recién recibido en casa con válvula y adaptadores",
     helpfulCount: 42,
     createdAt: "2026-11-18T14:20:00.000Z",
     updatedAt: "2026-11-18T14:20:00.000Z",
@@ -54,7 +54,7 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     id: "rev-02",
     productId: "prod-fil-001",
     productHandle: "quavite-chrome-pro",
-    productTitle: "Purificador de Grifo Quavite Chrome Pro (Geyser Euro)",
+    productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     variantTitle: "Kit Individual (Filtro + Cartucho Aragon)",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
@@ -79,7 +79,7 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     id: "rev-03",
     productId: "prod-fil-002",
     productHandle: "quavite-titanium-matte",
-    productTitle: "Purificador Quavite Titanium Matte (Edición Cocina Arquitectónica)",
+    productTitle: "Purificador de Grifo VIDECOL Edición Titanio Mate",
     variantTitle: "Edición Titanio Mate",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
@@ -129,7 +129,7 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     id: "rev-05",
     productId: "prod-fil-002",
     productHandle: "quavite-titanium-matte",
-    productTitle: "Purificador Quavite Titanium Matte (Edición Cocina Arquitectónica)",
+    productTitle: "Purificador de Grifo VIDECOL Edición Titanio Mate",
     variantTitle: "Pack Titanio + 2 Recambios Aragon",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
@@ -179,7 +179,7 @@ export const RESTORED_PUBLISHED_REVIEWS: CustomerReview[] = [
     id: "rev-07",
     productId: "prod-fil-001",
     productHandle: "quavite-chrome-pro",
-    productTitle: "Purificador de Grifo Quavite Chrome Pro (Geyser Euro)",
+    productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     variantTitle: "Pack Familiar (Filtro + 3 Cartuchos)",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
@@ -363,6 +363,16 @@ export const DEFAULT_STAFF_ACCOUNTS: StaffAccount[] = [
 export interface CommerceDatabaseState {
   sequences: Record<string, number>;
   processedIdempotencyKeys: string[];
+  revokedSessionIds?: string[];
+  usedReviewInvitationTokens?: string[];
+  reviewInvitationsSentCount?: number;
+  outboxEvents?: Array<{
+    id: string;
+    event: string;
+    data: unknown;
+    createdAt: string;
+  }>;
+  activeAdminSessionToken?: string | null;
   wompiRuntimeAuth?: WompiRuntimeAuthorizationState;
   staffAccounts?: StaffAccount[];
   warehouses: Warehouse[];
@@ -396,7 +406,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
     {
       id: "wh-bog-01",
       code: "BOG-01",
-      name: "Centro de Distribución Principal Quavite (Bogotá)",
+      name: "Centro de Distribución Principal VIDECOL (Bogotá)",
       address: "Bogotá D.C.",
       city: "Bogotá D.C.",
       department: "Cundinamarca",
@@ -464,15 +474,15 @@ export function createInitialSeedState(): CommerceDatabaseState {
       id: "prod-fil-001",
       reference: "FIL-001",
       handle: "quavite-chrome-pro",
-      title: "Purificador de Grifo Quavite Chrome Pro (Tecnología Geyser Euro)",
+      title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
       description:
-        "Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar). Incorpora el cartucho patentado Aragon que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible (efecto cuasi-ablandador). Capacidad de 3.000 litros por cartucho.",
+        "Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro, carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado Aragon de 5 etapas que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), óxido, pesticidas, bacterias y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (150 botellones de 20 L) e instalación en 2 minutos sin plomería.",
       descriptionHtml:
-        "<p>Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar). Incorpora el cartucho patentado <strong>Aragon</strong> que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho.</p>",
-      seoTitle: "Purificador de Grifo Quavite Chrome Pro · Agua Pura en Casa",
+        "<p><strong>Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro</strong> comercializado en Colombia por <strong>VIDECOL</strong>, con carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado <strong>Aragon de 5 etapas</strong> que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), óxido, pesticidas, bacterias y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (equivalente a 150 botellones de 20 L) e instalación en 2 minutos sin herramientas ni plomería.</p>",
+      seoTitle: "Purificador de Grifo VIDECOL · Tecnología Geyser Euro Agua Pura en Casa",
       seoDescription:
-        "Purificador de agua para grifo en acero cromado con cartucho Geyser Aragon de 5 etapas. Instalación en 3 minutos sin plomería.",
-      brand: "VIDECOL · Quavite",
+        "Purificador de agua para grifo en aleación cromada con cartucho original Geyser Aragon de 5 etapas. Instalación en 3 minutos sin plomería.",
+      brand: "VIDECOL",
       businessLine: "WATER_FILTERS",
       category: "Sistemas de Grifo",
       subcategory: "Cromo Quirúrgico",
@@ -496,18 +506,18 @@ export function createInitialSeedState(): CommerceDatabaseState {
       taxRatePercent: 19,
       trackInventory: true,
       allowBackorder: false,
-      tags: ["purificador", "aragon", "agua-pura", "filtro-grifo", "cromo"],
+      tags: ["purificador", "aragon", "agua-pura", "filtro-grifo", "cromo", "videcol", "geyser"],
       collections: ["faucet-systems", "family-packs"],
       images: [
         {
           url: "/images/products/quavite-chrome-1.webp",
-          altText: "Purificador de grifo Quavite Chrome Pro instalado en grifería cromada de alta precisión",
+          altText: "Purificador de grifo VIDECOL tecnología Geyser Euro instalado en grifería cromada de alta precisión",
           width: 860,
           height: 1075,
         },
         {
           url: "/images/products/quavite-chrome-2.webp",
-          altText: "Vista frontal del cuerpo cromado y válvula selectora de flujo dual Quavite Chrome Pro",
+          altText: "Vista frontal del cuerpo cromado y válvula selectora de flujo dual del purificador de grifo VIDECOL",
           width: 860,
           height: 1075,
         },
@@ -571,7 +581,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           bundleVariantId: "var-fil-001-fam",
           componentVariantId: "var-fil-001-ind",
           componentSku: "FIL-001-IND",
-          componentTitle: "Purificador Chrome Pro (Unidad Base + 1 Cartucho)",
+          componentTitle: "Purificador de Grifo VIDECOL (Unidad Base + 1 Cartucho)",
           quantityRequired: 1,
         },
         {
@@ -590,9 +600,12 @@ export function createInitialSeedState(): CommerceDatabaseState {
         "Se instala en menos de 3 minutos directamente en la boquilla de tu grifo (incluye adaptadores universales para rosca interna y externa M22/M24). Gira la palanca ergonómica a 90° para activar el flujo laminar purificado de 2 L/min.",
       capacityInfo:
         "Capacidad certificada: 3.000 litros por cartucho (equivalente a 150 botellones de 20L). Presión operativa probada hasta 7 atmósferas con sistema Anti-Descarga y Auto-Indicación de recambio.",
-      warrantyInfo: "Garantía directa Quavite Colombia de 2 años sobre carcasa y válvula desviadora.",
+      warrantyInfo: "Garantía directa VIDECOL Colombia de 2 años sobre carcasa y válvula desviadora.",
       compatibility: ["Grifos estándar rosca interna 24mm", "Grifos rosca externa 22mm", "Cartucho CAR-001-UNI"],
-      documentationUrls: ["/docs/manual-quavite-chrome-pro.pdf"],
+      documentationUrls: ["/docs/manual-videcol-geyser-euro.pdf"],
+      mercadoLibreUrl:
+        "https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/up/MCOU2436395688?matt_tool=15401541&pdp_filters=item_id%3AMCO849526856&ua=V6QZK-v7-h5Adjl5Owzb4rYBn0pYyL679t0T7nOpLBJA7GY#origin=share&sid=share&wid=MCO849526856",
+      mercadoLibreEnabled: true,
       createdAt: now,
       updatedAt: now,
     },
@@ -600,15 +613,15 @@ export function createInitialSeedState(): CommerceDatabaseState {
       id: "prod-fil-002",
       reference: "FIL-002",
       handle: "quavite-titanium-matte",
-      title: "Purificador Quavite Titanium Matte (Edición Cocina Arquitectónica)",
+      title: "Purificador de Grifo VIDECOL Edición Titanio Mate",
       description:
         "Acabado anodizado en titanio satinado antihuellas con selector rotativo de precisión (Original / Filtered). Diseñado para griferías modernas en negro mate, acero cepillado o gunmetal. Incluye kit universal de adaptadores de rosca interna y externa para instalación en menos de 3 minutos sin herramientas ni plomería.",
       descriptionHtml:
         "<p>Acabado anodizado en titanio satinado antihuellas con selector rotativo de precisión (Original / Filtered). Diseñado para griferías modernas en negro mate, acero cepillado o gunmetal. Incluye kit universal de adaptadores de rosca interna y externa para instalación en menos de 3 minutos sin herramientas ni plomería.</p>",
-      seoTitle: "Purificador Quavite Titanium Matte · Edición Arquitectónica",
+      seoTitle: "Purificador de Grifo VIDECOL Edición Titanio Mate · Cocina Arquitectónica",
       seoDescription:
         "Purificador de agua para grifo en acabado titanio mate antihuellas con filtración multietapa Aragon de 3.000 litros.",
-      brand: "VIDECOL · Quavite",
+      brand: "VIDECOL",
       businessLine: "WATER_FILTERS",
       category: "Sistemas de Grifo",
       subcategory: "Edición Arquitectónica",
@@ -632,18 +645,18 @@ export function createInitialSeedState(): CommerceDatabaseState {
       taxRatePercent: 19,
       trackInventory: true,
       allowBackorder: false,
-      tags: ["purificador", "aragon", "titanio", "filtro-grifo", "arquitectonico"],
+      tags: ["purificador", "aragon", "titanio", "filtro-grifo", "arquitectonico", "videcol"],
       collections: ["faucet-systems", "family-packs"],
       images: [
         {
           url: "/images/products/quavite-titanium-1.webp",
-          altText: "Purificador Quavite Titanium Matte instalado en cocina moderna con selector Original y Filtered",
+          altText: "Purificador de grifo VIDECOL Edición Titanio Mate instalado en cocina moderna con selector Original y Filtered",
           width: 860,
           height: 1075,
         },
         {
           url: "/images/products/quavite-titanium-2.webp",
-          altText: "Detalle del acabado en titanio satinado antihuellas y anillo cromado de Quavite Titanium Matte",
+          altText: "Detalle del acabado en titanio satinado antihuellas y anillo cromado del purificador VIDECOL",
           width: 860,
           height: 1075,
         },
@@ -720,10 +733,10 @@ export function createInitialSeedState(): CommerceDatabaseState {
       technicalSpecs:
         "Cuerpo en polímero técnico anodizado tono titanio mate antihuellas, anillo de acople en acero cromado y cartucho interno multietapa Aragon con carbón activado de coco.",
       installationGuide:
-        "Desenrosca el aireador actual de tu grifo, coloca el adaptador universal Quavite incluido y acopla el purificador con un giro manual firme. Alterna al instante entre modo Original (lavado) y Filtered (bebida y cocción).",
+        "Desenrosca el aireador actual de tu grifo, coloca el adaptador universal VIDECOL incluido y acopla el purificador con un giro manual firme. Alterna al instante entre modo Original (lavado) y Filtered (bebida y cocción).",
       capacityInfo:
         "Caudal nominal de 2,0 litros por minuto. Elimina el 99.9% de cloro, sedimentos, óxido de tuberías y compuestos orgánicos volátiles conservando el magnesio y calcio natural del agua.",
-      warrantyInfo: "Garantía directa Quavite Colombia de 2 años.",
+      warrantyInfo: "Garantía directa VIDECOL Colombia de 2 años.",
       compatibility: ["Grifos de cocina monomando", "Cartucho CAR-001-UNI"],
       documentationUrls: ["/docs/manual-quavite-titanium.pdf"],
       createdAt: now,
@@ -738,10 +751,10 @@ export function createInitialSeedState(): CommerceDatabaseState {
         "Núcleo microporoso patentado de intercambio iónico + bloque de carbón activado de cáscara de coco e iones de plata bacteriostáticos. Estructura laberíntica con efecto Anti-Descarga y Auto-Indicación de cambio (reduce el caudal automáticamente al cumplir 3.000 litros, equivalente a 150 botellones de 20L).",
       descriptionHtml:
         "<p>Núcleo microporoso patentado de intercambio iónico + bloque de carbón activado de cáscara de coco e iones de plata bacteriostáticos. Estructura laberíntica con efecto <strong>Anti-Descarga</strong> y <strong>Auto-Indicación</strong> de cambio (reduce el caudal automáticamente al cumplir 3.000 litros, equivalente a 150 botellones de 20L).</p>",
-      seoTitle: "Cartucho de Recambio Original Aragon 5 Etapas · Quavite",
+      seoTitle: "Cartucho de Recambio Original Aragon 5 Etapas · VIDECOL",
       seoDescription:
-        "Cartucho de repuesto original Quavite Aragon con capacidad para 3.000 litros de agua purificada.",
-      brand: "VIDECOL · Quavite",
+        "Cartucho de repuesto original Geyser Aragon distribuido por VIDECOL con capacidad para 3.000 litros de agua purificada.",
+      brand: "VIDECOL · Geyser",
       businessLine: "WATER_FILTERS",
       category: "Cartuchos y Recambios",
       subcategory: "Núcleos Aragon",
@@ -770,7 +783,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
       images: [
         {
           url: "/images/products/aragon-cartridge-1.webp",
-          altText: "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa Quavite",
+          altText: "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa VIDECOL",
           width: 860,
           height: 1075,
         },
@@ -844,11 +857,11 @@ export function createInitialSeedState(): CommerceDatabaseState {
       technicalSpecs:
         "Resina microporosa patentada Aragon (filtración mecánica > 0.5 micras + intercambio iónico), carbón activado de coco de alta densidad y plata activa bacteriostática (Ag+).",
       installationGuide:
-        "Para reemplazar el cartucho, desenrosca la cámara cilíndrica del purificador Quavite, retira el núcleo agotado e inserta el nuevo cartucho Aragon verificando la posición de los empaques O-ring. Deja correr el agua 2 minutos antes del primer consumo.",
+        "Para reemplazar el cartucho, desenrosca la cámara cilíndrica del purificador VIDECOL, retira el núcleo agotado e inserta el nuevo cartucho Aragon verificando la posición de los empaques O-ring. Deja correr el agua 2 minutos antes del primer consumo.",
       capacityInfo:
-        "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con todos los sistemas de grifo Quavite Chrome Pro y Quavite Titanium Matte.",
+        "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con todos los sistemas de grifo VIDECOL (Geyser Euro y Edición Titanio Mate).",
       warrantyInfo: "Garantía de sellado hermético e integridad microbiológica por 6 meses.",
-      compatibility: ["Quavite Chrome Pro (FIL-001)", "Quavite Titanium Matte (FIL-002)"],
+      compatibility: ["Purificador de Grifo VIDECOL (FIL-001)", "Purificador de Grifo VIDECOL Edición Titanio Mate (FIL-002)"],
       documentationUrls: [],
       createdAt: now,
       updatedAt: now,
@@ -859,9 +872,9 @@ export function createInitialSeedState(): CommerceDatabaseState {
       handle: "vasos-ecologicos-compostables-bagazo-12oz",
       title: "Vasos Ecológicos Compostables en Fibra de Bagazo (12 oz)",
       description:
-        "Vasos térmicos 100% biodegradables y compostables fabricados a partir de fibra natural de bagazo de caña de azúcar con recubrimiento vegetal PLA. Resistentes a bebidas calientes (café, aromáticas) y frías sin alterar el sabor ni liberar microplásticos.",
+        "Vasos térmicos 100% biodegradables y compostables de 12 oz (355 ml) fabricados a partir de fibra virgen de bagazo de caña de azúcar con recubrimiento interno vegetal PLA libre de petróleo y PFAS. Diseñados con paredes de alta densidad que aíslan el calor sin ablandarse ni deformarse, ideales para café caliente, aromáticas, chocolate, jugos naturales y bebidas frías en hogares, oficinas, cafeterías y eventos.",
       descriptionHtml:
-        "<p>Vasos térmicos <strong>100% biodegradables y compostables</strong> fabricados a partir de fibra natural de bagazo de caña de azúcar con recubrimiento vegetal PLA. Resistentes a bebidas calientes y frías sin liberar microplásticos.</p>",
+        "<p>Vasos térmicos <strong>100% biodegradables y compostables de 12 oz (355 ml)</strong> fabricados a partir de fibra virgen de bagazo de caña de azúcar con recubrimiento interno vegetal PLA libre de petróleo y PFAS. Diseñados con paredes de alta densidad que aíslan el calor sin ablandarse ni deformarse, ideales para café caliente, aromáticas, chocolate, jugos naturales y bebidas frías en hogares, oficinas, cafeterías y eventos.</p>",
       seoTitle: "Vasos Ecológicos Compostables en Bagazo de Caña 12 oz · VIDECOL",
       seoDescription:
         "Vasos biodegradables y compostables de 12 oz en fibra de caña de azúcar para hogares, cafeterías y oficinas.",
@@ -977,9 +990,9 @@ export function createInitialSeedState(): CommerceDatabaseState {
       handle: "contenedores-portacomidas-bagazo-cana-3-divisiones",
       title: "Contenedores y Platos Biodegradables en Bagazo de Caña (3 Divisiones)",
       description:
-        "Contenedor térmico tipo almeja con 3 compartimentos fabricado 100% en fibra de bagazo de caña de azúcar. Apto para microondas, resistente a grasas y salsas calientes, ideal para restaurantes, casinos corporativos y alimentación saludable.",
+        "Contenedor portacomidas térmico tipo almeja (23 x 23 cm) con 3 compartimentos independientes fabricado 100% en pulpa moldeada de bagazo de caña de azúcar. Cuenta con cierre hermético de doble pestaña, resistencia a grasas, aceites y salsas calientes hasta 120 °C, apto para horno microondas y refrigeración. Sustituto ecológico definitivo del icopor (Ley 2232 de Colombia) para restaurantes, domicilios, casinos y catering.",
       descriptionHtml:
-        "<p>Contenedor térmico tipo almeja con 3 compartimentos fabricado <strong>100% en fibra de bagazo de caña de azúcar</strong>. Apto para microondas, resistente a grasas y salsas calientes.</p>",
+        "<p>Contenedor portacomidas térmico tipo almeja (23 x 23 cm) con 3 compartimentos independientes fabricado <strong>100% en pulpa moldeada de bagazo de caña de azúcar</strong>. Cuenta con cierre hermético de doble pestaña, resistencia a grasas, aceites y salsas calientes hasta 120 °C, apto para horno microondas y refrigeración. Sustituto ecológico definitivo del icopor (Ley 2232 de Colombia) para restaurantes, domicilios, casinos y catering.</p>",
       seoTitle: "Contenedores Biodegradables en Bagazo de Caña · VIDECOL",
       seoDescription:
         "Portacomidas y platos compostables en bagazo de caña libres de icopor y plástico.",
@@ -1094,9 +1107,9 @@ export function createInitialSeedState(): CommerceDatabaseState {
       handle: "cubiertos-ecologicos-compostables-cpla-kit",
       title: "Cubiertos Ecológicos Compostables en CPLA Vegetal (Paquete x 50 Kits)",
       description:
-        "Kits individuales de cubiertos firmes y ergonómicos elaborados en bioplástico vegetal CPLA (almidón de maíz cristalizado) con servilleta ecológica natural. Alta resistencia mecánica y térmica hasta 85 °C sin astillarse.",
+        "Kits individuales de cubiertos ecológicos de alta firmeza (tenedor + cuchillo + cuchara + servilleta natural) elaborados en biopolímero vegetal CPLA (almidón de maíz cristalizado libre de BPA y petróleo), empacados higiénicamente en sobre de papel kraft biodegradable. Soportan carnes, alimentos densos y temperaturas hasta 85 °C sin doblarse ni astillarse.",
       descriptionHtml:
-        "<p>Kits individuales de cubiertos firmes y ergonómicos elaborados en <strong>bioplástico vegetal CPLA</strong> (almidón de maíz cristalizado) con servilleta ecológica natural.</p>",
+        "<p>Kits individuales de cubiertos ecológicos de alta firmeza (tenedor + cuchillo + cuchara + servilleta natural) elaborados en <strong>biopolímero vegetal CPLA</strong> (almidón de maíz cristalizado libre de BPA y petróleo), empacados higiénicamente en sobre de papel kraft biodegradable. Soportan carnes, alimentos densos y temperaturas hasta 85 °C sin doblarse ni astillarse.</p>",
       seoTitle: "Cubiertos Ecológicos Compostables en CPLA · VIDECOL",
       seoDescription:
         "Kits de cubiertos biodegradables y compostables en almidón de maíz CPLA para restaurantes y eventos.",
@@ -1179,9 +1192,9 @@ export function createInitialSeedState(): CommerceDatabaseState {
       handle: "bolsas-biodegradables-compostables-fecula-maiz",
       title: "Bolsas Biodegradables y Compostables en Fécula de Maíz (Rollo x 100)",
       description:
-        "Bolsas ecológicas resistentes fabricadas con biopolímero de fécula de maíz y aceites vegetales. Se reintegran a la naturaleza mediante compostaje en 180 días sin dejar residuos tóxicos ni microplásticos.",
+        "Rollo por 100 bolsas ecológicas de alta resistencia (30 x 40 cm, capacidad hasta 5 kg) fabricadas a partir de biopolímero vegetal de fécula de maíz y aceites vegetales con tintas ecológicas a base de agua. Certificadas bajo norma internacional ASTM D6400 y Ley 2232 de Colombia: se reintegran a la tierra en compostaje en 180 días sin generar microplásticos ni residuos tóxicos.",
       descriptionHtml:
-        "<p>Bolsas ecológicas resistentes fabricadas con <strong>biopolímero de fécula de maíz</strong> y aceites vegetales. Se reintegran a la naturaleza en 180 días sin microplásticos.</p>",
+        "<p>Rollo por 100 bolsas ecológicas de alta resistencia (30 x 40 cm, capacidad hasta 5 kg) fabricadas a partir de <strong>biopolímero vegetal de fécula de maíz</strong> y aceites vegetales con tintas ecológicas a base de agua. Certificadas bajo norma internacional ASTM D6400 y Ley 2232 de Colombia: se reintegran a la tierra en compostaje en 180 días sin generar microplásticos ni residuos tóxicos.</p>",
       seoTitle: "Bolsas Biodegradables y Compostables de Maíz · VIDECOL",
       seoDescription:
         "Rollo de 100 bolsas compostables en fécula de maíz certificadas para comercio, hogar y residuos orgánicos.",
@@ -1588,8 +1601,8 @@ export function createInitialSeedState(): CommerceDatabaseState {
     {
       id: "disc-1",
       code: "AGUAPURA10",
-      title: "10% de Descuento Bienvenida Quavite",
-      description: "10% de descuento en sistemas de purificación de grifo Quavite.",
+      title: "10% de Descuento Bienvenida VIDECOL",
+      description: "10% de descuento en sistemas de purificación de grifo VIDECOL.",
       type: "PERCENTAGE",
       value: 10,
       minPurchaseAmountCop: 150000,

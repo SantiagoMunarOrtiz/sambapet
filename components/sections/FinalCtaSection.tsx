@@ -82,7 +82,7 @@ export function FinalCtaSection() {
             <div className="relative h-full min-h-[260px] w-full sm:min-h-[320px] lg:col-span-6 lg:min-h-[420px]">
               <Image
                 src="/images/sequence-poster.webp"
-                alt="Purificador de agua Quavite Chrome Pro instalado en grifo de cocina con acabado espejo"
+                alt="Purificador de agua VIDECOL instalado en grifo de cocina con acabado espejo"
                 fill
                 loading="lazy"
                 decoding="async"

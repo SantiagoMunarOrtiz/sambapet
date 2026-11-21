@@ -3,7 +3,17 @@ import {
   computeAbandonedCartAnalytics,
   markAbandonedCartConvertedInTx,
 } from "./abandoned-carts";
-import { signTrackingToken, verifyTrackingToken } from "./auth";
+import {
+  assertWarehouseScope,
+  CANONICAL_OWNER_ID,
+  hasPermission,
+  isOwnerRole,
+  signGuestReviewInvitationToken,
+  signTrackingToken,
+  verifyGuestReviewInvitationToken,
+  verifyTrackingToken,
+  type AdminSession,
+} from "./auth";
 import { COLOMBIAN_CARRIERS, normalizeCarrierStatus } from "./carriers";
 import { commerceDb, nextCatalogRef, nextSequenceRef } from "./db";
 import {
@@ -223,7 +233,10 @@ export function mapEnterpriseProductToStorefrontProduct(
   const primaryAvailableStock = mappedVariants[0]?.availableQuantity ?? 0;
 
   const publishedProductReviews = (db.reviews ?? []).filter(
-    (r) => r.status === "PUBLISHED" && (r.productId === ep.id || r.productHandle === ep.handle),
+    (r) =>
+      !r.isTestData &&
+      r.status === "PUBLISHED" &&
+      (r.productId === ep.id || r.productHandle === ep.handle),
   );
   const reviewCount = publishedProductReviews.length;
   const reviewRating =
@@ -235,6 +248,11 @@ export function mapEnterpriseProductToStorefrontProduct(
         )
       : 0;
   const verifiedReviewCount = publishedProductReviews.filter((r) => r.verifiedPurchase).length;
+
+  const isEcological = (ep.businessLine ?? "WATER_FILTERS") === "ECOLOGICAL_PRODUCTS";
+  const hasVerifiedSupplier = Boolean(
+    ep.supplierId && db.suppliers.some((s) => s.id === ep.supplierId && s.status === "ACTIVE"),
+  );
 
   return {
     id: ep.id,
@@ -251,7 +269,7 @@ export function mapEnterpriseProductToStorefrontProduct(
     availableForSale: mappedVariants.some((v) => v.availableForSale),
     totalAvailableStock: primaryAvailableStock,
     cardConfig: ep.cardConfig ?? {
-      backgroundColor: ep.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
+      backgroundColor: isEcological ? "#ECFDF5" : "#F4F8FB",
       imageScale: 1,
       imagePositionX: 50,
       imagePositionY: 50,
@@ -262,6 +280,21 @@ export function mapEnterpriseProductToStorefrontProduct(
       rating: reviewRating,
       count: reviewCount,
       verifiedCount: verifiedReviewCount,
+    },
+    mercadoLibreUrl: ep.mercadoLibreUrl ?? null,
+    mercadoLibreEnabled: ep.mercadoLibreEnabled ?? Boolean(ep.mercadoLibreUrl),
+    authenticityInfo: {
+      manufacturerName: isEcological
+        ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+        : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
+      distributorName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+      referenceCode: ep.manufacturerReference ?? ep.reference,
+      hasVerifiedSupplier: hasVerifiedSupplier || Boolean(ep.reference),
+      certificationStandard: ep.sustainability?.certificationStandard ?? null,
+      technicalDocSummary:
+        ep.technicalSpecs ??
+        "Especificaciones técnicas verificadas en ficha de producto oficial.",
+      compatibilityList: ep.compatibility ?? [],
     },
     featuredImage: ep.images[0] ?? null,
     images: ep.images,
@@ -399,13 +432,27 @@ export async function adjustInventoryStock(input: {
     | "MOVE_TO_QC"
     | "RELEASE_FROM_QC"
     | "SET_SAFETY_STOCK"
-    | "CYCLE_COUNT";
+    | "CYCLE_COUNT"
+    | "RETURN_RESTOCK"
+    | "RETURN_DAMAGED";
   quantity: number;
   reason: string;
+  relatedDocumentRef?: string | null;
   actorEmail?: string;
+  actorRole?: UserRole;
+  assignedWarehouseId?: string | null;
 }) {
   if (!input.reason || input.reason.trim().length < 3) {
     throw new Error("El motivo del ajuste manual de inventario es obligatorio.");
+  }
+  if (input.assignedWarehouseId !== undefined) {
+    assertWarehouseScope(
+      {
+        role: input.actorRole ?? "INVENTORY_MANAGER",
+        assignedWarehouseId: input.assignedWarehouseId,
+      },
+      input.warehouseId,
+    );
   }
   return commerceDb.withTransaction((db, outbox) => {
     const level = db.inventoryLevels.find(
@@ -494,6 +541,24 @@ export async function adjustInventoryStock(input: {
         category = "SAFETY_STOCK_ALLOCATION";
         break;
       }
+
+      case "RETURN_RESTOCK":
+        if (input.quantity <= 0) {
+          throw new Error("La cantidad devuelta debe ser mayor a 0.");
+        }
+        level.available += input.quantity;
+        delta = input.quantity;
+        category = "RETURN_RESTOCK";
+        break;
+
+      case "RETURN_DAMAGED":
+        if (input.quantity <= 0) {
+          throw new Error("La cantidad devuelta averiada debe ser mayor a 0.");
+        }
+        level.damaged += input.quantity;
+        delta = 0;
+        category = "RETURN_DAMAGED";
+        break;
     }
 
     recomputeAndValidateInventoryLevel(level, allowBackorder);
@@ -510,6 +575,7 @@ export async function adjustInventoryStock(input: {
       quantityDelta: delta,
       category,
       reason: input.reason || "Ajuste operativo de inventario",
+      relatedDocumentRef: input.relatedDocumentRef?.trim() || null,
       userResponsible: input.actorEmail ?? "admin@quavite.co",
     });
 
@@ -970,6 +1036,16 @@ export function sanitizeStorefrontHtml(rawHtml: string): string {
     .replace(/(?:javascript|vbscript|data:text\/html)\s*:/gi, "blocked:");
 }
 
+/**
+ * Neutralizes spreadsheet formula injection (CSV Injection — SEC-06C) by prefixing
+ * an apostrophe (`'`) whenever a cell value starts with `=`, `+`, `-`, `@`, `\t`, or `\r`.
+ */
+export function sanitizeCsvCell(value: string | number | null | undefined): string {
+  const raw = String(value ?? "");
+  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${formulaSafe.replace(/"/g, '""')}"`;
+}
+
 export function validateSafeImageUrlOrDataUri(rawUrl?: string | null): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
@@ -990,6 +1066,43 @@ export function validateSafeImageUrlOrDataUri(rawUrl?: string | null): string | 
     return trimmed;
   }
   throw new Error("Ruta de imagen inválida. Usa una ruta local (/images/...) o URL HTTPS.");
+}
+
+/**
+ * Validates that an optional external Mercado Libre URL uses HTTPS and points exclusively
+ * to an official Mercado Libre domain (`mercadolibre.com.co` / `mercadolibre.com`),
+ * preventing malicious open redirects or javascript: URI injection.
+ */
+export function validateSafeMercadoLibreUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 1024) {
+    throw new Error("La URL de Mercado Libre excede la longitud máxima permitida.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Formato de URL de Mercado Libre inválido.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("La URL de Mercado Libre debe utilizar HTTPS seguro (https://).");
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isOfficialMlHost =
+    host === "mercadolibre.com.co" ||
+    host === "www.mercadolibre.com.co" ||
+    host === "articulo.mercadolibre.com.co" ||
+    host === "producto.mercadolibre.com.co" ||
+    host === "mercadolibre.com" ||
+    host === "www.mercadolibre.com";
+  if (!isOfficialMlHost) {
+    throw new Error(
+      `Dominio no permitido (${host}): solo se aceptan enlaces oficiales de mercadolibre.com.co.`,
+    );
+  }
+  return parsed.toString();
 }
 
 /**
@@ -1033,6 +1146,8 @@ export async function createCatalogProduct(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
   actorEmail?: string;
 }) {
   return commerceDb.withTransaction((db, outbox) => {
@@ -1251,6 +1366,9 @@ export async function createCatalogProduct(input: {
       warrantyInfo: "Garantía oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
       compatibility: ["Catálogo Oficial VIDECOL"],
       documentationUrls: [],
+      mercadoLibreUrl: validateSafeMercadoLibreUrl(input.mercadoLibreUrl),
+      mercadoLibreEnabled:
+        input.mercadoLibreEnabled ?? Boolean(input.mercadoLibreUrl?.trim()),
       createdAt: now,
       updatedAt: now,
     };
@@ -1519,6 +1637,9 @@ export async function createCheckoutOrder(input: {
     const orderId = `ord-${crypto.randomUUID().slice(0, 8)}`;
     const allocations: Order["allocations"] = [];
     const isCashOnDelivery = input.paymentProvider === "CASH_ON_DELIVERY";
+    const isFullCodImmediateCommit =
+      isCashOnDelivery &&
+      (input.codPaymentMode ?? "COD_FULL_ON_DELIVERY") === "COD_FULL_ON_DELIVERY";
 
     for (const req of requiredComponentsByVariant.values()) {
       let remainingToAllocate = req.quantity;
@@ -1535,9 +1656,10 @@ export async function createCheckoutOrder(input: {
         const prevAvail = level.available;
 
         level.available -= take;
-        if (isCashOnDelivery) {
-          // Contra Entrega orders commit stock immediately for warehouse packing/dispatch
+        if (isFullCodImmediateCommit) {
+          // Full Contra Entrega orders commit stock immediately for warehouse packing/dispatch
           // so the reservation never expires before carrier delivery.
+          // Freight-prepaid COD orders (COD_SHIPPING_PREPAID) reserve stock for 30m until the freight advance is paid.
           level.committed += take;
         } else {
           level.reserved += take;
@@ -1553,7 +1675,7 @@ export async function createCheckoutOrder(input: {
           sku: req.sku,
           warehouseId: wh.id,
           quantity: take,
-          status: isCashOnDelivery ? "COMMITTED" : "RESERVED",
+          status: isFullCodImmediateCommit ? "COMMITTED" : "RESERVED",
         });
 
         db.reservations.push({
@@ -1564,9 +1686,9 @@ export async function createCheckoutOrder(input: {
           sku: req.sku,
           warehouseId: wh.id,
           quantity: take,
-          status: isCashOnDelivery ? "COMMITTED" : "ACTIVE",
+          status: isFullCodImmediateCommit ? "COMMITTED" : "ACTIVE",
           expiresAt: new Date(
-            Date.now() + (isCashOnDelivery ? 14 * 24 * 60 : 30) * 60 * 1000,
+            Date.now() + (isFullCodImmediateCommit ? 14 * 24 * 60 : 30) * 60 * 1000,
           ).toISOString(),
           createdAt: new Date().toISOString(),
         });
@@ -1581,8 +1703,8 @@ export async function createCheckoutOrder(input: {
           previousAvailable: prevAvail,
           newAvailable: level.available,
           quantityDelta: -take,
-          category: isCashOnDelivery ? "SALE_COMMIT" : "SALE_RESERVATION",
-          reason: isCashOnDelivery
+          category: isFullCodImmediateCommit ? "SALE_COMMIT" : "SALE_RESERVATION",
+          reason: isFullCodImmediateCommit
             ? `Stock comprometido para despacho Contra Entrega del pedido ${orderNumber}`
             : `Reserva transaccional en checkout para pedido ${orderNumber}`,
           relatedDocumentId: orderId,
@@ -1996,6 +2118,9 @@ export async function createCheckoutOrder(input: {
         orderId: order.id,
         idempotencyKey: input.idempotencyKey ?? paymentTransactionRef,
         externalProviderRef: `AUTH-${Date.now()}`,
+        amountInCents,
+        currency: "COP",
+        reference: paymentTransactionRef,
         actor: `Pasarela ${input.paymentProvider}`,
       });
     }
@@ -2052,9 +2177,22 @@ function confirmOrderPaymentInternal(
   }
 
   // Server-side authoritative validation of amount, currency, and reference
+  const isShippingAdvanceOnly =
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.amountDueNowCop ?? 0) > 0 &&
+    (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+    order.paymentStatus !== "partially_paid";
+  const defaultInstallmentInCents = Math.round(
+    (isShippingAdvanceOnly
+      ? (order.amountDueNowCop ?? order.shippingCost)
+      : order.total) * 100,
+  );
+  const effectiveAmountInCents =
+    input.amountInCents === undefined ? defaultInstallmentInCents : input.amountInCents;
+
   const validation = validateAuthoritativeOrderPayment({
     order,
-    amountInCents: input.amountInCents,
+    amountInCents: effectiveAmountInCents,
     currency: input.currency,
     reference: input.reference,
   });
@@ -2065,6 +2203,12 @@ function confirmOrderPaymentInternal(
   db.processedIdempotencyKeys.push(input.idempotencyKey);
 
   // Convert RESERVED stock to COMMITTED stock
+  // If a late payment approval arrives after the reservation expired AND another buyer
+  // already purchased the last unit, NEVER oversell and NEVER discard the payment record:
+  // preserve the APPROVED payment and flag the order as `on_hold` for manual resolution.
+  let latePaymentStockConflict = false;
+  const conflictSkus: string[] = [];
+
   for (const alloc of order.allocations) {
     const level = db.inventoryLevels.find(
       (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
@@ -2081,9 +2225,9 @@ function confirmOrderPaymentInternal(
     } else if (alloc.status === "RELEASED") {
       // Edge case: Delayed payment arrived after reservation expired -> revalidate available stock!
       if (level.available < alloc.quantity) {
-        throw new Error(
-          `Pago tardío recibido tras expiración de reserva, pero el SKU ${alloc.sku} ya no cuenta con stock disponible.`,
-        );
+        latePaymentStockConflict = true;
+        conflictSkus.push(`${alloc.sku} (req: ${alloc.quantity}, disp: ${level.available})`);
+        continue;
       }
       level.available -= alloc.quantity;
       level.committed += alloc.quantity;
@@ -2101,7 +2245,7 @@ function confirmOrderPaymentInternal(
       newOnHand: level.onHand,
       previousAvailable: prevAvail,
       newAvailable: level.available,
-      quantityDelta: 0,
+      quantityDelta: level.available - prevAvail,
       category: "SALE_COMMIT",
       reason: `Pago confirmado (${input.idempotencyKey}) para pedido ${order.orderNumber}: reserva pasa a comprometido`,
       relatedDocumentId: order.id,
@@ -2121,11 +2265,60 @@ function confirmOrderPaymentInternal(
     order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
     (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
     order.paymentStatus === "pending" &&
-    (input.amountInCents === undefined ||
-      input.amountInCents === null ||
-      Math.round(input.amountInCents) === Math.round((order.amountDueNowCop ?? order.shippingCost) * 100));
+    Math.round(effectiveAmountInCents ?? 0) ===
+      Math.round((order.amountDueNowCop ?? order.shippingCost) * 100);
 
-  if (isShippingAdvanceConfirmation && order.codControl) {
+  if (latePaymentStockConflict) {
+    if (isShippingAdvanceConfirmation && order.codControl) {
+      // SEC-03B: When a freight-only advance ($15,000 COP) arrives after stock expired and ran out,
+      // recognize ONLY the $15,000 COP freight received, preserve the $300,000 COP remaining balance,
+      // and hold the order (`on_hold`) for manual resolution.
+      const shippingPaid = order.amountDueNowCop ?? order.shippingCost;
+      order.paymentStatus = "partially_paid";
+      order.paymentLifecycleStatus = "PARTIALLY_PAID";
+      order.status = "on_hold";
+      order.paidAmountCop = shippingPaid;
+      order.remainingBalanceOnDeliveryCop = Math.max(0, order.total - shippingPaid);
+      order.codControl.shippingPrepaidAmountCop = shippingPaid;
+      order.codControl.shippingPrepaidAt = nowIso;
+      order.codControl.shippingPrepaidTransactionRef =
+        input.externalProviderRef ?? input.idempotencyKey;
+      order.codControl.paidAmountCop = shippingPaid;
+      order.codControl.remainingBalanceOnDeliveryCop = order.remainingBalanceOnDeliveryCop;
+      order.codControl.codDeliveryStatus = "AWAITING_CONFIRMATION";
+    } else {
+      order.paymentStatus = "paid";
+      order.paymentLifecycleStatus = "APPROVED";
+      order.status = "on_hold";
+      order.paidAmountCop = order.total;
+      order.remainingBalanceOnDeliveryCop = 0;
+    }
+    if (!order.tags.includes("LATE_PAYMENT_STOCK_CONFLICT")) {
+      order.tags.push("LATE_PAYMENT_STOCK_CONFLICT");
+    }
+    if (!order.tags.includes("REQUIRES_MANUAL_RESOLUTION")) {
+      order.tags.push("REQUIRES_MANUAL_RESOLUTION");
+    }
+    const conflictNote = `Pago aprobado tardíamente tras expiración de reserva, pero otro comprador adquirió las últimas unidades (${conflictSkus.join(", ")}). Monto reconocido en libro mayor: $${(order.paidAmountCop ?? 0).toLocaleString("es-CO")} COP; despacho retenido (on_hold) para resolución manual.`;
+    order.internalNotes = order.internalNotes
+      ? `${order.internalNotes} | ${conflictNote}`
+      : conflictNote;
+    order.timeline.push({
+      id: `evt-${crypto.randomUUID().slice(0, 6)}`,
+      type: "LATE_PAYMENT_STOCK_CONFLICT",
+      title: "⚠️ Pago Tardío con Conflicto de Stock (Requiere Resolución)",
+      description: conflictNote,
+      actor: input.actor ?? "Webhook Pasarela",
+      createdAt: nowIso,
+    });
+    outbox.notify({
+      idempotencyKey: `late-conflict-${order.id}-${input.idempotencyKey}`,
+      recipient: "admin@quavite.co",
+      eventTrigger: "order.payment_updated",
+      title: `⚠️ Conflicto de Stock en Pago Tardío: ${order.orderNumber}`,
+      body: conflictNote,
+    });
+  } else if (isShippingAdvanceConfirmation && order.codControl) {
     // Requirement 6B: "Paga el envío ahora y los productos al recibir"
     // Treat the shipping payment as a partial payment of the order total; keep the order marked
     // partially paid until the remaining product balance is confirmed upon delivery.
@@ -2386,6 +2579,8 @@ export async function processAuthoritativePaymentTransition(input: {
   rawStatus: string;
   amountInCents?: number | null;
   currency?: string | null;
+  merchantId?: string | null;
+  providerEnvironment?: "PRODUCTION" | "SANDBOX" | "prod" | "test" | null;
   paymentMethodType?: string;
   provider?: "WOMPI" | "MERCADO_PAGO";
   actor?: string;
@@ -2408,12 +2603,14 @@ export async function processAuthoritativePaymentTransition(input: {
     );
   }
 
-  // Always validate amount, currency, and reference before any state change
+  // Always validate authoritative amount, currency, reference, merchantId, and environment before any state change
   const paramCheck = validateAuthoritativeOrderPayment({
     order: targetOrder,
-    amountInCents: input.amountInCents,
+    amountInCents: input.amountInCents === undefined ? null : input.amountInCents,
     currency: input.currency,
     reference: input.reference,
+    merchantId: input.merchantId,
+    providerEnvironment: input.providerEnvironment,
   });
   if (!paramCheck.valid) {
     throw new Error(paramCheck.error ?? "Parámetros de pago no coinciden con el pedido.");
@@ -2549,8 +2746,10 @@ export async function verifyAndSyncTransactionFromWompiApi(input: {
     idempotencyKey: `WOMPI-API-${tx.id}:${tx.status}`,
     externalTransactionId: tx.id,
     rawStatus: tx.status,
-    amountInCents: tx.amount_in_cents,
+    amountInCents: typeof tx.amount_in_cents === "number" ? tx.amount_in_cents : null,
     currency: tx.currency,
+    merchantId: tx.merchant?.id ? String(tx.merchant.id) : null,
+    providerEnvironment: apiResult.environment,
     paymentMethodType: tx.payment_method_type,
     provider: "WOMPI",
     actor: input.actor ?? `Verificación Backend Wompi API (${apiResult.environment})`,
@@ -2616,7 +2815,9 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
     externalTransactionId: mpRes.externalId ?? input.mpPaymentId,
     rawStatus: mpRes.status,
     amountInCents:
-      mpRes.amountCop !== null ? Math.round(mpRes.amountCop * 100) : Math.round(targetOrder.total * 100),
+      mpRes.amountCop !== null && Number.isFinite(mpRes.amountCop)
+        ? Math.round(mpRes.amountCop * 100)
+        : null,
     currency: mpRes.currency ?? "COP",
     paymentMethodType: mpRes.paymentMethodType ?? "MERCADO_PAGO",
     provider: "MERCADO_PAGO",
@@ -2781,6 +2982,37 @@ export async function updateOrderFulfillmentLifecycle(input: {
   }
 
   if (input.fulfillmentLifecycleStatus === "SHIPPED") {
+    const preCheckOrder = commerceDb.read((db) =>
+      db.orders.find((o) => o.id === input.orderId),
+    );
+    if (!preCheckOrder) throw new Error("Pedido no encontrado.");
+    if (preCheckOrder.status === "on_hold") {
+      throw new Error(
+        `No se puede despachar el pedido ${preCheckOrder.orderNumber}: se encuentra retenido (on_hold) por conflicto de stock o revisión manual.`,
+      );
+    }
+    if (
+      preCheckOrder.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+      (preCheckOrder.paidAmountCop ?? 0) <
+        (preCheckOrder.amountDueNowCop ?? preCheckOrder.shippingCost)
+    ) {
+      throw new Error(
+        `No se puede despachar ${preCheckOrder.orderNumber}: falta confirmar el pago anticipado del envío ($${preCheckOrder.shippingCost.toLocaleString("es-CO")} COP).`,
+      );
+    }
+    if (
+      preCheckOrder.paymentProvider !== "CASH_ON_DELIVERY" &&
+      preCheckOrder.codControl?.codPaymentMode !== "COD_FULL_ON_DELIVERY" &&
+      preCheckOrder.paymentStatus !== "paid" &&
+      preCheckOrder.paymentStatus !== "partially_paid" &&
+      preCheckOrder.paymentLifecycleStatus !== "APPROVED" &&
+      preCheckOrder.paymentLifecycleStatus !== "PARTIALLY_PAID"
+    ) {
+      throw new Error(
+        `No se puede avanzar el pedido ${preCheckOrder.orderNumber} a SHIPPED sin un pago confirmado.`,
+      );
+    }
+
     const hasShipments = commerceDb.read((db) =>
       db.shipments.some((s) => s.orderId === input.orderId),
     );
@@ -2798,6 +3030,16 @@ export async function updateOrderFulfillmentLifecycle(input: {
   return commerceDb.withTransaction((db, outbox) => {
     const order = db.orders.find((o) => o.id === input.orderId);
     if (!order) throw new Error("Pedido no encontrado.");
+    if (
+      order.status === "on_hold" &&
+      (input.fulfillmentLifecycleStatus === "PACKED" ||
+        input.fulfillmentLifecycleStatus === "SHIPPED" ||
+        input.fulfillmentLifecycleStatus === "DELIVERED")
+    ) {
+      throw new Error(
+        `No se puede avanzar el pedido ${order.orderNumber} a ${input.fulfillmentLifecycleStatus} mientras esté retenido (on_hold).`,
+      );
+    }
 
     if (
       (input.fulfillmentLifecycleStatus === "PACKED" ||
@@ -3010,6 +3252,36 @@ export async function createShipmentForOrder(input: {
     if (order.status === "cancelled") {
       throw new Error("No se puede crear un envío para un pedido cancelado.");
     }
+    if (order.status === "on_hold") {
+      throw new Error(
+        `No se puede crear un envío para el pedido ${order.orderNumber} porque se encuentra retenido (on_hold) para resolución manual.`,
+      );
+    }
+
+    const codMode = order.codControl?.codPaymentMode;
+    if (
+      codMode === "COD_SHIPPING_PREPAID" &&
+      (order.paidAmountCop ?? 0) < (order.amountDueNowCop ?? order.shippingCost)
+    ) {
+      throw new Error(
+        `No se puede crear un envío para ${order.orderNumber}: falta confirmar el pago anticipado del flete ($${(order.amountDueNowCop ?? order.shippingCost).toLocaleString("es-CO")} COP).`,
+      );
+    }
+
+    const isFullCod =
+      codMode === "COD_FULL_ON_DELIVERY" ||
+      (order.paymentProvider === "CASH_ON_DELIVERY" && codMode !== "COD_SHIPPING_PREPAID");
+    if (
+      !isFullCod &&
+      order.paymentStatus !== "paid" &&
+      order.paymentStatus !== "partially_paid" &&
+      order.paymentLifecycleStatus !== "APPROVED" &&
+      order.paymentLifecycleStatus !== "PARTIALLY_PAID"
+    ) {
+      throw new Error(
+        `No se puede crear un envío para el pedido ${order.orderNumber} sin pago confirmado.`,
+      );
+    }
 
     const whId =
       input.warehouseId ??
@@ -3019,16 +3291,20 @@ export async function createShipmentForOrder(input: {
     const warehouse = db.warehouses.find((w) => w.id === whId) ?? db.warehouses[0];
     const carrierInfo = COLOMBIAN_CARRIERS[input.carrierCode];
 
-    // Deduct committed physical stock upon shipment dispatch
+    // Deduct committed (or full-COD reserved) physical stock upon shipment dispatch
     for (const alloc of order.allocations) {
-      if (alloc.status === "COMMITTED") {
+      if (alloc.status === "COMMITTED" || (isFullCod && alloc.status === "RESERVED")) {
         const level = db.inventoryLevels.find(
           (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
         );
-        if (level && level.committed >= alloc.quantity) {
+        if (level) {
           const prevOnHand = level.onHand;
           const prevAvail = level.available;
-          level.committed -= alloc.quantity;
+          if (alloc.status === "COMMITTED" && level.committed >= alloc.quantity) {
+            level.committed -= alloc.quantity;
+          } else if (alloc.status === "RESERVED" && level.reserved >= alloc.quantity) {
+            level.reserved -= alloc.quantity;
+          }
           alloc.status = "FULFILLED";
           recomputeAndValidateInventoryLevel(level);
 
@@ -3315,18 +3591,24 @@ export async function registerShipmentTrackingEvent(input: {
  */
 export function lookupPublicOrderTracking(input: {
   orderNumberOrGuide: string;
-  verification?: string; // email, phone, or signed token
+  verification?: string; // signed token or carrier guide verification
   token?: string;
 }) {
   return commerceDb.read((db) => {
     const q = input.orderNumberOrGuide.trim().toUpperCase();
     if (!q) {
-      return { ok: false as const, error: "Ingresa tu número de pedido (ej. ORD-2026-000001) o número de guía." };
+      return {
+        ok: false as const,
+        error: "Ingresa tu número de pedido (ej. ORD-2026-000001) o número de guía.",
+      };
     }
+
+    const unifiedAuthError =
+      "No pudimos verificar el acceso al pedido con los datos proporcionados. Utiliza el enlace seguro con token enviado a tu correo de confirmación.";
 
     const shipmentByGuide = db.shipments.find(
       (s) =>
-        s.trackingNumber?.toUpperCase() === q ||
+        (s.trackingNumber && s.trackingNumber.toUpperCase() === q) ||
         s.shipmentReference.toUpperCase() === q,
     );
 
@@ -3339,29 +3621,38 @@ export function lookupPublicOrderTracking(input: {
     if (!order) {
       return {
         ok: false as const,
-        error: "No encontramos un pedido con esa referencia. Verifica el número e intenta nuevamente.",
+        error: unifiedAuthError,
       };
     }
 
     const providedToken = (input.token ?? "").trim();
-    const verif = (input.verification ?? "").trim().toLowerCase();
+    const verif = (input.verification ?? "").trim();
 
+    // Proof of access to the specific order requires its cryptographic trackingToken
+    // (passed either in `token` or in `verification`), or querying by a non-sequential
+    // carrier tracking number (`shipmentByGuide.trackingNumber === q`) combined with the customer's full 10-digit phone or email.
     const tokenValid =
-      providedToken.length > 0 &&
-      (providedToken === order.trackingToken ||
-        verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken));
+      (providedToken.length > 0 &&
+        (providedToken === order.trackingToken ||
+          verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken))) ||
+      (verif.length > 0 &&
+        (verif === order.trackingToken ||
+          verifyTrackingToken(order.orderNumber, order.customerEmail, verif)));
 
-    const emailMatch = verif.length > 3 && order.customerEmail.toLowerCase() === verif;
-    const cleanPhoneOrder = order.customerPhone.replace(/\D+/g, "");
-    const cleanPhoneInput = verif.replace(/\D+/g, "");
-    const phoneMatch =
-      cleanPhoneInput.length >= 6 && cleanPhoneOrder.endsWith(cleanPhoneInput);
+    const isHighEntropyCarrierGuideLookup =
+      Boolean(shipmentByGuide?.trackingNumber) &&
+      shipmentByGuide!.trackingNumber!.toUpperCase() === q;
+    const cleanPhoneOrder = order.customerPhone.replace(/\D+/g, "").slice(-10);
+    const cleanPhoneInput = verif.replace(/\D+/g, "").slice(-10);
+    const guideVerifiedMatch =
+      isHighEntropyCarrierGuideLookup &&
+      ((verif.length > 3 && order.customerEmail.toLowerCase() === verif.toLowerCase()) ||
+        (cleanPhoneInput.length === 10 && cleanPhoneOrder === cleanPhoneInput));
 
-    if (!tokenValid && !emailMatch && !phoneMatch) {
+    if (!tokenValid && !guideVerifiedMatch) {
       return {
         ok: false as const,
-        error:
-          "Por seguridad y protección de tus datos personales, ingresa el correo electrónico o teléfono registrado en tu compra (o utiliza el enlace seguro enviado a tu correo).",
+        error: unifiedAuthError,
       };
     }
 
@@ -4441,8 +4732,12 @@ export async function updateCatalogProductAndVariant(input: {
   businessLine?: BusinessLine;
   category?: string;
   description?: string;
+  technicalSpecs?: string;
+  installationGuide?: string;
+  capacityInfo?: string;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   presentationTitle?: string;
+  stockUnitLabel?: string;
   sku?: string;
   sellingPrice?: number;
   purchaseCost?: number;
@@ -4450,6 +4745,8 @@ export async function updateCatalogProductAndVariant(input: {
   images?: Array<{ url: string; altText?: string | null }>;
   cardConfig?: Partial<ProductCardVisualConfig>;
   sustainability?: Partial<ProductSustainabilityInfo>;
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
   actorEmail: string;
   actorRole: UserRole;
 }) {
@@ -4476,6 +4773,18 @@ export async function updateCatalogProductAndVariant(input: {
         `<p>${escapeHtmlText(input.description.trim())}</p>`,
       );
       changes.push("Descripción actualizada");
+    }
+    if (input.technicalSpecs !== undefined && input.technicalSpecs.trim() !== product.technicalSpecs) {
+      product.technicalSpecs = input.technicalSpecs.trim();
+      changes.push("Especificaciones técnicas actualizadas");
+    }
+    if (input.installationGuide !== undefined && input.installationGuide.trim() !== product.installationGuide) {
+      product.installationGuide = input.installationGuide.trim();
+      changes.push("Guía de uso/instalación actualizada");
+    }
+    if (input.capacityInfo !== undefined && input.capacityInfo.trim() !== product.capacityInfo) {
+      product.capacityInfo = input.capacityInfo.trim();
+      changes.push("Capacidad/rendimiento actualizado");
     }
     if (input.status && input.status !== product.status) {
       changes.push(`Estado: ${product.status} → ${input.status}`);
@@ -4517,6 +4826,25 @@ export async function updateCatalogProductAndVariant(input: {
       };
       changes.push("Certificación ecológica actualizada");
     }
+    if (input.mercadoLibreUrl !== undefined) {
+      const safeMlUrl = validateSafeMercadoLibreUrl(input.mercadoLibreUrl);
+      product.mercadoLibreUrl = safeMlUrl;
+      product.mercadoLibreEnabled =
+        input.mercadoLibreEnabled !== undefined
+          ? Boolean(input.mercadoLibreEnabled) && Boolean(safeMlUrl)
+          : Boolean(safeMlUrl);
+      changes.push(
+        safeMlUrl
+          ? "Enlace de Mercado Libre configurado"
+          : "Enlace de Mercado Libre removido",
+      );
+    } else if (input.mercadoLibreEnabled !== undefined) {
+      product.mercadoLibreEnabled =
+        Boolean(input.mercadoLibreEnabled) && Boolean(product.mercadoLibreUrl);
+      changes.push(
+        `Botón Mercado Libre: ${product.mercadoLibreEnabled ? "Habilitado" : "Deshabilitado"}`,
+      );
+    }
 
     const variant = input.variantId
       ? product.variants.find((v) => v.id === input.variantId)
@@ -4528,6 +4856,9 @@ export async function updateCatalogProductAndVariant(input: {
         variant.title = escapeHtmlText(input.presentationTitle.trim());
         variant.selectedOptions = [{ name: "Presentación", value: variant.title }];
       }
+      if (input.stockUnitLabel && input.stockUnitLabel.trim() !== variant.stockUnitLabel) {
+        variant.stockUnitLabel = escapeHtmlText(input.stockUnitLabel.trim());
+      }
       if (input.sku && input.sku.trim().toUpperCase() !== variant.sku) {
         const nextSku = input.sku.trim().toUpperCase();
         const dup = db.products.some((p) =>
@@ -4535,7 +4866,13 @@ export async function updateCatalogProductAndVariant(input: {
         );
         if (dup) throw new Error(`El SKU '${nextSku}' ya existe en el catálogo.`);
         changes.push(`SKU: ${variant.sku} → ${nextSku}`);
+        const oldSku = variant.sku;
         variant.sku = nextSku;
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.variantId === variant.id || lvl.sku === oldSku) {
+            lvl.sku = nextSku;
+          }
+        }
       }
       if (input.sellingPrice !== undefined && input.sellingPrice > 0) {
         changes.push(
@@ -5291,6 +5628,200 @@ export async function updateCodWorkflowSettings(
  * - Keeps both positive (4-5★) and negative/critical (1-3★) legitimate feedback eligible for publication.
  * - Supports administrator moderation and importing authentic reviews supplied by the business.
  */
+export const VERIFIED_REVIEWS_BUSINESS_TARGET = 357;
+
+/**
+ * Authoritative 8-check backend verification of whether a customer or guest-invitation
+ * token holder genuinely purchased the exact product in PostgreSQL (`db.orders`).
+ */
+export function verifyCustomerPurchaseEligibility(
+  db: CommerceDatabaseState,
+  input: {
+    productIdOrHandle: string;
+    customerEmail?: string;
+    orderNumber?: string;
+    invitationToken?: string;
+  },
+):
+  | {
+      eligible: true;
+      order: Order;
+      orderItem: OrderItem;
+      product: EnterpriseProduct;
+      tokenJti: string | null;
+      message: string;
+    }
+  | {
+      eligible: false;
+      error: string;
+      reason: string;
+    } {
+  const unauthorizedMessage =
+    "Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una reseña.";
+
+  const product = db.products.find(
+    (p) => p.id === input.productIdOrHandle || p.handle === input.productIdOrHandle,
+  );
+  if (!product) {
+    return {
+      eligible: false,
+      error: unauthorizedMessage,
+      reason: "Producto no encontrado en el catálogo oficial.",
+    };
+  }
+
+  let resolvedEmail = (input.customerEmail ?? "").trim().toLowerCase();
+  let resolvedOrderNumber =
+    (input.orderNumber ?? "").trim().replace(/^#/, "").toUpperCase();
+  let resolvedOrderId: string | null = null;
+  let tokenJti: string | null = null;
+
+  if (input.invitationToken && input.invitationToken.trim()) {
+    const tokCheck = verifyGuestReviewInvitationToken(
+      input.invitationToken.trim(),
+      db.usedReviewInvitationTokens ?? [],
+    );
+    if (!tokCheck.valid) {
+      return {
+        eligible: false,
+        error: tokCheck.reason,
+        reason: tokCheck.reason,
+      };
+    }
+    if (
+      tokCheck.payload.productId !== product.id &&
+      tokCheck.payload.productHandle !== product.handle
+    ) {
+      return {
+        eligible: false,
+        error: unauthorizedMessage,
+        reason: "El token de invitación corresponde a un producto distinto.",
+      };
+    }
+    resolvedOrderId = tokCheck.payload.orderId;
+    resolvedOrderNumber = tokCheck.payload.orderNumber;
+    resolvedEmail = tokCheck.payload.customerEmail;
+    tokenJti = tokCheck.payload.jti;
+  }
+
+  // 1 & 2. Locate order in PostgreSQL
+  const candidateOrders = db.orders.filter((o) => {
+    if (resolvedOrderId && o.id === resolvedOrderId) return true;
+    if (resolvedOrderNumber && o.orderNumber.toUpperCase() === resolvedOrderNumber) {
+      return true;
+    }
+    if (!resolvedOrderNumber && resolvedEmail && o.customerEmail.toLowerCase() === resolvedEmail) {
+      return o.items.some((i) => i.productId === product.id);
+    }
+    return false;
+  });
+
+  if (candidateOrders.length === 0) {
+    return {
+      eligible: false,
+      error: unauthorizedMessage,
+      reason: "No existe ningún pedido registrado con esos datos.",
+    };
+  }
+
+  // 3. Verify matching customer and order relationship (prevent reviewing another customer's order)
+  const matchingOwnerOrders = candidateOrders.filter((o) => {
+    if (!resolvedEmail) return false;
+    return o.customerEmail.toLowerCase() === resolvedEmail;
+  });
+
+  if (matchingOwnerOrders.length === 0) {
+    return {
+      eligible: false,
+      error: unauthorizedMessage,
+      reason: "El correo electrónico no coincide con el comprador titular del pedido.",
+    };
+  }
+
+  // 4 & 5. Verify matching product and order item
+  const ordersWithProduct = matchingOwnerOrders.filter((o) =>
+    o.items.some((i) => i.productId === product.id),
+  );
+  if (ordersWithProduct.length === 0) {
+    return {
+      eligible: false,
+      error: unauthorizedMessage,
+      reason: "El pedido indicado no incluye este producto.",
+    };
+  }
+
+  // 6 & 7. Verify trusted confirmed payment status and fulfillment status
+  const paidOrDeliveredOrders = ordersWithProduct.filter((o) => {
+    if (
+      o.status === "cancelled" ||
+      o.paymentStatus === "failed" ||
+      o.paymentStatus === "expired" ||
+      o.paymentLifecycleStatus === "DECLINED" ||
+      o.paymentLifecycleStatus === "EXPIRED"
+    ) {
+      return false;
+    }
+    const isFullCod =
+      o.paymentProvider === "CASH_ON_DELIVERY" &&
+      o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID";
+    if (isFullCod) {
+      return (
+        o.paymentStatus === "paid" ||
+        o.fulfillmentLifecycleStatus === "DELIVERED" ||
+        o.codControl?.codDeliveryStatus === "DELIVERED" ||
+        o.codControl?.codDeliveryStatus === "COD_COLLECTION_CONFIRMED"
+      );
+    }
+    return (
+      o.paymentStatus === "paid" ||
+      o.paymentStatus === "partially_paid" ||
+      o.paymentLifecycleStatus === "APPROVED" ||
+      o.paymentLifecycleStatus === "PARTIALLY_PAID" ||
+      o.fulfillmentLifecycleStatus === "DELIVERED"
+    );
+  });
+
+  if (paidOrDeliveredOrders.length === 0) {
+    return {
+      eligible: false,
+      error: unauthorizedMessage,
+      reason:
+        "El pago del pedido aún se encuentra pendiente o fue rechazado. Solo pedidos con pago confirmado o entregados califican para reseña verificada.",
+    };
+  }
+
+  // 8. Enforce no duplicate review for the same eligible order + product
+  const eligibleOrder = paidOrDeliveredOrders.find(
+    (o) =>
+      !(db.reviews ?? []).some(
+        (r) =>
+          !r.isTestData &&
+          r.orderId === o.id &&
+          r.productId === product.id &&
+          r.status !== "REJECTED",
+      ),
+  );
+
+  if (!eligibleOrder) {
+    return {
+      eligible: false,
+      error: "Ya registraste una reseña verificada para este producto con tu pedido.",
+      reason: "No se permiten reseñas duplicadas para el mismo artículo y pedido.",
+    };
+  }
+
+  const matchedItem = eligibleOrder.items.find((i) => i.productId === product.id)!;
+
+  return {
+    eligible: true,
+    order: eligibleOrder,
+    orderItem: matchedItem,
+    product,
+    tokenJti,
+    message: "Tu compra fue verificada. ¡Comparte tu experiencia!",
+  };
+}
+
 export async function submitAuthenticCustomerReview(input: {
   productIdOrHandle: string;
   variantTitle?: string;
@@ -5301,6 +5832,8 @@ export async function submitAuthenticCustomerReview(input: {
   customerEmail: string;
   city: string;
   orderNumber?: string;
+  invitationToken?: string;
+  requireVerifiedPurchase?: boolean;
   photoUrl?: string | null;
   photoCaption?: string | null;
   autoPublish?: boolean;
@@ -5313,11 +5846,13 @@ export async function submitAuthenticCustomerReview(input: {
     const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
     const safePhotoUrl = validateSafeImageUrlOrDataUri(input.photoUrl);
 
-    if (cleanName.length < 2 || !cleanEmail.includes("@")) {
+    if (cleanName.length < 2 || (!cleanEmail.includes("@") && !input.invitationToken)) {
       throw new Error("Ingresa tu nombre y un correo electrónico válido.");
     }
     if (cleanTitle.length < 3 || cleanComment.length < 10) {
-      throw new Error("Ingresa un título y un comentario de al menos 10 caracteres sobre tu experiencia.");
+      throw new Error(
+        "Ingresa un título y un comentario de al menos 10 caracteres sobre tu experiencia.",
+      );
     }
 
     const product = db.products.find(
@@ -5327,21 +5862,39 @@ export async function submitAuthenticCustomerReview(input: {
       throw new Error("Producto a reseñar no encontrado en el catálogo.");
     }
 
-    // Verify whether an actual qualifying order in db.orders supports "Compra verificada"
     const cleanOrdNum = input.orderNumber?.trim().replace(/^#/, "").toUpperCase() || "";
-    const qualifyingOrder = db.orders.find((o) => {
-      const matchesCustomerOrOrder =
-        (cleanOrdNum && o.orderNumber.toUpperCase() === cleanOrdNum) ||
-        o.customerEmail.toLowerCase() === cleanEmail;
-      if (!matchesCustomerOrOrder) return false;
-      const isPaidOrDelivered =
-        o.paymentStatus === "paid" ||
-        o.paymentStatus === "partially_paid" ||
-        o.paymentLifecycleStatus === "APPROVED" ||
-        o.fulfillmentLifecycleStatus === "DELIVERED";
-      const hasProduct = o.items.some((i) => i.productId === product.id);
-      return isPaidOrDelivered && hasProduct;
+    const strictCheckRequired =
+      input.requireVerifiedPurchase === true ||
+      Boolean(input.invitationToken?.trim()) ||
+      Boolean(cleanOrdNum);
+
+    const elig = verifyCustomerPurchaseEligibility(db, {
+      productIdOrHandle: product.id,
+      customerEmail: cleanEmail,
+      orderNumber: cleanOrdNum || undefined,
+      invitationToken: input.invitationToken,
     });
+
+    if (strictCheckRequired && !elig.eligible) {
+      throw new Error(
+        elig.reason && !elig.error.includes(elig.reason)
+          ? `${elig.error} (${elig.reason})`
+          : elig.error,
+      );
+    }
+
+    if (elig.eligible && elig.tokenJti) {
+      if (!Array.isArray(db.usedReviewInvitationTokens)) {
+        db.usedReviewInvitationTokens = [];
+      }
+      db.usedReviewInvitationTokens.push(elig.tokenJti);
+    }
+
+    const qualifyingOrder = elig.eligible ? elig.order : undefined;
+    const qualifyingItem = elig.eligible ? elig.orderItem : undefined;
+    const finalEmail = qualifyingOrder
+      ? qualifyingOrder.customerEmail.toLowerCase()
+      : cleanEmail;
 
     const nowIso = new Date().toISOString();
     const review: CustomerReview = {
@@ -5349,21 +5902,29 @@ export async function submitAuthenticCustomerReview(input: {
       productId: product.id,
       productHandle: product.handle,
       productTitle: product.title,
-      variantTitle: input.variantTitle?.trim() || product.variants[0]?.title || "Presentación Estándar",
+      variantTitle:
+        qualifyingItem?.variantTitle ||
+        input.variantTitle?.trim() ||
+        product.variants[0]?.title ||
+        "Presentación Estándar",
       businessLine: product.businessLine ?? "WATER_FILTERS",
       category: product.category,
       rating,
       title: cleanTitle,
       comment: cleanComment,
       customerDisplayName: cleanName,
-      customerEmail: cleanEmail,
-      city: input.city.trim() || "Colombia",
+      customerEmail: finalEmail,
+      city: escapeHtmlText(input.city.trim() || qualifyingOrder?.shippingAddress.city || "Colombia"),
       orderId: qualifyingOrder?.id ?? null,
-      orderNumber: qualifyingOrder?.orderNumber ?? (cleanOrdNum || null),
+      orderNumber: qualifyingOrder?.orderNumber ?? null,
+      orderItemId: qualifyingItem?.id ?? null,
       verifiedPurchase: Boolean(qualifyingOrder),
+      isTestData: false,
       status: input.autoPublish === false ? "PENDING_MODERATION" : "PUBLISHED",
       photoUrl: safePhotoUrl,
-      photoCaption: input.photoCaption?.trim() ? escapeHtmlText(input.photoCaption.trim()) : null,
+      photoCaption: input.photoCaption?.trim()
+        ? escapeHtmlText(input.photoCaption.trim())
+        : null,
       helpfulCount: 0,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -5375,14 +5936,14 @@ export async function submitAuthenticCustomerReview(input: {
     db.reviews.unshift(review);
 
     outbox.audit({
-      actorEmail: cleanEmail,
+      actorEmail: finalEmail,
       actorRole: "SUPPORT",
       action: "CUSTOMER_REVIEW_SUBMITTED",
       entityType: "CustomerReview",
       entityId: review.id,
       summary: `Reseña (${rating}★) enviada para ${product.title} por ${cleanName} (${
         review.verifiedPurchase
-          ? `Compra Verificada: ${qualifyingOrder?.orderNumber}`
+          ? `✓ Compra verificada: ${qualifyingOrder?.orderNumber}`
           : "Sin orden verificada asociada"
       }).`,
     });
@@ -5393,7 +5954,8 @@ export async function submitAuthenticCustomerReview(input: {
 
 export async function moderateCustomerReview(input: {
   reviewId: string;
-  action: "PUBLISHED" | "PENDING_MODERATION" | "REJECTED" | "DELETE";
+  action: ReviewModerationStatus | "DELETE";
+  adminResponse?: string | null;
   actorEmail: string;
   actorRole: UserRole;
 }) {
@@ -5402,12 +5964,19 @@ export async function moderateCustomerReview(input: {
     const idx = db.reviews.findIndex((r) => r.id === input.reviewId);
     if (idx === -1) throw new Error("Reseña no encontrada.");
 
-    const target = db.reviews[idx];
+    const target = db.reviews[idx]!;
+    const nowIso = new Date().toISOString();
     if (input.action === "DELETE") {
       db.reviews.splice(idx, 1);
     } else {
       target.status = input.action;
-      target.updatedAt = new Date().toISOString();
+      if (input.adminResponse !== undefined) {
+        target.adminResponse = input.adminResponse?.trim()
+          ? escapeHtmlText(input.adminResponse.trim())
+          : null;
+        target.adminRespondedAt = target.adminResponse ? nowIso : null;
+      }
+      target.updatedAt = nowIso;
     }
 
     outbox.audit({
@@ -5536,11 +6105,18 @@ export function getPublishedReviewsAndSummary(
     productHandle?: string;
     businessLine?: "ALL" | BusinessLine;
     category?: string;
+    verifiedOnly?: boolean;
   },
 ) {
-  const allPublished = (db.reviews ?? []).filter((r) => r.status === "PUBLISHED");
+  // Never include synthetic test data (`isTestData === true`) in production review summaries
+  const allPublished = (db.reviews ?? []).filter(
+    (r) => !r.isTestData && r.status === "PUBLISHED",
+  );
 
   const filtered = allPublished.filter((r) => {
+    if (filters?.verifiedOnly && !r.verifiedPurchase) {
+      return false;
+    }
     if (
       filters?.productHandle &&
       filters.productHandle !== "all" &&
@@ -5567,20 +6143,171 @@ export function getPublishedReviewsAndSummary(
     totalCount > 0
       ? Number((filtered.reduce((s, r) => s + r.rating, 0) / totalCount).toFixed(1))
       : 0;
-  const verifiedCount = filtered.filter((r) => r.verifiedPurchase).length;
+  const verifiedList = filtered.filter((r) => r.verifiedPurchase);
+  const verifiedCount = verifiedList.length;
+  const verifiedAverageRating =
+    verifiedCount > 0
+      ? Number((verifiedList.reduce((s, r) => s + r.rating, 0) / verifiedCount).toFixed(1))
+      : 0;
+
   const starDistribution = [5, 4, 3, 2, 1].map((stars) => {
     const count = filtered.filter((r) => r.rating === stars).length;
     const pct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
     return { stars, count, pct };
   });
 
+  const allVerifiedInStore = allPublished.filter((r) => r.verifiedPurchase).length;
+  const invitationsSent = db.reviewInvitationsSentCount ?? 0;
+  const conversionRatePercent =
+    invitationsSent > 0
+      ? Math.min(100, Number(((allVerifiedInStore / invitationsSent) * 100).toFixed(1)))
+      : 0;
+
   return {
     reviews: filtered,
     totalCount,
     averageRating,
     verifiedCount,
+    verifiedAverageRating,
     starDistribution,
+    campaignTarget: {
+      targetVerifiedReviews: VERIFIED_REVIEWS_BUSINESS_TARGET,
+      currentVerifiedReviews: allVerifiedInStore,
+      remainingToTarget: Math.max(0, VERIFIED_REVIEWS_BUSINESS_TARGET - allVerifiedInStore),
+      progressPercent: Math.min(
+        100,
+        Number(((allVerifiedInStore / VERIFIED_REVIEWS_BUSINESS_TARGET) * 100).toFixed(1)),
+      ),
+      invitationsSentCount: invitationsSent,
+      conversionRatePercent,
+    },
   };
+}
+
+/**
+ * Automated Post-Purchase Review Acquisition Campaign Engine (Section 8 & 12):
+ * Scans paid/delivered orders in PostgreSQL (`db.orders`), generates short-lived,
+ * single-use guest review invitation tokens (`signGuestReviewInvitationToken`) for
+ * purchased items that have not yet been reviewed, and dispatches invitations to help
+ * VIDECOL genuinely reach its target of 357 verified customer reviews.
+ */
+export async function evaluateAndSendPostPurchaseReviewInvitations(options?: {
+  siteBaseUrl?: string;
+  actorEmail?: string;
+}): Promise<{
+  invitationsDispatched: number;
+  totalInvitationsSent: number;
+  verifiedReviewsCount: number;
+  targetVerifiedReviews: number;
+  progressPercent: number;
+  invitations: Array<{
+    orderNumber: string;
+    customerEmail: string;
+    productHandle: string;
+    productTitle: string;
+    invitationToken: string;
+    reviewUrl: string;
+  }>;
+}> {
+  const baseUrl = (
+    options?.siteBaseUrl ??
+    process.env.NEXT_PUBLIC_SITE_URL ??
+    "https://empresa-millonaria.vercel.app"
+  ).replace(/\/$/, "");
+
+  return commerceDb.withTransaction((db, outbox) => {
+    const dispatched: Array<{
+      orderNumber: string;
+      customerEmail: string;
+      productHandle: string;
+      productTitle: string;
+      invitationToken: string;
+      reviewUrl: string;
+    }> = [];
+
+    for (const ord of db.orders) {
+      const isQualifying =
+        ord.status !== "cancelled" &&
+        (ord.paymentStatus === "paid" ||
+          ord.paymentLifecycleStatus === "APPROVED" ||
+          ord.fulfillmentLifecycleStatus === "DELIVERED" ||
+          ord.codControl?.codDeliveryStatus === "DELIVERED" ||
+          ord.codControl?.codDeliveryStatus === "COD_COLLECTION_CONFIRMED");
+      if (!isQualifying) continue;
+
+      for (const item of ord.items) {
+        const prod = db.products.find((p) => p.id === item.productId);
+        if (!prod) continue;
+
+        const alreadyReviewed = (db.reviews ?? []).some(
+          (r) => !r.isTestData && r.orderId === ord.id && r.productId === prod.id,
+        );
+        if (alreadyReviewed) continue;
+
+        const notifIdempotencyKey = `post-purchase-review-invite:${ord.id}:${prod.id}`;
+        const alreadyInvited = db.notifications.some(
+          (n) => n.idempotencyKey === notifIdempotencyKey,
+        );
+        if (alreadyInvited) continue;
+
+        const token = signGuestReviewInvitationToken({
+          orderId: ord.id,
+          orderNumber: ord.orderNumber,
+          customerEmail: ord.customerEmail,
+          productId: prod.id,
+          productHandle: prod.handle,
+        });
+        const reviewUrl = `${baseUrl}/products/${encodeURIComponent(prod.handle)}?orden=${encodeURIComponent(ord.orderNumber)}&inv=${encodeURIComponent(token)}#reviews`;
+
+        outbox.notify({
+          idempotencyKey: notifIdempotencyKey,
+          channel: "EMAIL",
+          recipient: ord.customerEmail,
+          eventTrigger: "shipment.delivered",
+          title: `¿Qué tal tu ${prod.title}? · Comparte tu reseña verificada en VIDECOL`,
+          body: `Hola ${ord.customerName.split(" ")[0] ?? "Cliente"}, tu compra (${ord.orderNumber}) fue verificada. Deja tu opinión con insignia ✓ Compra verificada en un clic: ${reviewUrl}`,
+        });
+
+        db.reviewInvitationsSentCount = (db.reviewInvitationsSentCount ?? 0) + 1;
+        dispatched.push({
+          orderNumber: ord.orderNumber,
+          customerEmail: ord.customerEmail,
+          productHandle: prod.handle,
+          productTitle: prod.title,
+          invitationToken: token,
+          reviewUrl,
+        });
+      }
+    }
+
+    if (dispatched.length > 0) {
+      outbox.audit({
+        actorEmail: options?.actorEmail ?? "automation@videcol.co",
+        actorRole: "ADMIN",
+        action: "REVIEW_INVITATIONS_DISPATCHED",
+        entityType: "CustomerReviewCampaign",
+        entityId: `batch-${dispatched.length}`,
+        summary: `Enviadas ${dispatched.length} invitaciones post-compra con token de un solo uso hacia la meta de ${VERIFIED_REVIEWS_BUSINESS_TARGET} reseñas verificadas.`,
+      });
+    }
+
+    const verifiedCount = (db.reviews ?? []).filter(
+      (r) => !r.isTestData && r.status === "PUBLISHED" && r.verifiedPurchase,
+    ).length;
+    const totalSent = db.reviewInvitationsSentCount ?? 0;
+
+    return {
+      invitationsDispatched: dispatched.length,
+      totalInvitationsSent: totalSent,
+      verifiedReviewsCount: verifiedCount,
+      targetVerifiedReviews: VERIFIED_REVIEWS_BUSINESS_TARGET,
+      progressPercent: Math.min(
+        100,
+        Number(((verifiedCount / VERIFIED_REVIEWS_BUSINESS_TARGET) * 100).toFixed(1)),
+      ),
+      invitations: dispatched,
+    };
+  });
 }
 
 /**
@@ -5594,12 +6321,16 @@ export async function upsertStaffAccount(input: {
   role: UserRole;
   assignedWarehouseId?: string | null;
   password?: string;
+  securityPin?: string;
+  totpSecret?: string;
   active?: boolean;
   actorEmail: string;
   actorRole: UserRole;
 }) {
-  if (input.actorRole !== "SUPER_ADMIN") {
-    throw new Error("Acceso denegado: Solo el SUPER_ADMIN puede crear o modificar cuentas de personal.");
+  if (!isOwnerRole(input.actorRole)) {
+    throw new Error(
+      "Acceso denegado: Solo el SUPER_ADMIN / OWNER puede crear o modificar cuentas de personal.",
+    );
   }
 
   return commerceDb.withTransaction((db, outbox) => {
@@ -5618,13 +6349,39 @@ export async function upsertStaffAccount(input: {
       (s) => (input.id && s.id === input.id) || s.email.toLowerCase() === cleanEmail,
     );
 
+    // Protect canonical OWNER uniqueness: never allow ordinary staff management to create a second OWNER
+    // or demote/suspend the canonical OWNER account
+    if (isOwnerRole(input.role)) {
+      if (!existing || existing.id !== CANONICAL_OWNER_ID) {
+        throw new Error(
+          `Restricción de propietario único: Solo puede existir una cuenta OWNER canónica (${CANONICAL_OWNER_ID}).`,
+        );
+      }
+    }
+    if (existing && existing.id === CANONICAL_OWNER_ID) {
+      if (!isOwnerRole(input.role) || input.active === false) {
+        throw new Error(
+          "Protección de cuenta OWNER: No se puede degradar ni suspender al propietario principal mediante gestión ordinaria de personal.",
+        );
+      }
+    }
+
     if (existing) {
       existing.name = cleanName;
       existing.email = cleanEmail;
       existing.role = input.role;
-      existing.assignedWarehouseId = input.assignedWarehouseId ?? existing.assignedWarehouseId;
+      existing.assignedWarehouseId =
+        input.assignedWarehouseId !== undefined
+          ? input.assignedWarehouseId
+          : existing.assignedWarehouseId;
       if (input.password && input.password.trim().length >= 6) {
         existing.password = input.password.trim();
+      }
+      if (input.securityPin && input.securityPin.trim().length >= 4) {
+        existing.securityPin = input.securityPin.trim();
+      }
+      if (input.totpSecret !== undefined) {
+        existing.totpSecret = input.totpSecret.trim() || undefined;
       }
       if (input.active !== undefined) {
         existing.active = input.active;
@@ -5652,6 +6409,12 @@ export async function upsertStaffAccount(input: {
       ...(input.password && input.password.trim().length >= 6
         ? { password: input.password.trim() }
         : {}),
+      ...(input.securityPin && input.securityPin.trim().length >= 4
+        ? { securityPin: input.securityPin.trim() }
+        : {}),
+      ...(input.totpSecret && input.totpSecret.trim().length >= 8
+        ? { totpSecret: input.totpSecret.trim() }
+        : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -5677,16 +6440,20 @@ export async function toggleStaffAccountActive(input: {
   actorEmail: string;
   actorRole: UserRole;
 }) {
-  if (input.actorRole !== "SUPER_ADMIN") {
-    throw new Error("Acceso denegado: Solo el SUPER_ADMIN puede activar o desactivar cuentas de personal.");
+  if (!isOwnerRole(input.actorRole)) {
+    throw new Error(
+      "Acceso denegado: Solo el propietario (OWNER / SUPER_ADMIN) puede activar o desactivar cuentas de personal.",
+    );
   }
 
   return commerceDb.withTransaction((db, outbox) => {
     if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
     const target = db.staffAccounts.find((s) => s.id === input.staffId);
     if (!target) throw new Error("Cuenta de personal no encontrada.");
-    if (target.id === "usr-super-admin" && !input.active) {
-      throw new Error("No se puede desactivar la cuenta maestra principal SUPER_ADMIN.");
+    if ((target.id === CANONICAL_OWNER_ID || isOwnerRole(target.role)) && !input.active) {
+      throw new Error(
+        "No se puede desactivar ni suspender la cuenta maestra principal OWNER / SUPER_ADMIN.",
+      );
     }
 
     target.active = input.active;
@@ -5706,4 +6473,256 @@ export async function toggleStaffAccountActive(input: {
     return target;
   });
 }
+
+export async function deleteStaffAccount(input: {
+  staffId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (!isOwnerRole(input.actorRole)) {
+    throw new Error(
+      "Acceso denegado: Solo el propietario (OWNER / SUPER_ADMIN) puede eliminar cuentas de personal.",
+    );
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
+    const idx = db.staffAccounts.findIndex((s) => s.id === input.staffId);
+    if (idx === -1) throw new Error("Cuenta de personal no encontrada.");
+    const target = db.staffAccounts[idx]!;
+    if (target.id === CANONICAL_OWNER_ID || isOwnerRole(target.role)) {
+      throw new Error(
+        "Protección de cuenta OWNER: No se puede eliminar la cuenta maestra principal del propietario.",
+      );
+    }
+
+    db.staffAccounts.splice(idx, 1);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "STAFF_ACCOUNT_DELETED",
+      entityType: "StaffAccount",
+      entityId: target.id,
+      summary: `Cuenta de personal ${target.email} (${target.role}) eliminada permanentemente por ${input.actorEmail}.`,
+    });
+
+    return { deletedId: target.id, email: target.email };
+  });
+}
+
+/**
+ * Enforces role-based and warehouse-scoped data minimization for administrative snapshots
+ * (SEC-06A & NEW-01). Strips all staff passwords, security PINs, MFA TOTP secrets,
+ * cart recovery tokens, and unauthorized customer/order collections.
+ */
+export function filterAdminSnapshotForSession(
+  db: CommerceDatabaseState,
+  session: AdminSession,
+) {
+  const role = session.role;
+  const whScope =
+    !isOwnerRole(role) && role !== "ADMIN" && session.assignedWarehouseId
+      ? session.assignedWarehouseId
+      : null;
+
+  const canReadOrders = hasPermission(role, "orders:read");
+  const canWriteOrders = hasPermission(role, "orders:write");
+  const canReadCustomers = hasPermission(role, "customers:read");
+  const canReadPurchasing = hasPermission(role, "purchasing:read");
+  const canReadShipping = hasPermission(role, "shipping:read");
+  const canReadReturns = hasPermission(role, "returns:read");
+  const canReadDiscounts = hasPermission(role, "discounts:read");
+  const isEffectiveOwner =
+    isOwnerRole(role) &&
+    isOwnerRole(session.baseRole ?? role) &&
+    session.userId === CANONICAL_OWNER_ID;
+
+  return {
+    session,
+    wompiConfig: inspectWompiConfiguration({
+      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+    }),
+    wompiRuntimeAuth: db.wompiRuntimeAuth ?? {
+      livePaymentsExplicitlyAuthorized:
+        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
+      authorizedByEmail: null,
+      authorizedAt: null,
+    },
+    analytics: computeEnterpriseAnalytics(db),
+    warehouses: db.warehouses,
+    suppliers: canReadPurchasing ? db.suppliers : [],
+    products: db.products,
+    inventoryLevels: whScope
+      ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)
+      : db.inventoryLevels,
+    inventoryMovements: (whScope
+      ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
+      : db.inventoryMovements
+    ).slice(0, 60),
+    stockTransfers: whScope
+      ? db.stockTransfers.filter(
+          (t) =>
+            t.sourceWarehouseId === whScope || t.destinationWarehouseId === whScope,
+        )
+      : db.stockTransfers,
+    purchaseOrders: canReadPurchasing
+      ? whScope
+        ? db.purchaseOrders.filter((po) => po.warehouseId === whScope)
+        : db.purchaseOrders
+      : [],
+    customers: canReadCustomers ? db.customers : [],
+    orders: canReadOrders ? db.orders : [],
+    payments: canWriteOrders ? (db.payments ?? []) : [],
+    webhookEvents: canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
+    abandonedCarts: canReadOrders
+      ? (db.abandonedCarts ?? []).map(({ recoveryToken: _rt, ...safeCart }) => ({
+          ...safeCart,
+          recoveryToken: "[REDACTED]",
+        }))
+      : [],
+    abandonedCartConfig: db.abandonedCartConfig,
+    codSettings: db.codSettings,
+    reviews: db.reviews ?? [],
+    staffAccounts: isEffectiveOwner
+      ? (db.staffAccounts ?? []).map(
+          ({ password: _p, securityPin: _pin, totpSecret: _totp, ...rest }) => ({
+            ...rest,
+            hasMfaConfigured: Boolean(_totp || _pin),
+          }),
+        )
+      : [],
+    shipments: canReadShipping
+      ? whScope
+        ? db.shipments.filter((s) => s.warehouseId === whScope)
+        : db.shipments
+      : [],
+    returns: canReadReturns ? db.returns : [],
+    discounts: canReadDiscounts ? db.discounts : [],
+    notifications: db.notifications.slice(0, 30),
+    auditLogs: isEffectiveOwner ? db.auditLogs.slice(0, 40) : [],
+  };
+}
+
+/**
+ * Evaluates authorization, warehouse scope, dispatch readiness, and exact collectible COD
+ * balance for a shipping label (SEC-03A, SEC-05B, SEC-05D).
+ */
+export function evaluateShippingLabelEligibility(input: {
+  shipment: Shipment;
+  order?: Order;
+  session: AdminSession | null;
+  queryToken?: string;
+}):
+  | {
+      ok: true;
+      isCodToCollect: boolean;
+      collectibleBalanceCop: number;
+      declaredValueCop: number;
+      bannerText: string;
+    }
+  | {
+      ok: false;
+      httpStatus: 401 | 403 | 409;
+      error: string;
+    } {
+  const { shipment, order, session, queryToken } = input;
+
+  let warehouseScopeAllowed = true;
+  if (session) {
+    try {
+      assertWarehouseScope(session, shipment.warehouseId);
+    } catch {
+      warehouseScopeAllowed = false;
+    }
+  }
+
+  const adminAuthorized =
+    session !== null &&
+    warehouseScopeAllowed &&
+    (hasPermission(session.role, "shipping:read") ||
+      hasPermission(session.role, "orders:read"));
+
+  const cleanToken = (queryToken ?? "").trim();
+  const tokenAuthorized =
+    Boolean(cleanToken) &&
+    Boolean(order) &&
+    (cleanToken === order?.trackingToken ||
+      (order
+        ? verifyTrackingToken(order.orderNumber, order.customerEmail, cleanToken)
+        : false));
+
+  if (!adminAuthorized && !tokenAuthorized) {
+    const httpStatus = session && !warehouseScopeAllowed ? 403 : 401;
+    return {
+      ok: false,
+      httpStatus,
+      error:
+        session && !warehouseScopeAllowed
+          ? `Acceso denegado por alcance de bodega: tu cuenta está asignada a '${session.assignedWarehouseId}' y este envío pertenece a '${shipment.warehouseId}'.`
+          : "No autorizado para acceder al rótulo logístico de este envío.",
+    };
+  }
+
+  if (!order || order.status === "on_hold" || order.status === "cancelled") {
+    return {
+      ok: false,
+      httpStatus: 409,
+      error:
+        "Generación de rótulo retenida para revisión: el pedido se encuentra en retención (on_hold), cancelado o sin orden válida asociada.",
+    };
+  }
+
+  const codMode = order.codControl?.codPaymentMode;
+  const isCodMode =
+    codMode === "COD_FULL_ON_DELIVERY" ||
+    codMode === "COD_SHIPPING_PREPAID" ||
+    order.paymentProvider === "CASH_ON_DELIVERY";
+
+  if (
+    codMode === "COD_SHIPPING_PREPAID" &&
+    (order.paidAmountCop ?? 0) < (order.amountDueNowCop ?? order.shippingCost)
+  ) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      error:
+        "Generación de rótulo retenida: falta confirmar el pago anticipado del flete antes de emitir el rótulo de despacho.",
+    };
+  }
+
+  const collectibleCop = order.remainingBalanceOnDeliveryCop;
+  if (
+    isCodMode &&
+    order.paymentStatus !== "paid" &&
+    (typeof collectibleCop !== "number" ||
+      !Number.isFinite(collectibleCop) ||
+      collectibleCop <= 0)
+  ) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      error:
+        "Generación de rótulo retenida para revisión: el saldo contraentrega a recaudar por la transportadora es desconocido o inconsistente.",
+    };
+  }
+
+  const isCodToCollect =
+    isCodMode &&
+    order.paymentStatus !== "paid" &&
+    typeof collectibleCop === "number" &&
+    collectibleCop > 0;
+  const roundedCollectible = isCodToCollect ? Math.round(collectibleCop) : 0;
+
+  return {
+    ok: true,
+    isCodToCollect,
+    collectibleBalanceCop: roundedCollectible,
+    declaredValueCop: Math.round(shipment.declaredValue),
+    bannerText: isCodToCollect
+      ? `COBRAR AL DESTINATARIO: $${roundedCollectible.toLocaleString("es-CO")} COP`
+      : "PAGO YA CONFIRMADO — NO COBRAR AL ENTREGAR",
+  };
+}
+
 

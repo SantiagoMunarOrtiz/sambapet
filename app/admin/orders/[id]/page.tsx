@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { getAdminPortalStateAction } from "@/app/actions/commerce";
+import {
+  adminGetOrderTraceabilityAction,
+  getAdminPortalStateAction,
+} from "@/app/actions/commerce";
 import { AdminLoginGate } from "@/components/admin/AdminLoginGate";
-import { commerceDb } from "@/lib/commerce/db";
-import { getOrderCompleteTraceability } from "@/lib/commerce/engine";
+import { hasPermission } from "@/lib/commerce/auth";
 import { BUSINESS_LINE_LABELS } from "@/lib/commerce/types";
 
 export const metadata: Metadata = {
@@ -27,7 +29,7 @@ async function OrderTraceabilityContent({
     getAdminPortalStateAction(),
   ]);
 
-  if (!portalState.hostAllowed || !portalState.authenticated) {
+  if (!portalState.hostAllowed || !portalState.authenticated || !portalState.snapshot) {
     return (
       <AdminLoginGate
         hostAllowed={portalState.hostAllowed}
@@ -36,9 +38,35 @@ async function OrderTraceabilityContent({
     );
   }
 
-  const trace = commerceDb.read((db) =>
-    getOrderCompleteTraceability(db, decodeURIComponent(id)),
-  );
+  const activeSession = portalState.snapshot.session;
+  if (!hasPermission(activeSession.role, "orders:read")) {
+    return (
+      <div className="min-h-dvh bg-slate-50 pt-[calc(var(--header-h)+2.5rem)] pb-20 text-slate-900">
+        <div className="container-x max-w-2xl">
+          <div className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs">
+            <span className="inline-block rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-800">
+              ACCESO DENEGADO · RBAC
+            </span>
+            <h1 className="mt-3 text-xl font-bold text-slate-900">
+              No tienes permiso para consultar expedientes de pedidos
+            </h1>
+            <p className="mt-2 text-xs text-slate-600">
+              El rol activo (<strong>{activeSession.role}</strong>) no cuenta con el permiso{" "}
+              <code>orders:read</code> requerido para ver datos personales de clientes y trazabilidad financiera.
+            </p>
+            <Link
+              href="/admin"
+              className="mt-6 inline-block rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065f46]"
+            >
+              ← Volver al Panel Administrativo
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const trace = await adminGetOrderTraceabilityAction(decodeURIComponent(id));
 
   if (!trace) notFound();
 

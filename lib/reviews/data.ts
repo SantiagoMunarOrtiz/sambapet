@@ -47,7 +47,7 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
 }> = [
   {
     handle: "quavite-chrome-pro",
-    title: "Purificador de Grifo Quavite Chrome Pro (Geyser Euro)",
+    title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
     variants: [
@@ -57,7 +57,7 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
   },
   {
     handle: "quavite-titanium-matte",
-    title: "Purificador Quavite Titanium Matte",
+    title: "Purificador de Grifo VIDECOL Edición Titanio Mate",
     businessLine: "WATER_FILTERS",
     category: "Filtros de Agua",
     variants: ["Edición Titanio Mate", "Pack Titanio + 2 Recambios Aragon"],

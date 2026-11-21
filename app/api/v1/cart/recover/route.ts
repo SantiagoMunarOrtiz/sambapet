@@ -34,7 +34,14 @@ export async function GET(req: NextRequest) {
   if (req.headers.get("accept")?.includes("application/json")) {
     return NextResponse.json({
       ok: true,
-      cart: result.cart,
+      cart: {
+        id: result.cart.id,
+        status: result.cart.status,
+        items: result.cart.items,
+        subtotalCop: result.cart.subtotalCop,
+        totalQuantity: result.cart.totalQuantity,
+        recoveredAt: result.cart.recoveredAt,
+      },
     });
   }
 

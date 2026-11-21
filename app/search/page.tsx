@@ -104,7 +104,7 @@ async function SearchResults({ searchParams }: Props) {
                 : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
             }`}
           >
-            🌱 Solo Productos ecológicos
+            🌱 Solo Desechables ecológicos
           </Link>
         </div>
       </div>
@@ -134,9 +134,11 @@ async function SearchResults({ searchParams }: Props) {
             </Link>
           </div>
         ) : (
-          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid items-stretch gap-8 sm:grid-cols-2 lg:grid-cols-3">
             {products.map((product) => (
-              <ProductCard key={product.id} product={product} />
+              <div key={product.id} className="flex h-full w-full">
+                <ProductCard key={product.id} product={product} />
+              </div>
             ))}
           </div>
         )}

@@ -24,8 +24,9 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
+    const isProd = process.env.NODE_ENV === "production";
     const securityHeaders = [
-      { key: "X-Frame-Options", value: "DENY" },
+      ...(isProd ? [{ key: "X-Frame-Options", value: "DENY" }] : []),
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -41,8 +42,7 @@ const nextConfig: NextConfig = {
       },
       {
         key: "Content-Security-Policy",
-        value:
-          "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;",
+        value: `${isProd ? "frame-ancestors 'none'; " : ""}base-uri 'self'; object-src 'none'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
       },
     ];
 

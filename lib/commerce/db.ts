@@ -3,6 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { eventBus } from "./events";
 import {
+  ensureEnvLocalLoaded,
+  ensurePostgresMigrationsApplied,
+  fetchPostgresStateSync,
+  getPostgresPool,
+  isPostgresConfigured,
+  sanitizeDatabaseError,
+  syncRelationalTablesInTx,
+} from "./postgres";
+import {
   createInitialSeedState,
   DEFAULT_STAFF_ACCOUNTS,
   RESTORED_PUBLISHED_REVIEWS,
@@ -15,133 +24,499 @@ import crypto from "node:crypto";
 // never triggers hot-reload loops when transactions commit to disk.
 const DATA_DIR =
   process.env.QUAVITE_DATA_DIR ?? path.join(os.tmpdir(), "quavite-enterprise-commerce-db");
-const DB_FILE = path.join(DATA_DIR, "commerce-store-prod-v2.json");
 
 interface PendingEvent {
   event: RealtimeEventName;
   data: unknown;
 }
 
-class TransactionalCommerceDB {
+export interface StorageAdapterInspection {
+  adapter: "SHARED_TRANSACTIONAL_VOLUME" | "POSTGRES_CONFIGURED" | "EPHEMERAL_LOCAL_TMPDIR";
+  dataDir: string;
+  dbFile: string;
+  lockFile: string;
+  isSharedAcrossInstances: boolean;
+  isVercelServerless: boolean;
+  productionReady: boolean;
+  warning: string | null;
+}
+
+export function inspectStorageAdapter(customDataDir?: string): StorageAdapterInspection {
+  ensureEnvLocalLoaded();
+  const effectiveDir = customDataDir ?? process.env.QUAVITE_DATA_DIR ?? DATA_DIR;
+  const hasExplicitSharedDir = Boolean(process.env.QUAVITE_DATA_DIR?.trim());
+  const hasPostgresUrl = isPostgresConfigured() && process.env.VERCEL !== "1";
+  const hasExplicitPostgresEnv = Boolean(
+    process.env.DATABASE_URL?.trim() &&
+      !process.env.DATABASE_URL.includes("quavite:quavite_password@localhost:5432"),
+  );
+  const isVercel = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
+
+  if (hasPostgresUrl || (isVercel && hasExplicitPostgresEnv && process.env.QUAVITE_FORCE_EPHEMERAL_CHECK !== "1")) {
+    return {
+      adapter: "POSTGRES_CONFIGURED",
+      dataDir: effectiveDir,
+      dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
+      lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+      isSharedAcrossInstances: true,
+      isVercelServerless: isVercel,
+      productionReady: true,
+      warning: null,
+    };
+  }
+
+  if (hasExplicitSharedDir && !isVercel) {
+    return {
+      adapter: "SHARED_TRANSACTIONAL_VOLUME",
+      dataDir: effectiveDir,
+      dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
+      lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+      isSharedAcrossInstances: true,
+      isVercelServerless: false,
+      productionReady: true,
+      warning: null,
+    };
+  }
+
+  return {
+    adapter: "EPHEMERAL_LOCAL_TMPDIR",
+    dataDir: effectiveDir,
+    dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
+    lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+    isSharedAcrossInstances: hasExplicitSharedDir && !isVercel,
+    isVercelServerless: isVercel,
+    productionReady: !isVercel && process.env.NODE_ENV !== "production",
+    warning:
+      "Almacenamiento basado en sistema de archivos local (/tmp). En despliegues serverless multi-instancia (Vercel), cada función tiene un /tmp aislado y efímero; se requiere PostgreSQL compartido (DATABASE_URL) antes de habilitar pagos reales en producción.",
+  };
+}
+
+function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabaseState {
+  parsed.payments = Array.isArray(parsed.payments) ? parsed.payments : [];
+  parsed.webhookEvents = Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [];
+  parsed.abandonedCarts = Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [];
+  parsed.unsubscribedEmails = Array.isArray(parsed.unsubscribedEmails)
+    ? parsed.unsubscribedEmails
+    : [];
+  parsed.abandonedCartConfig = parsed.abandonedCartConfig ?? {
+    inactivityThresholdMinutes: 30,
+    firstReminderHours: 1,
+    secondReminderHours: 24,
+    finalReminderHours: 72,
+    maxRetries: 3,
+  };
+  parsed.wompiRuntimeAuth = parsed.wompiRuntimeAuth ?? {
+    livePaymentsExplicitlyAuthorized:
+      process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
+    authorizedByEmail: null,
+    authorizedAt: null,
+  };
+  parsed.reviews =
+    Array.isArray(parsed.reviews) && parsed.reviews.length > 0
+      ? parsed.reviews
+      : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+  parsed.staffAccounts =
+    Array.isArray(parsed.staffAccounts) && parsed.staffAccounts.length > 0
+      ? parsed.staffAccounts
+      : DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s }));
+  parsed.codSettings = parsed.codSettings ?? {
+    preferredCodCarrier: "COORDINADORA",
+    coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
+    automatedMessagingConfigured: Boolean(
+      process.env.WHATSAPP_CLOUD_API_TOKEN?.trim() || process.env.TWILIO_AUTH_TOKEN?.trim(),
+    ),
+    requireOrderConfirmationBeforeDispatch: true,
+    allowShippingPrepaymentOption: true,
+    allowFullCodWithoutAdvance: true,
+    defaultRequireShippingAdvanceForCod: false,
+    cancellationAndAdvanceRefundPolicy:
+      "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
+  };
+
+  const seedRef = createInitialSeedState();
+  parsed.sequences = { ...seedRef.sequences, ...parsed.sequences };
+  for (const p of parsed.products) {
+    if (!p.businessLine) {
+      p.businessLine = p.reference?.startsWith("ECO")
+        ? "ECOLOGICAL_PRODUCTS"
+        : "WATER_FILTERS";
+    }
+    if (!p.cardConfig) {
+      p.cardConfig = {
+        backgroundColor:
+          p.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
+        imageScale: 1,
+        imagePositionX: 50,
+        imagePositionY: 50,
+        objectFit: "contain",
+      };
+    }
+  }
+  for (const seedProd of seedRef.products) {
+    const existingProd = parsed.products.find(
+      (p) => p.id === seedProd.id || p.handle === seedProd.handle,
+    );
+    if (!existingProd) {
+      parsed.products.push(seedProd);
+    } else {
+      if (
+        existingProd.title.includes("Quavite") ||
+        existingProd.title.includes("Chrome Pro")
+      ) {
+        existingProd.title = seedProd.title;
+        existingProd.brand = seedProd.brand;
+        existingProd.seoTitle = seedProd.seoTitle;
+      }
+      if (
+        !existingProd.description ||
+        existingProd.description.length < seedProd.description.length
+      ) {
+        existingProd.description = seedProd.description;
+        existingProd.descriptionHtml = seedProd.descriptionHtml;
+      }
+      existingProd.technicalSpecs =
+        existingProd.technicalSpecs || seedProd.technicalSpecs;
+      existingProd.installationGuide =
+        existingProd.installationGuide || seedProd.installationGuide;
+      existingProd.capacityInfo =
+        existingProd.capacityInfo || seedProd.capacityInfo;
+      existingProd.warrantyInfo =
+        existingProd.warrantyInfo || seedProd.warrantyInfo;
+      existingProd.sustainability =
+        existingProd.sustainability ?? seedProd.sustainability;
+      if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {
+        existingProd.mercadoLibreUrl = seedProd.mercadoLibreUrl;
+        existingProd.mercadoLibreEnabled = seedProd.mercadoLibreEnabled ?? true;
+      }
+    }
+  }
+  for (const rev of parsed.reviews ?? []) {
+    if (
+      rev.productTitle &&
+      (rev.productTitle.includes("Quavite") || rev.productTitle.includes("Chrome Pro"))
+    ) {
+      const matchedProd = parsed.products.find(
+        (p) => p.id === rev.productId || p.handle === rev.productHandle,
+      );
+      if (matchedProd) {
+        rev.productTitle = matchedProd.title;
+      }
+    }
+  }
+  for (const seedLvl of seedRef.inventoryLevels) {
+    if (
+      !parsed.inventoryLevels.some(
+        (l) => l.variantId === seedLvl.variantId && l.warehouseId === seedLvl.warehouseId,
+      )
+    ) {
+      parsed.inventoryLevels.push(seedLvl);
+    }
+  }
+  for (const mov of parsed.inventoryMovements ?? []) {
+    if (!mov.businessLine) {
+      const prod = parsed.products.find((p) => p.id === mov.productId);
+      mov.businessLine = prod?.businessLine ?? "WATER_FILTERS";
+      mov.productTitle = mov.productTitle ?? prod?.title;
+    }
+  }
+  for (const ord of parsed.orders ?? []) {
+    for (const item of ord.items ?? []) {
+      if (!item.businessLineSnapshot) {
+        const prod = parsed.products.find((p) => p.id === item.productId);
+        item.businessLineSnapshot = prod?.businessLine ?? "WATER_FILTERS";
+        item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Sistemas de Grifo";
+        item.presentationSnapshot = item.presentationSnapshot ?? item.variantTitle;
+      }
+    }
+  }
+  return parsed;
+}
+
+export class TransactionalCommerceDB {
   private state: CommerceDatabaseState | null = null;
+  private lastDiskMtimeMs = 0;
+  private lastPgSyncAtMs = 0;
   private historicalReviewsSynced = false;
   private lockPromise: Promise<void> = Promise.resolve();
+  private readonly dataDir: string;
+  private readonly dbFile: string;
+  private readonly lockFile: string;
+  private readonly lockTimeoutMs: number;
+  private readonly staleLockThresholdMs: number;
+  private readonly usePostgres: boolean;
+  private readonly pgTenantId: string;
+  private readonly syncRelationalTables: boolean;
 
-  private load(): CommerceDatabaseState {
-    if (this.state) {
-      if (!this.historicalReviewsSynced) {
-        this.historicalReviewsSynced = true;
-        if (!Array.isArray(this.state.reviews) || this.state.reviews.length === 0) {
-          this.state.reviews = RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
-          this.persist(this.state);
-        }
+  constructor(
+    customDbFile?: string,
+    options?: {
+      lockTimeoutMs?: number;
+      staleLockThresholdMs?: number;
+      forcePostgres?: boolean;
+      pgTenantId?: string;
+      syncRelationalTables?: boolean;
+    },
+  ) {
+    ensureEnvLocalLoaded();
+    if (customDbFile) {
+      this.dbFile = customDbFile;
+      this.dataDir = path.dirname(customDbFile);
+    } else {
+      this.dataDir = process.env.QUAVITE_DATA_DIR ?? DATA_DIR;
+      this.dbFile = path.join(this.dataDir, "commerce-store-prod-v2.json");
+    }
+    this.lockFile = `${this.dbFile}.lock`;
+    this.lockTimeoutMs =
+      options?.lockTimeoutMs ??
+      Number(process.env.QUAVITE_DB_LOCK_TIMEOUT_MS ?? 5000);
+    this.staleLockThresholdMs =
+      options?.staleLockThresholdMs ??
+      Number(process.env.QUAVITE_DB_STALE_LOCK_MS ?? 15000);
+
+    // Use isolated local files during automated unit test runner (`NODE_TEST_CONTEXT`) or when a custom file/dir
+    // is explicitly provided, unless `forcePostgres: true` is specified. In Next.js / Vercel runtime, use PostgreSQL.
+    const isUnitTestProcess =
+      Boolean(process.env.NODE_TEST_CONTEXT) ||
+      Boolean(customDbFile) ||
+      Boolean(process.env.QUAVITE_DATA_DIR?.trim());
+    this.usePostgres =
+      options?.forcePostgres === true
+        ? isPostgresConfigured()
+        : !isUnitTestProcess && isPostgresConfigured();
+    this.pgTenantId = options?.pgTenantId ?? "singleton";
+    this.syncRelationalTables =
+      options?.syncRelationalTables ?? (this.pgTenantId === "singleton");
+  }
+
+  getLockFilePath(): string {
+    return this.lockFile;
+  }
+
+  getDbFilePath(): string {
+    return this.dbFile;
+  }
+
+  private async acquireCrossProcessLock(): Promise<() => void> {
+    try {
+      if (!fs.existsSync(/*turbopackIgnore: true*/ this.dataDir)) {
+        fs.mkdirSync(/*turbopackIgnore: true*/ this.dataDir, { recursive: true });
       }
-      return this.state;
+    } catch {
+      // Ignore if read-only
+    }
+
+    const start = Date.now();
+    while (true) {
+      try {
+        const fd = fs.openSync(/*turbopackIgnore: true*/ this.lockFile, "wx");
+        fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, "utf8");
+        fs.closeSync(fd);
+        return () => {
+          try {
+            fs.unlinkSync(/*turbopackIgnore: true*/ this.lockFile);
+          } catch {
+            // Ignore unlink error
+          }
+        };
+      } catch {
+        // Only evict a lockfile if it exceeds staleLockThresholdMs
+        try {
+          const stat = fs.statSync(/*turbopackIgnore: true*/ this.lockFile);
+          if (Date.now() - stat.mtimeMs > this.staleLockThresholdMs) {
+            fs.unlinkSync(/*turbopackIgnore: true*/ this.lockFile);
+            continue;
+          }
+        } catch {
+          // Lock was just released
+        }
+        if (Date.now() - start >= this.lockTimeoutMs) {
+          throw new Error(
+            `DB_LOCK_TIMEOUT: No se pudo adquirir el bloqueo transaccional exclusivo (${this.lockFile}) tras ${this.lockTimeoutMs}ms. Escritura abortada para proteger la integridad de los datos.`,
+          );
+        }
+        await new Promise((r) => setTimeout(r, 4));
+      }
+    }
+  }
+
+  /**
+   * Simulates a worker restart by clearing all in-memory cached state, forcing
+   * subsequent reads/writes to load solely from durable storage.
+   */
+  simulateWorkerRestart(): void {
+    this.state = null;
+    this.lastDiskMtimeMs = 0;
+    this.lastPgSyncAtMs = 0;
+  }
+
+  isUsingPostgres(): boolean {
+    return this.usePostgres;
+  }
+
+  /**
+   * Non-destructively initializes the production PostgreSQL schema and seeds initial
+   * catalog/warehouse/staff records ONLY if the database is currently empty.
+   * If existing records already exist in PostgreSQL, preserves them and synchronizes
+   * the 25 normalized relational tables.
+   */
+  async seedAndSyncProductionPostgres(): Promise<{
+    migrationVersion: string;
+    wasEmpty: boolean;
+    version: number;
+    productsCount: number;
+    ordersCount: number;
+  }> {
+    const mig = await ensurePostgresMigrationsApplied();
+    const pool = getPostgresPool();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query(
+        `SELECT version, state_json FROM commerce_state_store WHERE id = $1 FOR UPDATE`,
+        [this.pgTenantId],
+      );
+
+      let stateToPersist: CommerceDatabaseState;
+      let nextVersion = 1;
+      let wasEmpty = false;
+
+      if (existing.rows.length > 0 && existing.rows[0]?.state_json) {
+        stateToPersist = normalizeHydratedState(
+          existing.rows[0].state_json as CommerceDatabaseState,
+        );
+        nextVersion = Number(existing.rows[0].version || 1);
+      } else {
+        wasEmpty = true;
+        // Check if there is an existing local state file to migrate non-destructively
+        let localExisting: CommerceDatabaseState | null = null;
+        try {
+          if (fs.existsSync(/*turbopackIgnore: true*/ this.dbFile)) {
+            const raw = fs.readFileSync(/*turbopackIgnore: true*/ this.dbFile, "utf8");
+            const parsed = JSON.parse(raw) as CommerceDatabaseState;
+            if (parsed && Array.isArray(parsed.products)) {
+              localExisting = normalizeHydratedState(parsed);
+            }
+          }
+        } catch {
+          // Ignore unreadable local cache
+        }
+        stateToPersist = localExisting ?? normalizeHydratedState(createInitialSeedState());
+        stateToPersist.activeAdminSessionToken = null;
+      }
+
+      if (this.syncRelationalTables) {
+        await syncRelationalTablesInTx(client, stateToPersist);
+      }
+
+      await client.query(
+        `INSERT INTO commerce_state_store (id, version, state_json, updated_at)
+         VALUES ($1, $2, $3::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           version = EXCLUDED.version,
+           state_json = EXCLUDED.state_json,
+           updated_at = NOW()`,
+        [this.pgTenantId, nextVersion, JSON.stringify(stateToPersist)],
+      );
+
+      await client.query("COMMIT");
+      this.state = stateToPersist;
+      this.lastPgSyncAtMs = Date.now();
+      this.persist(stateToPersist);
+
+      return {
+        migrationVersion: mig.version,
+        wasEmpty,
+        version: nextVersion,
+        productsCount: stateToPersist.products.length,
+        ordersCount: stateToPersist.orders.length,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw new Error(
+        `Error sincronizando PostgreSQL (${this.pgTenantId}): ${sanitizeDatabaseError(err)}`,
+      );
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Exports a complete, isolated backup snapshot of the current durable state.
+   */
+  exportBackupSnapshot(): CommerceDatabaseState {
+    const current = this.load(true);
+    return JSON.parse(JSON.stringify(current)) as CommerceDatabaseState;
+  }
+
+  /**
+   * Restores a backup snapshot atomically into this database instance.
+   */
+  async restoreBackupSnapshot(snapshot: CommerceDatabaseState): Promise<void> {
+    await this.withTransaction((db) => {
+      const cloned = JSON.parse(JSON.stringify(snapshot)) as CommerceDatabaseState;
+      for (const key of Object.keys(db) as Array<keyof CommerceDatabaseState>) {
+        delete db[key];
+      }
+      Object.assign(db, cloned);
+    });
+  }
+
+  private load(forceDiskReload = false): CommerceDatabaseState {
+    // 1. Authoritative PostgreSQL hydration path when PostgreSQL is active
+    if (this.usePostgres) {
+      const cacheFresh =
+        this.state !== null &&
+        !forceDiskReload &&
+        Date.now() - this.lastPgSyncAtMs < 2000;
+      if (cacheFresh && this.state) {
+        return this.state;
+      }
+
+      const pgRes = fetchPostgresStateSync(this.pgTenantId);
+      if (pgRes.ok && pgRes.found && pgRes.state && Array.isArray(pgRes.state.products)) {
+        const normalized = normalizeHydratedState(pgRes.state);
+        this.historicalReviewsSynced = true;
+        this.state = normalized;
+        this.lastPgSyncAtMs = Date.now();
+        this.persist(normalized);
+        return this.state;
+      }
+    }
+
+    // 2. Local disk cache / standalone file path
+    if (this.state && !forceDiskReload) {
+      let diskChanged = false;
+      try {
+        if (fs.existsSync(/*turbopackIgnore: true*/ this.dbFile)) {
+          const stat = fs.statSync(/*turbopackIgnore: true*/ this.dbFile);
+          if (stat.mtimeMs > this.lastDiskMtimeMs + 0.5) {
+            diskChanged = true;
+          }
+        }
+      } catch {
+        // Ignore stat error
+      }
+      if (!diskChanged) {
+        if (!this.historicalReviewsSynced) {
+          this.historicalReviewsSynced = true;
+          if (!Array.isArray(this.state.reviews) || this.state.reviews.length === 0) {
+            this.state.reviews = RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+            this.persist(this.state);
+          }
+        }
+        return this.state;
+      }
     }
 
     try {
-      if (fs.existsSync(/*turbopackIgnore: true*/ DB_FILE)) {
-        const raw = fs.readFileSync(/*turbopackIgnore: true*/ DB_FILE, "utf8");
+      if (fs.existsSync(/*turbopackIgnore: true*/ this.dbFile)) {
+        const raw = fs.readFileSync(/*turbopackIgnore: true*/ this.dbFile, "utf8");
         const parsed = JSON.parse(raw) as CommerceDatabaseState;
         if (parsed && Array.isArray(parsed.products) && Array.isArray(parsed.inventoryLevels)) {
-          parsed.payments = Array.isArray(parsed.payments) ? parsed.payments : [];
-          parsed.webhookEvents = Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [];
-          parsed.abandonedCarts = Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [];
-          parsed.unsubscribedEmails = Array.isArray(parsed.unsubscribedEmails)
-            ? parsed.unsubscribedEmails
-            : [];
-          parsed.abandonedCartConfig = parsed.abandonedCartConfig ?? {
-            inactivityThresholdMinutes: 30,
-            firstReminderHours: 1,
-            secondReminderHours: 24,
-            finalReminderHours: 72,
-            maxRetries: 3,
-          };
-          parsed.wompiRuntimeAuth = parsed.wompiRuntimeAuth ?? {
-            livePaymentsExplicitlyAuthorized:
-              process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
-            authorizedByEmail: null,
-            authorizedAt: null,
-          };
-          parsed.reviews =
-            Array.isArray(parsed.reviews) && parsed.reviews.length > 0
-              ? parsed.reviews
-              : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
-          parsed.staffAccounts =
-            Array.isArray(parsed.staffAccounts) && parsed.staffAccounts.length > 0
-              ? parsed.staffAccounts
-              : DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s }));
-          parsed.codSettings = parsed.codSettings ?? {
-            preferredCodCarrier: "COORDINADORA",
-            coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
-            automatedMessagingConfigured: Boolean(
-              process.env.WHATSAPP_CLOUD_API_TOKEN?.trim() || process.env.TWILIO_AUTH_TOKEN?.trim(),
-            ),
-            requireOrderConfirmationBeforeDispatch: true,
-            allowShippingPrepaymentOption: true,
-            allowFullCodWithoutAdvance: true,
-            defaultRequireShippingAdvanceForCod: false,
-            cancellationAndAdvanceRefundPolicy:
-              "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
-          };
-
-          // Non-destructive migration for two business lines (WATER_FILTERS & ECOLOGICAL_PRODUCTS)
-          const seedRef = createInitialSeedState();
-          parsed.sequences = { ...seedRef.sequences, ...parsed.sequences };
-          for (const p of parsed.products) {
-            if (!p.businessLine) {
-              p.businessLine = p.reference?.startsWith("ECO")
-                ? "ECOLOGICAL_PRODUCTS"
-                : "WATER_FILTERS";
-            }
-            if (!p.cardConfig) {
-              p.cardConfig = {
-                backgroundColor:
-                  p.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
-                imageScale: 1,
-                imagePositionX: 50,
-                imagePositionY: 50,
-                objectFit: "contain",
-              };
-            }
-          }
-          // Add initial ecological products & inventory levels if not present yet
-          for (const seedProd of seedRef.products) {
-            if (!parsed.products.some((p) => p.id === seedProd.id || p.handle === seedProd.handle)) {
-              parsed.products.push(seedProd);
-            }
-          }
-          for (const seedLvl of seedRef.inventoryLevels) {
-            if (
-              !parsed.inventoryLevels.some(
-                (l) => l.variantId === seedLvl.variantId && l.warehouseId === seedLvl.warehouseId,
-              )
-            ) {
-              parsed.inventoryLevels.push(seedLvl);
-            }
-          }
-          // Backfill businessLine on historical movements and order items without altering totals
-          for (const mov of parsed.inventoryMovements ?? []) {
-            if (!mov.businessLine) {
-              const prod = parsed.products.find((p) => p.id === mov.productId);
-              mov.businessLine = prod?.businessLine ?? "WATER_FILTERS";
-              mov.productTitle = mov.productTitle ?? prod?.title;
-            }
-          }
-          for (const ord of parsed.orders ?? []) {
-            for (const item of ord.items ?? []) {
-              if (!item.businessLineSnapshot) {
-                const prod = parsed.products.find((p) => p.id === item.productId);
-                item.businessLineSnapshot = prod?.businessLine ?? "WATER_FILTERS";
-                item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Sistemas de Grifo";
-                item.presentationSnapshot = item.presentationSnapshot ?? item.variantTitle;
-              }
-            }
-          }
-
+          const normalized = normalizeHydratedState(parsed);
           this.historicalReviewsSynced = true;
-          this.state = parsed;
-          this.persist(parsed);
+          this.state = normalized;
+          this.persist(normalized);
           return this.state;
         }
       }
@@ -157,12 +532,17 @@ class TransactionalCommerceDB {
 
   private persist(state: CommerceDatabaseState): void {
     try {
-      if (!fs.existsSync(/*turbopackIgnore: true*/ DATA_DIR)) {
-        fs.mkdirSync(/*turbopackIgnore: true*/ DATA_DIR, { recursive: true });
+      if (!fs.existsSync(/*turbopackIgnore: true*/ this.dataDir)) {
+        fs.mkdirSync(/*turbopackIgnore: true*/ this.dataDir, { recursive: true });
       }
-      const tmpFile = `${DB_FILE}.tmp.${process.pid}.${Date.now()}`;
+      const tmpFile = `${this.dbFile}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
       fs.writeFileSync(/*turbopackIgnore: true*/ tmpFile, JSON.stringify(state, null, 2), "utf8");
-      fs.renameSync(/*turbopackIgnore: true*/ tmpFile, /*turbopackIgnore: true*/ DB_FILE);
+      fs.renameSync(/*turbopackIgnore: true*/ tmpFile, /*turbopackIgnore: true*/ this.dbFile);
+      try {
+        this.lastDiskMtimeMs = fs.statSync(/*turbopackIgnore: true*/ this.dbFile).mtimeMs;
+      } catch {
+        this.lastDiskMtimeMs = Date.now();
+      }
     } catch {
       // In read-only serverless environments, in-memory state remains authoritative for the instance
     }
@@ -211,64 +591,223 @@ class TransactionalCommerceDB {
     });
 
     await prevLock;
-
-    const current = this.load();
-    // Deep clone for atomic rollback guarantee
-    const workingCopy = JSON.parse(JSON.stringify(current)) as CommerceDatabaseState;
-    const pendingEvents: PendingEvent[] = [];
-
-    const outbox = {
-      emit: (event: RealtimeEventName, data: unknown) => {
-        pendingEvents.push({ event, data });
-      },
-      notify: (input: {
-        idempotencyKey: string;
-        channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
-        recipient: string;
-        eventTrigger: RealtimeEventName;
-        title: string;
-        body: string;
-      }) => {
-        if (workingCopy.notifications.some((n) => n.idempotencyKey === input.idempotencyKey)) {
-          return;
-        }
-        const notif: SystemNotification = {
-          id: `notif-${crypto.randomUUID().slice(0, 8)}`,
-          idempotencyKey: input.idempotencyKey,
-          channel: input.channel ?? "IN_APP",
-          recipient: input.recipient,
-          eventTrigger: input.eventTrigger,
-          title: input.title,
-          body: input.body,
-          read: false,
-          createdAt: new Date().toISOString(),
-        };
-        workingCopy.notifications.unshift(notif);
-      },
-      audit: (input: {
-        actorEmail: string;
-        actorRole: UserRole;
-        action: string;
-        entityType: string;
-        entityId: string;
-        summary: string;
-      }) => {
-        const entry: AuditLogEntry = {
-          id: `aud-${crypto.randomUUID().slice(0, 8)}`,
-          actorEmail: input.actorEmail,
-          actorRole: input.actorRole,
-          action: input.action,
-          entityType: input.entityType,
-          entityId: input.entityId,
-          summary: input.summary,
-          createdAt: new Date().toISOString(),
-        };
-        workingCopy.auditLogs.unshift(entry);
-      },
-    };
+    let releaseCrossProcessLock: (() => void) | undefined;
 
     try {
+      if (this.usePostgres) {
+        await ensurePostgresMigrationsApplied();
+        const pool = getPostgresPool();
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          const lockedRow = await client.query(
+            `SELECT version, state_json FROM commerce_state_store WHERE id = $1 FOR UPDATE`,
+            [this.pgTenantId],
+          );
+
+          let current: CommerceDatabaseState;
+          let currentVersion = 0;
+          if (lockedRow.rows.length > 0 && lockedRow.rows[0]?.state_json) {
+            currentVersion = Number(lockedRow.rows[0].version || 1);
+            current = normalizeHydratedState(
+              lockedRow.rows[0].state_json as CommerceDatabaseState,
+            );
+          } else {
+            current = normalizeHydratedState(
+              this.state ?? createInitialSeedState(),
+            );
+          }
+
+          const workingCopy = JSON.parse(
+            JSON.stringify(current),
+          ) as CommerceDatabaseState;
+          const pendingEvents: PendingEvent[] = [];
+
+          const outbox = {
+            emit: (event: RealtimeEventName, data: unknown) => {
+              pendingEvents.push({ event, data });
+            },
+            notify: (input: {
+              idempotencyKey: string;
+              channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
+              recipient: string;
+              eventTrigger: RealtimeEventName;
+              title: string;
+              body: string;
+            }) => {
+              if (
+                workingCopy.notifications.some(
+                  (n) => n.idempotencyKey === input.idempotencyKey,
+                )
+              ) {
+                return;
+              }
+              const notif: SystemNotification = {
+                id: `notif-${crypto.randomUUID().slice(0, 8)}`,
+                idempotencyKey: input.idempotencyKey,
+                channel: input.channel ?? "IN_APP",
+                recipient: input.recipient,
+                eventTrigger: input.eventTrigger,
+                title: input.title,
+                body: input.body,
+                read: false,
+                createdAt: new Date().toISOString(),
+              };
+              workingCopy.notifications.unshift(notif);
+            },
+            audit: (input: {
+              actorEmail: string;
+              actorRole: UserRole;
+              action: string;
+              entityType: string;
+              entityId: string;
+              summary: string;
+            }) => {
+              const entry: AuditLogEntry = {
+                id: `aud-${crypto.randomUUID().slice(0, 8)}`,
+                actorEmail: input.actorEmail,
+                actorRole: input.actorRole,
+                action: input.action,
+                entityType: input.entityType,
+                entityId: input.entityId,
+                summary: input.summary,
+                createdAt: new Date().toISOString(),
+              };
+              workingCopy.auditLogs.unshift(entry);
+            },
+          };
+
+          const result = await mutator(workingCopy, outbox);
+
+          if (pendingEvents.length > 0) {
+            if (!Array.isArray(workingCopy.outboxEvents)) {
+              workingCopy.outboxEvents = [];
+            }
+            const nowIso = new Date().toISOString();
+            for (const evt of pendingEvents) {
+              workingCopy.outboxEvents.unshift({
+                id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+                event: evt.event,
+                data: evt.data,
+                createdAt: nowIso,
+              });
+            }
+            if (workingCopy.outboxEvents.length > 200) {
+              workingCopy.outboxEvents.length = 200;
+            }
+          }
+
+          if (this.syncRelationalTables) {
+            await syncRelationalTablesInTx(client, workingCopy);
+          }
+
+          const nextVersion = currentVersion + 1;
+          await client.query(
+            `INSERT INTO commerce_state_store (id, version, state_json, updated_at)
+             VALUES ($1, $2, $3::jsonb, NOW())
+             ON CONFLICT (id) DO UPDATE SET
+               version = EXCLUDED.version,
+               state_json = EXCLUDED.state_json,
+               updated_at = NOW()`,
+            [this.pgTenantId, nextVersion, JSON.stringify(workingCopy)],
+          );
+
+          await client.query("COMMIT");
+
+          this.state = workingCopy;
+          this.lastPgSyncAtMs = Date.now();
+          this.persist(workingCopy);
+
+          for (const evt of pendingEvents) {
+            eventBus.publish(evt.event, evt.data);
+          }
+
+          return result;
+        } catch (err) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
+        }
+      }
+
+      releaseCrossProcessLock = await this.acquireCrossProcessLock();
+      const current = this.load(true);
+      // Deep clone for atomic rollback guarantee
+      const workingCopy = JSON.parse(JSON.stringify(current)) as CommerceDatabaseState;
+      const pendingEvents: PendingEvent[] = [];
+
+      const outbox = {
+        emit: (event: RealtimeEventName, data: unknown) => {
+          pendingEvents.push({ event, data });
+        },
+        notify: (input: {
+          idempotencyKey: string;
+          channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
+          recipient: string;
+          eventTrigger: RealtimeEventName;
+          title: string;
+          body: string;
+        }) => {
+          if (workingCopy.notifications.some((n) => n.idempotencyKey === input.idempotencyKey)) {
+            return;
+          }
+          const notif: SystemNotification = {
+            id: `notif-${crypto.randomUUID().slice(0, 8)}`,
+            idempotencyKey: input.idempotencyKey,
+            channel: input.channel ?? "IN_APP",
+            recipient: input.recipient,
+            eventTrigger: input.eventTrigger,
+            title: input.title,
+            body: input.body,
+            read: false,
+            createdAt: new Date().toISOString(),
+          };
+          workingCopy.notifications.unshift(notif);
+        },
+        audit: (input: {
+          actorEmail: string;
+          actorRole: UserRole;
+          action: string;
+          entityType: string;
+          entityId: string;
+          summary: string;
+        }) => {
+          const entry: AuditLogEntry = {
+            id: `aud-${crypto.randomUUID().slice(0, 8)}`,
+            actorEmail: input.actorEmail,
+            actorRole: input.actorRole,
+            action: input.action,
+            entityType: input.entityType,
+            entityId: input.entityId,
+            summary: input.summary,
+            createdAt: new Date().toISOString(),
+          };
+          workingCopy.auditLogs.unshift(entry);
+        },
+      };
+
       const result = await mutator(workingCopy, outbox);
+
+      // Persist durable outbox events together with the business change
+      if (pendingEvents.length > 0) {
+        if (!Array.isArray(workingCopy.outboxEvents)) {
+          workingCopy.outboxEvents = [];
+        }
+        const nowIso = new Date().toISOString();
+        for (const evt of pendingEvents) {
+          workingCopy.outboxEvents.unshift({
+            id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+            event: evt.event,
+            data: evt.data,
+            createdAt: nowIso,
+          });
+        }
+        if (workingCopy.outboxEvents.length > 200) {
+          workingCopy.outboxEvents.length = 200;
+        }
+      }
+
       // Commit transaction
       this.state = workingCopy;
       this.persist(workingCopy);
@@ -280,17 +819,30 @@ class TransactionalCommerceDB {
 
       return result;
     } finally {
+      if (releaseCrossProcessLock) {
+        releaseCrossProcessLock();
+      }
       releaseLock();
     }
   }
 
   /**
-   * Reset database to clean seed state (used by automated test suite)
+   * Reset database to clean seed state (used by automated test suite; blocked on production singleton)
    */
   async resetToSeed(): Promise<void> {
+    if (
+      this.usePostgres &&
+      this.pgTenantId === "singleton" &&
+      process.env.NODE_ENV === "production"
+    ) {
+      throw new Error(
+        "Protección de Datos en Producción: resetToSeed() está estrictamente bloqueado contra la base de datos PostgreSQL de producción.",
+      );
+    }
     await this.withTransaction((db) => {
       const fresh = createInitialSeedState();
       Object.assign(db, fresh);
+      db.activeAdminSessionToken = null;
     });
   }
 }

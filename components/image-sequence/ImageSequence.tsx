@@ -429,7 +429,7 @@ export function ImageSequence() {
         >
           <canvas
             ref={canvasRef}
-            aria-label="Secuencia 3D del purificador de agua Quavite Chrome Pro mostrando su núcleo microporoso Aragon"
+            aria-label="Secuencia 3D del purificador de agua VIDECOL mostrando su núcleo microporoso Aragon"
             role="img"
             className="block h-full w-full"
           />
@@ -526,7 +526,7 @@ export function ImageSequence() {
         {/* Barra de progreso inferior */}
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 sm:bottom-5">
           <div className="container-x flex items-center justify-between gap-4 text-xs text-bone/80 sm:gap-6">
-            <span className="eyebrow hidden sm:inline">Despiece 3D · Quavite Chrome Pro</span>
+            <span className="eyebrow hidden sm:inline">Despiece 3D · Purificador de Grifo VIDECOL</span>
             <div className="relative h-px flex-1 overflow-hidden bg-bone/25 sm:max-w-xs">
               <span
                 ref={progressFillRef}

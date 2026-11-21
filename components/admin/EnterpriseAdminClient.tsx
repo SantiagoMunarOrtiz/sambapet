@@ -11,13 +11,17 @@ import {
   adminCreateDiscountAction,
   adminCreateProductAction,
   adminCreatePurchaseOrderAction,
+  adminCreateReturnAction,
   adminCreateShipmentAction,
+  adminCreateSupplierAction,
   adminCreateTransferAction,
   adminCreateWarehouseAction,
   adminDeleteCustomerAction,
   adminDeleteDiscountAction,
   adminDeleteOrderAction,
   adminDeleteProductAction,
+  adminDeleteStaffAccountAction,
+  adminDeleteSupplierAction,
   adminDeleteWarehouseAction,
   adminImportReviewsAction,
   adminInspectReturnAction,
@@ -34,6 +38,7 @@ import {
   adminSetWompiLiveAuthorizationAction,
   adminSyncTransactionWithWompiApiAction,
   adminToggleStaffAccountActiveAction,
+  adminUpdateAbandonedCartConfigAction,
   adminUpdateCodDeliveryAndSettlementAction,
   adminUpdateCodSettingsAction,
   adminUpdateLowStockThresholdAction,
@@ -58,6 +63,13 @@ import {
   type ShipmentStatus,
   type UserRole,
 } from "@/lib/commerce/types";
+import {
+  AdminInventorySection,
+  getInventoryStatusInfo,
+  type GuidedStockActionType,
+  type InventoryStatusFilter,
+} from "./AdminInventorySection";
+import { AdminProductsSection } from "./AdminProductsSection";
 
 export type AdminSection =
   | "dashboard"
@@ -78,23 +90,182 @@ export type AdminSection =
 
 type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 
-const NAV_ITEMS: Array<{ id: AdminSection; label: string; badgeKey?: string }> = [
-  { id: "dashboard", label: "Panel de Control" },
-  { id: "orders", label: "Pedidos y Ventas" },
-  { id: "payments", label: "Monitoreo Pagos Wompi" },
-  { id: "abandoned_carts", label: "Carritos Abandonados" },
-  { id: "products", label: "Productos y Kits BOM" },
-  { id: "inventory", label: "Inventario y Ledger" },
-  { id: "warehouses", label: "Bodegas y Traslados" },
-  { id: "purchasing", label: "Compras y Proveedores" },
-  { id: "customers", label: "Clientes y CRM" },
-  { id: "reviews", label: "Reseñas de Clientes" },
-  { id: "shipping", label: "Envíos y Logística" },
-  { id: "returns", label: "Devoluciones (RMA)" },
-  { id: "discounts", label: "Descuentos" },
-  { id: "analytics", label: "Analítica y BI" },
-  { id: "settings", label: "Seguridad, RBAC y Auditoría" },
+const CLIENT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
+  OWNER: ["*"],
+  SUPER_ADMIN: ["*"],
+  ADMIN: [
+    "products:read",
+    "products:write",
+    "inventory:read",
+    "inventory:write",
+    "warehouses:read",
+    "purchasing:read",
+    "purchasing:write",
+    "orders:read",
+    "orders:write",
+    "shipping:read",
+    "shipping:write",
+    "returns:read",
+    "returns:write",
+    "customers:read",
+    "customers:write",
+    "discounts:read",
+    "discounts:write",
+    "analytics:read",
+  ],
+  SALES_MANAGER: [
+    "products:read",
+    "inventory:read",
+    "orders:read",
+    "orders:write",
+    "customers:read",
+    "customers:write",
+    "discounts:read",
+    "discounts:write",
+    "returns:read",
+    "returns:write",
+    "analytics:read",
+  ],
+  INVENTORY_MANAGER: [
+    "products:read",
+    "products:write",
+    "inventory:read",
+    "inventory:write",
+    "warehouses:read",
+    "warehouses:write",
+    "purchasing:read",
+    "purchasing:write",
+    "returns:read",
+    "analytics:read",
+  ],
+  WAREHOUSE_OPERATOR: [
+    "products:read",
+    "inventory:read",
+    "inventory:write",
+    "warehouses:read",
+    "shipping:read",
+    "shipping:write",
+    "returns:read",
+    "returns:write",
+  ],
+  SUPPORT: [
+    "products:read",
+    "orders:read",
+    "shipping:read",
+    "returns:read",
+    "returns:write",
+    "customers:read",
+  ],
+  VIEWER: [
+    "products:read",
+    "inventory:read",
+    "warehouses:read",
+    "purchasing:read",
+    "orders:read",
+    "shipping:read",
+    "returns:read",
+    "customers:read",
+    "discounts:read",
+    "analytics:read",
+  ],
+  SERVICE_ACCOUNT: ["webhooks:execute", "automation:execute"],
+};
+
+function roleCan(role: UserRole, requiredPerm: string): boolean {
+  const perms = CLIENT_ROLE_PERMISSIONS[role] ?? [];
+  return perms.includes("*") || perms.includes(requiredPerm);
+}
+
+type PrimarySectionId =
+  | "dashboard"
+  | "products"
+  | "inventory"
+  | "orders"
+  | "customers"
+  | "analytics"
+  | "settings";
+
+const PRIMARY_NAV_ITEMS: Array<{
+  id: PrimarySectionId;
+  label: string;
+  description: string;
+  requiredPermissions: string[];
+  childSections: AdminSection[];
+}> = [
+  {
+    id: "dashboard",
+    label: "Inicio",
+    description: "Resumen general, alertas y accesos directos",
+    requiredPermissions: ["products:read"],
+    childSections: ["dashboard"],
+  },
+  {
+    id: "products",
+    label: "Productos",
+    description: "Catálogo, precios, imágenes y publicación",
+    requiredPermissions: ["products:read"],
+    childSections: ["products"],
+  },
+  {
+    id: "inventory",
+    label: "Inventario",
+    description: "Existencias, disponibles, entradas y movimientos",
+    requiredPermissions: ["inventory:read"],
+    childSections: ["inventory"],
+  },
+  {
+    id: "orders",
+    label: "Pedidos",
+    description: "Pedidos por atender, envíos y devoluciones",
+    requiredPermissions: ["orders:read", "shipping:read", "returns:read"],
+    childSections: ["orders", "shipping", "returns"],
+  },
+  {
+    id: "customers",
+    label: "Clientes",
+    description: "Directorio de clientes, reseñas y carritos",
+    requiredPermissions: ["customers:read"],
+    childSections: ["customers", "reviews", "abandoned_carts"],
+  },
+  {
+    id: "analytics",
+    label: "Reportes",
+    description: "Ventas, márgenes y rendimiento por línea",
+    requiredPermissions: ["analytics:read"],
+    childSections: ["analytics"],
+  },
+  {
+    id: "settings",
+    label: "Configuración",
+    description: "Pagos, bodegas, proveedores, descuentos y equipo",
+    requiredPermissions: [
+      "settings:read",
+      "warehouses:read",
+      "purchasing:read",
+      "discounts:read",
+      "orders:write",
+    ],
+    childSections: ["settings", "payments", "warehouses", "purchasing", "discounts"],
+  },
 ];
+
+const SECTION_TITLES: Record<AdminSection, string> = {
+  dashboard: "Inicio · Resumen de la tienda",
+  products: "Productos · Catálogo y publicación",
+  inventory: "Inventario · Existencias y movimientos",
+  orders: "Pedidos · Gestión de ventas y entregas",
+  shipping: "Pedidos · Envíos y guías de transportadora",
+  returns: "Pedidos · Devoluciones y garantías",
+  customers: "Clientes · Directorio comercial",
+  reviews: "Clientes · Reseñas verificadas",
+  abandoned_carts: "Clientes · Carritos por recuperar",
+  analytics: "Reportes · Ventas y rentabilidad",
+  settings: "Configuración · Equipo, permisos y actividad",
+  payments: "Configuración · Pasarela Wompi y Contra Entrega",
+  warehouses: "Configuración · Bodegas y traslados",
+  purchasing: "Configuración · Proveedores y órdenes de compra",
+  discounts: "Configuración · Códigos de descuento",
+};
 
 const SHIPMENT_STATUS_LABELS: Record<ShipmentStatus, string> = {
   ORDER_CONFIRMED: "Pedido Confirmado",
@@ -120,7 +291,11 @@ function cop(amount: number): string {
 }
 
 function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
-  const escapeCell = (v: string | number) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const escapeCell = (v: string | number) => {
+    const raw = String(v ?? "");
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
   const csvContent = [
     headers.map(escapeCell).join(","),
     ...rows.map((r) => r.map(escapeCell).join(",")),
@@ -312,20 +487,105 @@ export function EnterpriseAdminClient({
   const [staffWarehouseId, setStaffWarehouseId] = useState<string>("wh-bog-01");
   const [staffPassword, setStaffPassword] = useState("");
 
+  // Inline Product Editor state
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [editVariantId, setEditVariantId] = useState<string>("");
+  const [editProdTitle, setEditProdTitle] = useState("");
+  const [editProdCategory, setEditProdCategory] = useState("");
+  const [editProdBusinessLine, setEditProdBusinessLine] =
+    useState<BusinessLine>("WATER_FILTERS");
+  const [editProdDesc, setEditProdDesc] = useState("");
+  const [editProdPrice, setEditProdPrice] = useState(0);
+  const [editProdCost, setEditProdCost] = useState(0);
+  const [editProdComparePrice, setEditProdComparePrice] = useState(0);
+  const [editProdCardBg, setEditProdCardBg] = useState("#F4F8FB");
+  const [editProdCardScale, setEditProdCardScale] = useState(1);
+
+  // Supplier CRUD state
+  const [supCode, setSupCode] = useState("");
+  const [supCompany, setSupCompany] = useState("");
+  const [supContact, setSupContact] = useState("");
+  const [supEmail, setSupEmail] = useState("");
+  const [supPhone, setSupPhone] = useState("+57 ");
+  const [supCity, setSupCity] = useState("Bogotá D.C.");
+  const [supLeadDays, setSupLeadDays] = useState(10);
+
+  // Return / RMA Creation state
+  const [rmaOrderId, setRmaOrderId] = useState(
+    initialSnapshot.orders[0]?.id ?? "",
+  );
+  const [rmaQty, setRmaQty] = useState(1);
+  const [rmaReason, setRmaReason] = useState(
+    "Empaque con novedad en transporte / Solicitud de cambio",
+  );
+  const [rmaResolution, setRmaResolution] = useState<
+    "REFUND" | "PARTIAL_REFUND" | "EXCHANGE"
+  >("EXCHANGE");
+
+  // Abandoned Cart Config state
+  const [abInactivityMin, setAbInactivityMin] = useState(
+    initialSnapshot.abandonedCartConfig.inactivityThresholdMinutes,
+  );
+  const [abFirstHours, setAbFirstHours] = useState(
+    initialSnapshot.abandonedCartConfig.firstReminderHours,
+  );
+  const [abSecondHours, setAbSecondHours] = useState(
+    initialSnapshot.abandonedCartConfig.secondReminderHours,
+  );
+  const [abFinalHours, setAbFinalHours] = useState(
+    initialSnapshot.abandonedCartConfig.finalReminderHours,
+  );
+
+  // Mobile Drawer, Dashboard Period & Cross-Section Shortcuts state
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [dashboardPeriod, setDashboardPeriod] = useState<
+    "ALL" | "TODAY" | "LAST_7_DAYS" | "LAST_30_DAYS"
+  >("ALL");
+  const [openCreateProductRequested, setOpenCreateProductRequested] =
+    useState(false);
+  const [inventoryExternalStatusFilter, setInventoryExternalStatusFilter] =
+    useState<InventoryStatusFilter | null>(null);
+  const [inventoryExternalModalTrigger, setInventoryExternalModalTrigger] =
+    useState<{
+      actionType: GuidedStockActionType;
+      variantId?: string;
+      warehouseId?: string;
+    } | null>(null);
+  const [ordersAttentionFilterOnly, setOrdersAttentionFilterOnly] =
+    useState(false);
+
+  // Close mobile navigation drawer on Escape key
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
+  // Keep client snapshot synchronized when Next.js revalidates /admin
+  useEffect(() => {
+    setData(initialSnapshot);
+  }, [initialSnapshot]);
+
   const showToast = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 5000);
   };
 
-  const refreshSnapshot = () => {
-    startTransition(async () => {
-      try {
-        const fresh = await getAdminDashboardSnapshotAction();
-        setData(fresh);
-      } catch (err) {
-        showToast("err", err instanceof Error ? err.message : "Error actualizando datos.");
-      }
-    });
+  const refreshSnapshot = async () => {
+    try {
+      const fresh = await getAdminDashboardSnapshotAction();
+      setData(fresh);
+      return fresh;
+    } catch (err) {
+      showToast(
+        "err",
+        err instanceof Error ? err.message : "Error actualizando datos.",
+      );
+      return null;
+    }
   };
 
   // Lightweight non-blocking real-time event polling (never blocks browser connection pool)
@@ -430,8 +690,145 @@ export function EnterpriseAdminClient({
     return Array.from(new Set(prods.map((p) => p.category).filter(Boolean)));
   }, [data.products, activeBusinessLineView]);
 
+  // Permissions for active session role
+  const canWriteProducts = roleCan(data.session.role, "products:write");
+  const canWriteInventory = roleCan(data.session.role, "inventory:write");
+
+  const allowedPrimaryNavItems = useMemo(() => {
+    return PRIMARY_NAV_ITEMS.filter((item) =>
+      item.requiredPermissions.some((perm) => roleCan(data.session.role, perm)),
+    );
+  }, [data.session.role]);
+
+  const activePrimaryGroup = useMemo<PrimarySectionId>(() => {
+    const found = PRIMARY_NAV_ITEMS.find((item) =>
+      item.childSections.includes(section),
+    );
+    return found?.id ?? "dashboard";
+  }, [section]);
+
+  // Orders requiring attention (pending payment, pending COD confirmation, or paid/confirmed & unfulfilled)
+  const ordersRequiringAttention = useMemo(() => {
+    return data.orders.filter((o) => {
+      if (o.status === "cancelled") return false;
+      const needsCodConfirm =
+        o.paymentProvider === "CASH_ON_DELIVERY" &&
+        o.codControl?.confirmationStatus === "AWAITING_CONFIRMATION";
+      const needsShipment =
+        (o.paymentStatus === "paid" || o.paymentProvider === "CASH_ON_DELIVERY") &&
+        o.fulfillmentStatus !== "fulfilled" &&
+        o.fulfillmentLifecycleStatus !== "DELIVERED" &&
+        o.fulfillmentLifecycleStatus !== "SHIPPED";
+      const isPendingPayment = o.paymentStatus === "pending";
+      return needsCodConfirm || needsShipment || isPendingPayment;
+    });
+  }, [data.orders]);
+
+  // Product-level inventory summary for Inicio
+  const productInventoryOverview = useMemo(() => {
+    return data.products.map((p) => {
+      const levels = data.inventoryLevels.filter((l) => l.productId === p.id);
+      const existencias = levels.reduce((s, l) => s + l.onHand, 0);
+      const disponibles = levels.reduce((s, l) => s + l.available, 0);
+      const reservadas = levels.reduce((s, l) => s + l.committed + l.reserved, 0);
+      const stockMinimo = levels[0]?.reorderPoint ?? 15;
+      const statusInfo = getInventoryStatusInfo(disponibles, stockMinimo);
+      return {
+        product: p,
+        existencias,
+        disponibles,
+        reservadas,
+        stockMinimo,
+        statusInfo,
+      };
+    });
+  }, [data.products, data.inventoryLevels]);
+
+  const lowStockProductsList = useMemo(
+    () =>
+      productInventoryOverview.filter((item) => item.statusInfo.code === "LOW_STOCK"),
+    [productInventoryOverview],
+  );
+
+  const unavailableOrOutOfStockList = useMemo(
+    () =>
+      productInventoryOverview.filter(
+        (item) =>
+          item.statusInfo.code === "OUT_OF_STOCK" || item.product.status !== "ACTIVE",
+      ),
+    [productInventoryOverview],
+  );
+
+  // Period sales calculation for Inicio
+  const periodMetrics = useMemo(() => {
+    const nowMs = Date.now();
+    const cutoffMs =
+      dashboardPeriod === "TODAY"
+        ? nowMs - 24 * 60 * 60 * 1000
+        : dashboardPeriod === "LAST_7_DAYS"
+          ? nowMs - 7 * 24 * 60 * 60 * 1000
+          : dashboardPeriod === "LAST_30_DAYS"
+            ? nowMs - 30 * 24 * 60 * 60 * 1000
+            : 0;
+
+    const periodLabel =
+      dashboardPeriod === "TODAY"
+        ? "Hoy (últimas 24 horas)"
+        : dashboardPeriod === "LAST_7_DAYS"
+          ? "Últimos 7 días"
+          : dashboardPeriod === "LAST_30_DAYS"
+            ? "Últimos 30 días"
+            : "Todo el historial";
+
+    const periodOrders = data.orders.filter((o) => {
+      if (o.status === "cancelled") return false;
+      if (cutoffMs === 0) return true;
+      return new Date(o.createdAt).getTime() >= cutoffMs;
+    });
+
+    const paidPeriodOrders = periodOrders.filter((o) => o.paymentStatus === "paid");
+    const salesCop = paidPeriodOrders.reduce(
+      (sum, o) => sum + Math.max(0, o.total - o.shippingCost),
+      0,
+    );
+    const unitsSold = paidPeriodOrders.reduce(
+      (sum, o) => sum + o.items.reduce((s, i) => s + i.quantity, 0),
+      0,
+    );
+
+    return {
+      periodLabel,
+      paidOrdersCount: paidPeriodOrders.length,
+      totalOrdersCount: periodOrders.length,
+      salesCop,
+      unitsSold,
+    };
+  }, [data.orders, dashboardPeriod]);
+
+  const handleShortcutCreateProduct = () => {
+    setOpenCreateProductRequested(true);
+    setSection("products");
+    setMobileNavOpen(false);
+  };
+
+  const handleShortcutRegisterEntry = (variantId?: string, warehouseId?: string) => {
+    setInventoryExternalModalTrigger({
+      actionType: "ENTRY",
+      variantId,
+      warehouseId,
+    });
+    setSection("inventory");
+    setMobileNavOpen(false);
+  };
+
+  const handleShortcutViewOrders = (attentionOnly = false) => {
+    setOrdersAttentionFilterOnly(attentionOnly);
+    setSection("orders");
+    setMobileNavOpen(false);
+  };
+
   return (
-    <div className="min-h-dvh bg-[#F8FAFC] pt-[var(--header-h)] text-[#0F172A]">
+    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F8FAFC] pt-[var(--header-h)] text-[#0F172A]">
       {toast && (
         <div
           role="status"
@@ -445,17 +842,164 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
+      {/* Barra Superior Móvil (< 1024px) con Botón para Abrir el Cajón de Navegación */}
+      <div className="flex w-full items-center justify-between gap-2 border-b border-slate-200 bg-[#0F172A] px-4 py-3 text-white lg:hidden">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-expanded={mobileNavOpen}
+            aria-controls="admin-mobile-drawer"
+            aria-label="Abrir menú de administración"
+            className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+          >
+            ☰ Menú
+          </button>
+          <div className="min-w-0">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#10B981]">
+              VIDECOL ADMIN
+            </p>
+            <p className="truncate text-xs font-bold text-white">
+              {SECTION_TITLES[section] ?? "Administración"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {canWriteProducts && (
+            <button
+              type="button"
+              onClick={handleShortcutCreateProduct}
+              className="rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white"
+            >
+              + Producto
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Cajón de Navegación Móvil Accesible (Drawer) */}
+      {mobileNavOpen && (
+        <div
+          id="admin-mobile-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menú de navegación administrativa"
+          className="fixed inset-0 z-[95] flex lg:hidden"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <div className="relative z-10 flex h-full w-76 max-w-[85vw] flex-col overflow-y-auto bg-[#0F172A] text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 p-4">
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
+                  VIDECOL · PANEL DE TIENDA
+                </p>
+                <p className="text-sm font-bold text-white">{data.session.name}</p>
+                <p className="text-[11px] text-slate-400">Rol: {data.session.role}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Cerrar menú"
+                className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-bold text-slate-300"
+              >
+                ✕
+              </button>
+            </div>
+
+            <nav aria-label="Menú móvil" className="flex-1 p-3">
+              <ul className="space-y-1.5">
+                {allowedPrimaryNavItems.map((item) => {
+                  const active = activePrimaryGroup === item.id;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSection(item.id);
+                          setMobileNavOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-left transition-colors ${
+                          active
+                            ? "bg-[#047857] text-white shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                        }`}
+                      >
+                        <div>
+                          <span className="block text-xs font-bold">{item.label}</span>
+                          <span
+                            className={`block text-[11px] ${
+                              active ? "text-emerald-100" : "text-slate-400"
+                            }`}
+                          >
+                            {item.description}
+                          </span>
+                        </div>
+                        {item.id === "orders" && ordersRequiringAttention.length > 0 && (
+                          <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-950">
+                            {ordersRequiringAttention.length}
+                          </span>
+                        )}
+                        {item.id === "inventory" && lowStockProductsList.length > 0 && (
+                          <span className="ml-2 rounded-full bg-amber-500/30 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                            {lowStockProductsList.length} bajo
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+
+            <div className="border-t border-slate-800 p-4 text-xs">
+              <div className="flex flex-col gap-2 text-slate-300">
+                <Link
+                  href="/products"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="hover:text-white"
+                >
+                  ↗ Ver tienda pública (/products)
+                </Link>
+                <Link
+                  href="/rastrear"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="hover:text-white"
+                >
+                  ↗ Portal de rastreo (/rastrear)
+                </Link>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  startTransition(async () => {
+                    await logoutAdminAction();
+                    router.refresh();
+                  })
+                }
+                className="mt-3 w-full rounded-xl bg-red-500/20 py-2 text-center text-xs font-bold text-red-300 hover:bg-red-500/30"
+              >
+                🔒 Cerrar sesión
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex min-h-[calc(100dvh-var(--header-h))] flex-col lg:flex-row">
-        {/* Sidebar Administrativo (#0F172A Dark Navy) */}
-        <aside className="w-full shrink-0 bg-[#0F172A] text-white lg:w-68">
+        {/* Sidebar Administrativo de Escritorio (7 Secciones Claras en Español) */}
+        <aside className="hidden w-72 shrink-0 bg-[#0F172A] text-white lg:flex lg:flex-col">
           <div className="border-b border-slate-800 p-5">
             <div className="flex items-center justify-between">
               <div>
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#10B981]">
-                  VIDECOL ENTERPRISE OS
+                  VIDECOL · PANEL COMERCIAL
                 </p>
                 <h1 className="mt-0.5 text-base font-bold tracking-tight text-white">
-                  Centro de Operaciones
+                  Administración de Tienda
                 </h1>
               </div>
               <span
@@ -466,11 +1010,11 @@ export function EnterpriseAdminClient({
                 }`}
               >
                 <span className="size-1.5 rounded-full bg-current" />
-                {liveConnected ? "En Vivo" : "Sincronizando"}
+                {liveConnected ? "Conectado" : "Sincronizando"}
               </span>
             </div>
 
-            <div className="mt-3 rounded-lg bg-slate-900/90 p-2.5 text-[11px] text-slate-300">
+            <div className="mt-3 rounded-xl bg-slate-900/90 p-3 text-[11px] text-slate-300">
               <div className="font-semibold text-white">{data.session.name}</div>
               <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
                 <span>Rol: {data.session.role}</span>
@@ -484,47 +1028,59 @@ export function EnterpriseAdminClient({
                     router.refresh();
                   })
                 }
-                className="mt-2 w-full rounded bg-red-500/20 py-1 text-center font-mono text-[10px] font-semibold text-red-300 hover:bg-red-500/30"
+                className="mt-2.5 w-full rounded-lg bg-red-500/20 py-1.5 text-center text-[11px] font-semibold text-red-300 transition-colors hover:bg-red-500/30"
               >
-                🔒 Bloquear / Cerrar Sesión Segura
+                🔒 Cerrar sesión
               </button>
             </div>
           </div>
 
-          <nav aria-label="Menú Administrativo" className="p-3">
-            <ul className="flex gap-1 overflow-x-auto lg:flex-col">
-              {NAV_ITEMS.map((item) => {
-                const active = section === item.id;
+          <nav aria-label="Menú Administrativo" className="flex-1 p-3">
+            <ul className="space-y-1">
+              {allowedPrimaryNavItems.map((item) => {
+                const active = activePrimaryGroup === item.id;
                 return (
-                  <li key={item.id} className="shrink-0">
+                  <li key={item.id}>
                     <button
                       type="button"
                       onClick={() => setSection(item.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
+                      className={`flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-left transition-colors ${
                         active
                           ? "bg-[#047857] text-white shadow-sm"
                           : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
                       }`}
                     >
-                      <span>{item.label}</span>
-                      {item.id === "orders" && (
+                      <div>
+                        <span className="block text-xs font-bold">{item.label}</span>
+                        <span
+                          className={`mt-0.5 block text-[11px] ${
+                            active ? "text-emerald-100" : "text-slate-400"
+                          }`}
+                        >
+                          {item.description}
+                        </span>
+                      </div>
+                      {item.id === "products" && (
                         <span className="ml-2 rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-200">
-                          {data.orders.length}
+                          {data.products.length}
                         </span>
                       )}
-                      {item.id === "reviews" && (
-                        <span className="ml-2 rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-                          {(data.reviews ?? []).length}
+                      {item.id === "orders" && (
+                        <span
+                          className={`ml-2 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                            ordersRequiringAttention.length > 0
+                              ? "bg-amber-400 text-slate-950"
+                              : "bg-slate-800 text-slate-200"
+                          }`}
+                        >
+                          {ordersRequiringAttention.length > 0
+                            ? `${ordersRequiringAttention.length} por atender`
+                            : data.orders.length}
                         </span>
                       )}
-                      {item.id === "shipping" && (
-                        <span className="ml-2 rounded-full bg-cyan-500/20 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
-                          {data.shipments.length}
-                        </span>
-                      )}
-                      {item.id === "inventory" && data.analytics.lowStockCount > 0 && (
-                        <span className="ml-2 rounded-full bg-amber-500/25 px-2 py-0.5 font-mono text-[10px] text-amber-300">
-                          {data.analytics.lowStockCount} alerta
+                      {item.id === "inventory" && lowStockProductsList.length > 0 && (
+                        <span className="ml-2 rounded-full bg-amber-500/25 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                          {lowStockProductsList.length} bajo
                         </span>
                       )}
                     </button>
@@ -534,17 +1090,17 @@ export function EnterpriseAdminClient({
             </ul>
           </nav>
 
-          <div className="hidden border-t border-slate-800 p-4 text-[11px] text-slate-400 lg:block">
-            <p className="font-semibold text-slate-200">Accesos Rápidos</p>
+          <div className="border-t border-slate-800 p-4 text-[11px] text-slate-400">
+            <p className="font-semibold text-slate-200">Tienda Pública</p>
             <div className="mt-2 flex flex-col gap-1.5">
               <Link href="/products" className="hover:text-white">
-                ↗ Ver Tienda Pública (/products)
+                ↗ Ver catálogo público (/products)
               </Link>
               <Link href="/checkout" className="hover:text-white">
-                ↗ Ir al Checkout COP (/checkout)
+                ↗ Ver pantalla de pago (/checkout)
               </Link>
               <Link href="/rastrear" className="hover:text-white">
-                ↗ Portal Público de Rastreo (/rastrear)
+                ↗ Rastreo de pedidos (/rastrear)
               </Link>
             </div>
           </div>
@@ -552,46 +1108,148 @@ export function EnterpriseAdminClient({
 
         {/* Área Principal de Trabajo (min-w-0 evita desbordamiento horizontal en móvil 320px–430px) */}
         <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          {/* Barra superior de estado operativo */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          {/* Barra superior de sección y acciones rápidas */}
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-[#047857]/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#047857]">
-                  COLOMBIA · COP
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
+                  VIDECOL COLOMBIA · COP
                 </span>
                 {lastRealtimeEvent && (
-                  <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-700">
-                    Último evento tiempo real: {lastRealtimeEvent}
+                  <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-700">
+                    Actualizado en vivo: {lastRealtimeEvent}
                   </span>
                 )}
               </div>
               <h2 className="mt-1 text-lg font-bold text-slate-900 sm:text-xl">
-                {NAV_ITEMS.find((n) => n.id === section)?.label}
+                {SECTION_TITLES[section]}
               </h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar SKU, pedido, cliente, guía..."
-                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-[#047857] focus:bg-white focus:outline-none"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              {section !== "dashboard" && (
+                <>
+                  {canWriteProducts && (
+                    <button
+                      type="button"
+                      onClick={handleShortcutCreateProduct}
+                      className="rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#065F46]"
+                    >
+                      + Crear producto
+                    </button>
+                  )}
+                  {canWriteInventory && (
+                    <button
+                      type="button"
+                      onClick={() => handleShortcutRegisterEntry()}
+                      className="rounded-xl border border-emerald-700/35 bg-[#ECFDF5] px-3.5 py-2 text-xs font-bold text-[#047857] transition-colors hover:bg-[#D1FAE5]"
+                    >
+                      + Registrar entrada
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
-                onClick={refreshSnapshot}
+                onClick={() =>
+                  startTransition(async () => {
+                    await refreshSnapshot();
+                    showToast("ok", "Información sincronizada con la base de datos.");
+                  })
+                }
                 disabled={isPending}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                {isPending ? "Sincronizando..." : "↻ Actualizar"}
+                {isPending ? "Actualizando..." : "↻ Actualizar"}
               </button>
             </div>
           </div>
 
+          {/* Sub-pestañas contextuales cuando el usuario está dentro de Pedidos, Clientes o Configuración */}
+          {activePrimaryGroup === "orders" && (
+            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+              <span className="px-2 text-xs font-bold text-slate-500">Sección Pedidos:</span>
+              {[
+                { id: "orders" as const, label: `📋 Pedidos (${data.orders.length})` },
+                { id: "shipping" as const, label: `🚚 Envíos y guías (${data.shipments.length})` },
+                { id: "returns" as const, label: `↩ Devoluciones (${data.returns.length})` },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setSection(sub.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    section === sub.id
+                      ? "bg-[#047857] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activePrimaryGroup === "customers" && (
+            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+              <span className="px-2 text-xs font-bold text-slate-500">Sección Clientes:</span>
+              {[
+                { id: "customers" as const, label: `👥 Clientes (${data.customers.length})` },
+                { id: "reviews" as const, label: `★ Reseñas (${(data.reviews ?? []).length})` },
+                {
+                  id: "abandoned_carts" as const,
+                  label: `🛒 Carritos por recuperar (${data.abandonedCarts.length})`,
+                },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setSection(sub.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    section === sub.id
+                      ? "bg-[#047857] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {activePrimaryGroup === "settings" && (
+            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+              <span className="px-2 text-xs font-bold text-slate-500">Configuración:</span>
+              {[
+                { id: "settings" as const, label: "🔐 Equipo, permisos y actividad" },
+                { id: "payments" as const, label: "💳 Pagos Wompi y Contra Entrega" },
+                { id: "warehouses" as const, label: `🏢 Bodegas (${data.warehouses.length})` },
+                {
+                  id: "purchasing" as const,
+                  label: `📦 Proveedores y compras (${data.suppliers.length})`,
+                },
+                { id: "discounts" as const, label: `🏷️ Descuentos (${data.discounts.length})` },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setSection(sub.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                    section === sub.id
+                      ? "bg-[#047857] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* ================================================================
-              SELECTOR GLOBAL DE LÍNEA DE NEGOCIO (3 VISTAS: GENERAL, FILTROS DE AGUA, PRODUCTOS ECOLÓGICOS)
-              + FILTROS DE FECHA, PRODUCTO, CATEGORÍA, ESTADO DE PAGO Y LOGÍSTICA
+              SELECTOR GLOBAL DE LÍNEA DE NEGOCIO (EN SECCIÓN REPORTES)
              ================================================================ */}
+          {section === "analytics" && (
           <div className="mb-6 rounded-2xl border border-emerald-800/20 bg-white p-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -602,7 +1260,7 @@ export function EnterpriseAdminClient({
                   [
                     { id: "ALL", label: "📊 General (Consolidado)" },
                     { id: "WATER_FILTERS", label: "💧 Filtros de agua" },
-                    { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Productos ecológicos" },
+                    { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Desechables ecológicos" },
                   ] as const
                 ).map((tab) => {
                   const active = activeBusinessLineView === tab.id;
@@ -958,78 +1616,403 @@ export function EnterpriseAdminClient({
               </div>
             )}
           </div>
+          )}
 
           {/* ================================================================
-              1. RESUMEN DE VENTAS Y ESTADO OPERATIVO EN TIEMPO REAL
+              1. INICIO — RESUMEN ACCIONABLE DE LA TIENDA Y EL INVENTARIO
              ================================================================ */}
           {section === "dashboard" && (
             <div className="space-y-6">
-              {/* Sales Overview KPI Cards (100% Real Verified Data) */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <span className="text-xs font-medium text-slate-500">
-                    Ventas Verificadas (COP)
-                  </span>
-                  <p className="mt-2 text-2xl font-bold text-slate-900">
-                    {cop(data.analytics.netSalesCop)}
-                  </p>
-                  <p className="mt-1 text-xs text-emerald-600">
-                    Unidades Vendidas: {data.analytics.totalUnitsSold} uds · AOV:{" "}
-                    {cop(data.analytics.averageOrderValueCop)}
-                  </p>
+              {/* Bloque Principal de Bienvenida, Atajos Rápidos y Selector de Período */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+                <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#047857]">
+                      👋 Resumen Operativo VIDECOL
+                    </span>
+                    <h3 className="mt-2 text-lg font-bold text-slate-900 sm:text-xl">
+                      Estado actual de tu tienda e inventario
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                      Revisa de un vistazo tus ventas, qué pedidos necesitan atención, qué productos se están agotando y los últimos cambios en tu inventario.
+                    </p>
+                  </div>
+
+                  {/* Atajos Prominentes Requeridos: "Crear producto", "Registrar entrada", "Ver pedidos" */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {canWriteProducts && (
+                      <button
+                        type="button"
+                        onClick={handleShortcutCreateProduct}
+                        className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#065F46]"
+                      >
+                        + Crear producto
+                      </button>
+                    )}
+                    {canWriteInventory && (
+                      <button
+                        type="button"
+                        onClick={() => handleShortcutRegisterEntry()}
+                        className="rounded-xl border border-emerald-700/35 bg-[#ECFDF5] px-4 py-2.5 text-xs font-bold text-[#047857] transition-colors hover:bg-[#D1FAE5]"
+                      >
+                        + Registrar entrada
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleShortcutViewOrders(false)}
+                      className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Ver pedidos
+                    </button>
+                  </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <span className="text-xs font-medium text-slate-500">
-                    Pedidos Completados (Pagos Aprobados)
+                {/* Selector de Período para las Ventas */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-500">
+                      Período de ventas:
+                    </span>
+                    {(
+                      [
+                        { id: "ALL", label: "Todo el historial" },
+                        { id: "TODAY", label: "Hoy" },
+                        { id: "LAST_7_DAYS", label: "Últimos 7 días" },
+                        { id: "LAST_30_DAYS", label: "Últimos 30 días" },
+                      ] as const
+                    ).map((pOpt) => (
+                      <button
+                        key={pOpt.id}
+                        type="button"
+                        onClick={() => setDashboardPeriod(pOpt.id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          dashboardPeriod === pOpt.id
+                            ? "bg-slate-900 text-white"
+                            : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {pOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    Catálogo activo:{" "}
+                    <strong className="text-slate-900">
+                      {data.products.filter((p) => p.status === "ACTIVE").length} productos publicados
+                    </strong>
                   </span>
-                  <p className="mt-2 text-2xl font-bold text-emerald-700">
-                    {data.analytics.paidOrdersCount}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Total Pedidos Registrados: {data.analytics.totalOrders}
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <span className="text-xs font-medium text-slate-500">
-                    Pedidos Pendientes
-                  </span>
-                  <p className="mt-2 text-2xl font-bold text-amber-600">
-                    {data.analytics.pendingOrdersCount}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Carritos Abandonados Detectados:{" "}
-                    {data.analytics.abandonedCartAnalytics.abandonedCartsDetected}
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                  <span className="text-xs font-medium text-slate-500">
-                    Pagos Fallidos / Expirados
-                  </span>
-                  <p className="mt-2 text-2xl font-bold text-red-600">
-                    {data.analytics.failedPaymentsCount}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Webhooks Rechazados: {data.analytics.paymentStats.failedWebhooksCount}
-                  </p>
                 </div>
               </div>
 
-              {/* Resumen de Stock Actual vs. Unidades Vendidas y Últimos Pedidos */}
+              {/* 4 Tarjetas Accionables con Período y Enlace a la Pantalla Filtrada */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {/* 1. Ventas del período seleccionado */}
+                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        Ventas confirmadas
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-[#047857]">
+                        {periodMetrics.periodLabel}
+                      </span>
+                    </div>
+                    <p className="mt-2 font-mono text-2xl font-bold text-slate-900">
+                      {cop(periodMetrics.salesCop)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {periodMetrics.paidOrdersCount} pedidos pagados · {periodMetrics.unitsSold} unidades vendidas
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection("analytics")}
+                    className="mt-4 text-left text-xs font-bold text-[#047857] hover:underline"
+                  >
+                    Ver reportes de ventas →
+                  </button>
+                </div>
+
+                {/* 2. Pedidos que requieren atención */}
+                <div
+                  className={`flex flex-col justify-between rounded-2xl border p-5 shadow-xs ${
+                    ordersRequiringAttention.length > 0
+                      ? "border-amber-300 bg-amber-50/40"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        Pedidos por atender
+                      </span>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        En tiempo real
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 font-mono text-2xl font-bold ${
+                        ordersRequiringAttention.length > 0
+                          ? "text-amber-900"
+                          : "text-emerald-700"
+                      }`}
+                    >
+                      {ordersRequiringAttention.length}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {ordersRequiringAttention.length === 0
+                        ? "Todos los pedidos están al día."
+                        : "Pendientes de confirmar pago, validar dirección o despachar."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleShortcutViewOrders(true)}
+                    className="mt-4 text-left text-xs font-bold text-[#047857] hover:underline"
+                  >
+                    Ver pedidos que requieren atención →
+                  </button>
+                </div>
+
+                {/* 3. Productos con stock bajo */}
+                <div
+                  className={`flex flex-col justify-between rounded-2xl border p-5 shadow-xs ${
+                    lowStockProductsList.length > 0
+                      ? "border-amber-300 bg-amber-50/40"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        Productos con stock bajo
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                        Alerta de reposición
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 font-mono text-2xl font-bold ${
+                        lowStockProductsList.length > 0
+                          ? "text-amber-800"
+                          : "text-emerald-700"
+                      }`}
+                    >
+                      {lowStockProductsList.length}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {lowStockProductsList.length === 0
+                        ? "Ningún producto está por debajo del stock mínimo."
+                        : `Por debajo del stock mínimo: ${lowStockProductsList
+                            .slice(0, 2)
+                            .map((i) => i.product.reference)
+                            .join(", ")}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInventoryExternalStatusFilter("LOW_STOCK");
+                      setSection("inventory");
+                    }}
+                    className="mt-4 text-left text-xs font-bold text-[#047857] hover:underline"
+                  >
+                    Ver productos con stock bajo →
+                  </button>
+                </div>
+
+                {/* 4. Productos no disponibles / agotados */}
+                <div
+                  className={`flex flex-col justify-between rounded-2xl border p-5 shadow-xs ${
+                    unavailableOrOutOfStockList.length > 0
+                      ? "border-red-200 bg-red-50/30"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        Productos no disponibles
+                      </span>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Agotados o en borrador
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 font-mono text-2xl font-bold ${
+                        unavailableOrOutOfStockList.length > 0
+                          ? "text-red-700"
+                          : "text-emerald-700"
+                      }`}
+                    >
+                      {unavailableOrOutOfStockList.length}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {unavailableOrOutOfStockList.length === 0
+                        ? "Todos tus productos están publicados y con unidades para vender."
+                        : "Productos con 0 unidades disponibles o guardados en borrador/archivados."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInventoryExternalStatusFilter("OUT_OF_STOCK");
+                      setSection("inventory");
+                    }}
+                    className="mt-4 text-left text-xs font-bold text-[#047857] hover:underline"
+                  >
+                    Revisar disponibilidad en inventario →
+                  </button>
+                </div>
+              </div>
+
+              {/* Explicación en Español Sencillo: "¿Qué requiere tu atención hoy?" */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+                <h3 className="text-base font-bold text-slate-900">
+                  ¿Qué requiere tu atención ahora mismo?
+                </h3>
+                {ordersRequiringAttention.length === 0 &&
+                lowStockProductsList.length === 0 &&
+                unavailableOrOutOfStockList.length === 0 ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-[#ECFDF5]/70 p-4 text-xs text-emerald-950">
+                    <div>
+                      <strong className="text-sm text-[#047857]">
+                        ✓ Todo está al día en tu tienda
+                      </strong>
+                      <p className="mt-0.5 text-slate-700">
+                        Tus {data.products.length} productos tienen unidades disponibles por encima del stock mínimo y no hay pedidos atrasados pendientes de atención.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSection("inventory")}
+                        className="rounded-xl bg-[#047857] px-3.5 py-2 font-bold text-white hover:bg-[#065F46]"
+                      >
+                        Revisar inventario
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <ul className="mt-3 space-y-2.5 text-xs">
+                    {ordersRequiringAttention.map((ord) => (
+                      <li
+                        key={ord.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5"
+                      >
+                        <div>
+                          <span className="rounded bg-amber-200 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-950">
+                            PEDIDO POR ATENDER
+                          </span>
+                          <strong className="ml-2 text-slate-900">
+                            {ord.orderNumber} — {ord.customerName} ({cop(ord.total)})
+                          </strong>
+                          <p className="mt-1 text-slate-700">
+                            {ord.paymentProvider === "CASH_ON_DELIVERY" &&
+                            ord.codControl?.confirmationStatus === "AWAITING_CONFIRMATION"
+                              ? "Contra Entrega: falta confirmar teléfono y dirección con el cliente antes de despachar."
+                              : ord.paymentStatus === "pending"
+                                ? "Pago pendiente de confirmación."
+                                : "Listo para preparar paquete y generar guía de envío."}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleShortcutViewOrders(true)}
+                          className="rounded-xl bg-slate-900 px-3.5 py-2 font-bold text-white hover:bg-slate-800"
+                        >
+                          Atender pedido →
+                        </button>
+                      </li>
+                    ))}
+
+                    {lowStockProductsList.map((item) => (
+                      <li
+                        key={item.product.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5"
+                      >
+                        <div>
+                          <span className="rounded bg-amber-200 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-950">
+                            STOCK BAJO
+                          </span>
+                          <strong className="ml-2 text-slate-900">
+                            [{item.product.reference}] {item.product.title}
+                          </strong>
+                          <p className="mt-1 text-slate-700">
+                            Quedan <strong>{item.disponibles} unidades disponibles para vender</strong> (tu stock mínimo configurado es {item.stockMinimo} uds).
+                          </p>
+                        </div>
+                        {canWriteInventory && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleShortcutRegisterEntry(item.product.variants[0]?.id)
+                            }
+                            className="rounded-xl bg-[#047857] px-3.5 py-2 font-bold text-white hover:bg-[#065F46]"
+                          >
+                            + Registrar entrada →
+                          </button>
+                        )}
+                      </li>
+                    ))}
+
+                    {unavailableOrOutOfStockList.map((item) => (
+                      <li
+                        key={`oos-${item.product.id}`}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/60 p-3.5"
+                      >
+                        <div>
+                          <span className="rounded bg-red-200 px-2 py-0.5 font-mono text-[10px] font-bold text-red-950">
+                            {item.disponibles === 0 ? "AGOTADO" : item.product.status}
+                          </span>
+                          <strong className="ml-2 text-slate-900">
+                            [{item.product.reference}] {item.product.title}
+                          </strong>
+                          <p className="mt-1 text-slate-700">
+                            {item.disponibles === 0
+                              ? "Tiene 0 unidades disponibles para vender en la tienda."
+                              : "Este producto no está publicado actualmente en la tienda pública."}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            item.disponibles === 0
+                              ? handleShortcutRegisterEntry(item.product.variants[0]?.id)
+                              : setSection("products")
+                          }
+                          className="rounded-xl bg-[#047857] px-3.5 py-2 font-bold text-white hover:bg-[#065F46]"
+                        >
+                          {item.disponibles === 0
+                            ? "+ Registrar entrada →"
+                            : "Revisar producto →"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Resumen de Productos e Inventario + Movimientos Recientes */}
               <div className="grid gap-6 lg:grid-cols-12">
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-7">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Stock Actual vs. Unidades Vendidas (Sincronización Automática)
-                    </h3>
+                {/* Columna Izquierda: ¿Qué productos tengo y cuántas unidades puedo vender? */}
+                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        ¿Qué productos tengo y cuántas unidades puedo vender?
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Resumen consolidado de tus productos en todas las bodegas.
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setSection("inventory")}
-                      className="text-xs font-semibold text-[#047857] hover:underline"
+                      className="text-xs font-bold text-[#047857] hover:underline"
                     >
-                      Gestionar Inventario →
+                      Ir a Inventario completo →
                     </button>
                   </div>
 
@@ -1037,109 +2020,168 @@ export function EnterpriseAdminClient({
                     <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="pb-2.5 font-semibold">SKU</th>
-                          <th className="pb-2.5 text-right font-semibold">Stock Disponible</th>
-                          <th className="pb-2.5 text-right font-semibold">Comprometido / Reservado</th>
-                          <th className="pb-2.5 text-right font-semibold">Unidades Vendidas</th>
-                          <th className="pb-2.5 text-right font-semibold">Estado</th>
+                          <th className="pb-2.5 font-bold">Producto</th>
+                          <th className="pb-2.5 text-right font-bold">Existencias</th>
+                          <th className="pb-2.5 text-right font-bold">Reservadas</th>
+                          <th className="pb-2.5 text-right font-bold text-[#047857]">
+                            Disponibles para vender
+                          </th>
+                          <th className="pb-2.5 text-center font-bold">Estado</th>
+                          <th className="pb-2.5 text-right font-bold">Acción</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {allPhysicalVariants
-                          .filter((v) => !v.isBundle)
-                          .map((v) => {
-                            const skuLevels = data.inventoryLevels.filter((l) => l.sku === v.sku);
-                            const avail = skuLevels.reduce((s, l) => s + l.available, 0);
-                            const comm = skuLevels.reduce(
-                              (s, l) => s + l.committed + l.reserved,
-                              0,
-                            );
-                            const soldRow = data.analytics.salesBySku.find((s) => s.sku === v.sku);
-                            const soldUnits = soldRow?.unitsSold ?? 0;
-                            return (
-                              <tr key={v.id}>
-                                <td className="py-3 font-medium text-slate-900">
+                        {productInventoryOverview.map((item) => (
+                          <tr key={item.product.id}>
+                            <td className="py-3 pr-2">
+                              <div className="flex items-center gap-2.5">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={
+                                    item.product.images[0]?.url ||
+                                    "/images/products/quavite-chrome-1.webp"
+                                  }
+                                  alt={item.product.title}
+                                  className="size-9 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-contain p-0.5"
+                                />
+                                <div>
                                   <span className="font-mono text-[11px] font-bold text-[#047857]">
-                                    {v.sku}
+                                    {item.product.reference}
+                                  </span>{" "}
+                                  ·{" "}
+                                  <span className="text-[11px] text-slate-500">
+                                    {item.product.category}
                                   </span>
-                                  <span className="block text-[11px] text-slate-500">
-                                    {v.label.replace(`[${v.sku}] `, "")}
-                                  </span>
-                                </td>
-                                <td className="py-3 text-right font-mono font-bold text-emerald-700">
-                                  {avail} uds
-                                </td>
-                                <td className="py-3 text-right font-mono text-blue-700">
-                                  {comm} uds
-                                </td>
-                                <td className="py-3 text-right font-mono font-bold text-slate-900">
-                                  {soldUnits} uds
-                                </td>
-                                <td className="py-3 text-right">
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                      avail === 0
-                                        ? "bg-red-100 text-red-800"
-                                        : avail <= 15
-                                          ? "bg-amber-100 text-amber-800"
-                                          : "bg-emerald-100 text-emerald-800"
-                                    }`}
-                                  >
-                                    {avail === 0 ? "AGOTADO" : avail <= 15 ? "STOCK BAJO" : "EN STOCK"}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                                  <p className="line-clamp-1 font-semibold text-slate-900">
+                                    {item.product.title}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 text-right font-mono font-semibold text-slate-800">
+                              {item.existencias}
+                            </td>
+                            <td className="py-3 text-right font-mono text-blue-800">
+                              {item.reservadas}
+                            </td>
+                            <td className="py-3 text-right">
+                              <span className="rounded-lg bg-[#ECFDF5] px-2 py-0.5 font-mono font-bold text-[#047857]">
+                                {item.disponibles} uds
+                              </span>
+                            </td>
+                            <td className="py-3 text-center">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${item.statusInfo.badgeClass}`}
+                              >
+                                <span
+                                  className={`size-1.5 rounded-full ${item.statusInfo.dotClass}`}
+                                />
+                                {item.statusInfo.label}
+                              </span>
+                            </td>
+                            <td className="py-3 text-right">
+                              {canWriteInventory && item.product.variants[0] && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleShortcutRegisterEntry(
+                                      item.product.variants[0]!.id,
+                                    )
+                                  }
+                                  className="rounded-lg border border-emerald-700/30 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#047857] hover:bg-emerald-100"
+                                >
+                                  + Entrada
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-5">
+                {/* Columna Derecha: Movimientos Recientes de Inventario ("¿Qué cambió y por qué?") */}
+                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Últimos Pedidos y Notificaciones Reales
-                    </h3>
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        Movimientos recientes de inventario
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        ¿Qué cambió en tus unidades y por qué?
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setSection("orders")}
-                      className="text-xs font-semibold text-[#047857] hover:underline"
+                      onClick={() => setSection("inventory")}
+                      className="text-xs font-bold text-[#047857] hover:underline"
                     >
-                      Ver Pedidos ({data.orders.length}) →
+                      Ver historial →
                     </button>
                   </div>
 
-                  {data.orders.length === 0 ? (
+                  {data.inventoryMovements.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                      <p className="font-semibold text-slate-700">0 pedidos de prueba / 0 datos ficticios</p>
-                      <p className="mt-1">
-                        El sistema se encuentra en estado limpio de producción. Cada compra confirmada vía Wompi aparecerá aquí en tiempo real y descontará automáticamente las unidades vendidas.
+                      <p className="font-bold text-slate-700">
+                        Sin movimientos recientes registrados
                       </p>
+                      <p className="mt-1">
+                        Tu inventario se encuentra en su estado inicial verificado. Cada vez que registres una entrada, un ajuste o se realice una venta, verás aquí quién lo hizo, cuándo y el motivo.
+                      </p>
+                      {canWriteInventory && (
+                        <button
+                          type="button"
+                          onClick={() => handleShortcutRegisterEntry()}
+                          className="mt-3 rounded-xl bg-[#047857] px-3.5 py-2 font-bold text-white hover:bg-[#065F46]"
+                        >
+                          + Registrar primera entrada
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <ul className="mt-4 space-y-2.5">
-                      {data.orders.slice(0, 5).map((o) => (
-                        <li
-                          key={o.id}
-                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
-                        >
-                          <div>
-                            <span className="font-mono font-bold text-[#047857]">
-                              {o.orderNumber}
-                            </span>{" "}
-                            · <span className="font-semibold text-slate-900">{o.customerName}</span>
-                            <div className="text-[11px] text-slate-500">
-                              Pago: {(o.paymentLifecycleStatus ?? o.paymentStatus).toUpperCase()} ·
-                              Cumplimiento:{" "}
-                              {(o.fulfillmentLifecycleStatus ?? o.fulfillmentStatus).toUpperCase()}
+                      {data.inventoryMovements.slice(0, 6).map((mov) => {
+                        const prod = data.products.find((p) => p.id === mov.productId);
+                        return (
+                          <li
+                            key={mov.id}
+                            className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <strong className="line-clamp-1 text-slate-900">
+                                {mov.productTitle ?? prod?.title ?? mov.sku}
+                              </strong>
+                              <span
+                                className={`shrink-0 font-mono font-bold ${
+                                  mov.quantityDelta > 0
+                                    ? "text-emerald-700"
+                                    : mov.quantityDelta < 0
+                                      ? "text-red-700"
+                                      : "text-slate-700"
+                                }`}
+                              >
+                                {mov.quantityDelta > 0
+                                  ? `+${mov.quantityDelta} uds`
+                                  : `${mov.quantityDelta} uds`}
+                              </span>
                             </div>
-                          </div>
-                          <span className="font-mono font-bold text-slate-900">
-                            {cop(o.total)}
-                          </span>
-                        </li>
-                      ))}
+                            <p className="mt-0.5 text-slate-600">{mov.reason}</p>
+                            <div className="mt-1 flex flex-wrap items-center justify-between text-[11px] text-slate-500">
+                              <span>
+                                Disp: {mov.previousAvailable} →{" "}
+                                <strong className="text-slate-800">
+                                  {mov.newAvailable} uds
+                                </strong>
+                              </span>
+                              <span>
+                                {mov.userResponsible} ·{" "}
+                                {new Date(mov.timestamp).toLocaleString("es-CO")}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
@@ -1155,45 +2197,69 @@ export function EnterpriseAdminClient({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Gestión de Pedidos Online, Mayoristas (B2B) y Cotizaciones
+                    Gestión de Pedidos Online y Contra Entrega
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Estados de pedido, pago y cumplimiento (fulfillment) desacoplados con precios históricos inmutables.
+                    Filtra rápidamente los pedidos que requieren tu atención hoy para confirmar pago, validar dirección o despachar.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsv(
-                      "pedidos-quavite.csv",
-                      [
-                        "Referencia",
-                        "Fecha",
-                        "Cliente",
-                        "Documento",
-                        "Ciudad",
-                        "Estado Pedido",
-                        "Estado Pago",
-                        "Estado Envío",
-                        "Total COP",
-                      ],
-                      data.orders.map((o) => [
-                        o.orderNumber,
-                        o.createdAt,
-                        o.customerName,
-                        o.customerDocument,
-                        o.shippingAddress.city,
-                        o.status,
-                        o.paymentStatus,
-                        o.fulfillmentStatus,
-                        o.total,
-                      ]),
-                    )
-                  }
-                  className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  ↓ Exportar Pedidos CSV
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOrdersAttentionFilterOnly(false)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      !ordersAttentionFilterOnly
+                        ? "bg-[#047857] text-white"
+                        : "border border-slate-300 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    Todos los pedidos ({data.orders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrdersAttentionFilterOnly(true)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      ordersAttentionFilterOnly
+                        ? "bg-amber-500 text-slate-950"
+                        : "border border-amber-300 bg-amber-50 text-amber-900"
+                    }`}
+                  >
+                    ⚠ Requieren atención ({ordersRequiringAttention.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        "pedidos-videcol.csv",
+                        [
+                          "Referencia",
+                          "Fecha",
+                          "Cliente",
+                          "Documento",
+                          "Ciudad",
+                          "Estado Pedido",
+                          "Estado Pago",
+                          "Estado Envío",
+                          "Total COP",
+                        ],
+                        data.orders.map((o) => [
+                          o.orderNumber,
+                          o.createdAt,
+                          o.customerName,
+                          o.customerDocument,
+                          o.shippingAddress.city,
+                          o.status,
+                          o.paymentStatus,
+                          o.fulfillmentStatus,
+                          o.total,
+                        ]),
+                      )
+                    }
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    ↓ Exportar Pedidos CSV
+                  </button>
+                </div>
               </div>
 
               {/* Configuración Global de Contra Entrega (Coordinadora) y Controles de Pedidos Rechazados */}
@@ -1251,15 +2317,25 @@ export function EnterpriseAdminClient({
               </div>
 
               <div className="space-y-4">
-                {data.orders
-                  .filter(
-                    (o) =>
-                      !searchQuery.trim() ||
-                      `${o.orderNumber} ${o.customerName} ${o.customerEmail} ${o.shippingAddress.city}`
-                        .toLowerCase()
-                        .includes(searchQuery.toLowerCase()),
-                  )
-                  .map((ord) => (
+                {data.orders.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
+                    <p className="text-sm font-bold text-slate-900">
+                      Aún no hay pedidos registrados
+                    </p>
+                    <p className="mt-1">
+                      Cuando tus clientes realicen compras en la tienda pública, aparecerán aquí en tiempo real con su estado de pago y envío.
+                    </p>
+                  </div>
+                ) : (
+                  (ordersAttentionFilterOnly ? ordersRequiringAttention : data.orders)
+                    .filter(
+                      (o) =>
+                        !searchQuery.trim() ||
+                        `${o.orderNumber} ${o.customerName} ${o.customerEmail} ${o.shippingAddress.city}`
+                          .toLowerCase()
+                          .includes(searchQuery.toLowerCase()),
+                    )
+                    .map((ord) => (
                     <div
                       key={ord.id}
                       className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -1775,7 +2851,8 @@ export function EnterpriseAdminClient({
                         )}
                       </div>
                     </div>
-                  ))}
+                  ))
+                )}
               </div>
             </div>
           )}
@@ -2385,6 +3462,91 @@ export function EnterpriseAdminClient({
                 </button>
               </div>
 
+              {/* Configuración de Umbrales de Carrito Abandonado */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Configuración de Tiempos de Detección y Recordatorios
+                </h4>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      Umbral Inactividad (minutos)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={abInactivityMin}
+                      onChange={(e) => setAbInactivityMin(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      1er Recordatorio (horas)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={abFirstHours}
+                      onChange={(e) => setAbFirstHours(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      2do Recordatorio (horas)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={abSecondHours}
+                      onChange={(e) => setAbSecondHours(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      3er Recordatorio Final (horas)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={abFinalHours}
+                      onChange={(e) => setAbFinalHours(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            await adminUpdateAbandonedCartConfigAction({
+                              inactivityThresholdMinutes: abInactivityMin,
+                              firstReminderHours: abFirstHours,
+                              secondReminderHours: abSecondHours,
+                              finalReminderHours: abFinalHours,
+                            });
+                            await refreshSnapshot();
+                            showToast(
+                              "ok",
+                              "Parámetros de recuperación de carritos abandonados actualizados.",
+                            );
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="w-full rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      💾 Guardar Tiempos
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl border border-slate-200 bg-white p-5">
                   <span className="text-xs text-slate-500">Carritos Abandonados Detectados</span>
@@ -2494,1257 +3656,189 @@ export function EnterpriseAdminClient({
           )}
 
           {/* ================================================================
-              3. PRODUCTOS, VARIANTES, PERSONALIZADOR DE TARJETA Y KITS BOM
+              3. PRODUCTOS — CATÁLOGO Y FORMULARIO EN 6 SECCIONES CLARAS
              ================================================================ */}
           {section === "products" && (
-            <div className="space-y-6">
-              {/* Flujo Administrador: Crear Producto, Subir/Reordenar Imágenes, Personalizar Tarjeta Cuadrada y Guardar Borrador o Publicar */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Crear Nuevo Producto VIDECOL (Con Vista Previa de Tarjeta Cuadrada en Tiempo Real)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Asigna línea de negocio, categoría independiente, presentación individual o pack con conversión automática, sube/reordena imágenes sin recortes (object-fit: contain) y guarda como Borrador o Publica.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 grid gap-6 lg:grid-cols-12">
-                  {/* Columna Izquierda: Formulario de Producto y Configuración */}
-                  <div className="space-y-4 lg:col-span-8">
-                    <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Línea de Negocio *
-                        </label>
-                        <select
-                          value={prodBusinessLine}
-                          onChange={(e) => {
-                            const nextLine = e.target.value as BusinessLine;
-                            setProdBusinessLine(nextLine);
-                            if (nextLine === "ECOLOGICAL_PRODUCTS") {
-                              setProdPrefix("ECO");
-                              setProdCategory("Vasos y Bebidas");
-                              setProdPresentation("Paquete x 50 Unidades");
-                              setProdStockUnit("paquete x 50 uds");
-                              setProdCardBg("#ECFDF5");
-                              setProdImages(["/images/products/eco-vasos-bagazo.svg"]);
-                              setProdIsCompostable(true);
-                            } else {
-                              setProdPrefix("FIL");
-                              setProdCategory("Sistemas de Grifo");
-                              setProdPresentation("Kit Individual (Filtro + Cartucho)");
-                              setProdStockUnit("unidad");
-                              setProdCardBg("#F4F8FB");
-                              setProdImages(["/images/products/quavite-chrome-1.webp"]);
-                              setProdIsCompostable(false);
-                            }
-                          }}
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
-                        >
-                          <option value="WATER_FILTERS">💧 Filtros de agua</option>
-                          <option value="ECOLOGICAL_PRODUCTS">🌱 Productos ecológicos</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Prefijo Referencia
-                        </label>
-                        <select
-                          value={prodPrefix}
-                          onChange={(e) =>
-                            setProdPrefix(e.target.value as "FIL" | "CAR" | "KIT" | "ECO")
-                          }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        >
-                          <option value="FIL">FIL-XXX (Purificador / Grifo)</option>
-                          <option value="CAR">CAR-XXX (Cartucho / Recambio)</option>
-                          <option value="KIT">KIT-XXX (Kit / Pack Purificación)</option>
-                          <option value="ECO">ECO-XXX (Producto Ecológico / Compostable)</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Categoría (Independiente) *
-                        </label>
-                        <input
-                          value={prodCategory}
-                          onChange={(e) => setProdCategory(e.target.value)}
-                          placeholder="Ej. Vasos, Platos, Contenedores, Cubiertos, Bolsas..."
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Nombre del Producto *
-                        </label>
-                        <input
-                          value={prodTitle}
-                          onChange={(e) => setProdTitle(e.target.value)}
-                          placeholder="Ej. Vasos Ecológicos Compostables en Bagazo 12 oz"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          SKU Comercial Único *
-                        </label>
-                        <input
-                          value={prodSku}
-                          onChange={(e) => setProdSku(e.target.value.toUpperCase())}
-                          placeholder="Ej. ECO-005-P50"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Presentación Base *
-                        </label>
-                        <input
-                          value={prodPresentation}
-                          onChange={(e) => setProdPresentation(e.target.value)}
-                          placeholder="Ej. Paquete x 50 Unidades"
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Unidad de Stock Base
-                        </label>
-                        <input
-                          value={prodStockUnit}
-                          onChange={(e) => setProdStockUnit(e.target.value)}
-                          placeholder="Ej. paquete x 50 uds, unidad..."
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Costo Unitario Base (COP)
-                        </label>
-                        <input
-                          type="number"
-                          value={prodCost}
-                          onChange={(e) => setProdCost(Number(e.target.value))}
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Precio Venta Base (COP) *
-                        </label>
-                        <input
-                          type="number"
-                          value={prodPrice}
-                          onChange={(e) => setProdPrice(Number(e.target.value))}
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Stock Inicial (BOG-01)
-                        </label>
-                        <input
-                          type="number"
-                          value={prodInitialStock}
-                          onChange={(e) => setProdInitialStock(Number(e.target.value))}
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Alerta Stock Bajo (Umbral)
-                        </label>
-                        <input
-                          type="number"
-                          value={prodReorderPoint}
-                          onChange={(e) => setProdReorderPoint(Number(e.target.value))}
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-3">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Descripción Comercial y Técnica
-                        </label>
-                        <input
-                          value={prodDescription}
-                          onChange={(e) => setProdDescription(e.target.value)}
-                          placeholder="Describe características, materiales y beneficios del producto..."
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Conversión Explícita de Pack / Caja Mayorista Opcional */}
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                      <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                        <input
-                          type="checkbox"
-                          checked={prodHasPackVariant}
-                          onChange={(e) => setProdHasPackVariant(e.target.checked)}
-                        />
-                        <span>
-                          Agregar Presentación en Pack / Caja con Conversión Automática de Unidades
-                        </span>
-                      </label>
-                      {prodHasPackVariant && (
-                        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              SKU del Pack *
-                            </label>
-                            <input
-                              value={prodPackSku}
-                              onChange={(e) => setProdPackSku(e.target.value.toUpperCase())}
-                              placeholder="Ej. ECO-005-C10"
-                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase"
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              Nombre del Pack
-                            </label>
-                            <input
-                              value={prodPackTitle}
-                              onChange={(e) => setProdPackTitle(e.target.value)}
-                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              Unidades Base por Pack
-                            </label>
-                            <input
-                              type="number"
-                              min={2}
-                              value={prodPackUnits}
-                              onChange={(e) => setProdPackUnits(Number(e.target.value))}
-                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              Precio Pack (COP)
-                            </label>
-                            <input
-                              type="number"
-                              value={prodPackPrice}
-                              onChange={(e) => setProdPackPrice(Number(e.target.value))}
-                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Gestión de Imágenes (Subir archivo local o URL + Reordenar) & Ajustes de Tarjeta */}
-                    <div className="grid gap-4 md:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                        <p className="text-xs font-bold text-slate-800">
-                          Imágenes del Producto (Subir y Reordenar)
-                        </p>
-                        <div className="mt-2 flex gap-2">
-                          <input
-                            value={newImageUrlInput}
-                            onChange={(e) => setNewImageUrlInput(e.target.value)}
-                            placeholder="Pegar URL de imagen o ruta /images/..."
-                            className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!newImageUrlInput.trim()) return;
-                              setProdImages((prev) => [...prev, newImageUrlInput.trim()]);
-                              setNewImageUrlInput("");
-                            }}
-                            className="rounded bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white"
-                          >
-                            + URL
-                          </button>
-                          <label className="cursor-pointer rounded bg-[#047857] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#065f46]">
-                            Subir Foto
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="sr-only"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (!file) return;
-                                const reader = new FileReader();
-                                reader.onload = () => {
-                                  if (typeof reader.result === "string") {
-                                    setProdImages((prev) => [reader.result as string, ...prev]);
-                                  }
-                                };
-                                reader.readAsDataURL(file);
-                              }}
-                            />
-                          </label>
-                        </div>
-
-                        <ul className="mt-2.5 space-y-1.5">
-                          {prodImages.map((imgUrl, idx) => (
-                            <li
-                              key={`${imgUrl.slice(0, 24)}-${idx}`}
-                              className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px]"
-                            >
-                              <span className="truncate font-mono text-slate-600">
-                                #{idx + 1}: {imgUrl.startsWith("data:") ? "Imagen subida local" : imgUrl}
-                              </span>
-                              <div className="flex shrink-0 items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={idx === 0}
-                                  onClick={() =>
-                                    setProdImages((prev) => {
-                                      const copy = [...prev];
-                                      const tmp = copy[idx - 1];
-                                      copy[idx - 1] = copy[idx];
-                                      copy[idx] = tmp;
-                                      return copy;
-                                    })
-                                  }
-                                  className="rounded border px-1.5 py-0.5 disabled:opacity-40"
-                                >
-                                  ↑
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={idx === prodImages.length - 1}
-                                  onClick={() =>
-                                    setProdImages((prev) => {
-                                      const copy = [...prev];
-                                      const tmp = copy[idx + 1];
-                                      copy[idx + 1] = copy[idx];
-                                      copy[idx] = tmp;
-                                      return copy;
-                                    })
-                                  }
-                                  className="rounded border px-1.5 py-0.5 disabled:opacity-40"
-                                >
-                                  ↓
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={prodImages.length <= 1}
-                                  onClick={() =>
-                                    setProdImages((prev) => prev.filter((_, i) => i !== idx))
-                                  }
-                                  className="rounded border border-red-200 px-1.5 py-0.5 text-red-600 disabled:opacity-40"
-                                >
-                                  ×
-                                </button>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                        <p className="text-xs font-bold text-slate-800">
-                          Apariencia de Tarjeta Cuadrada y Compostabilidad
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-semibold text-slate-600">Fondo:</span>
-                          {[
-                            { hex: "#ECFDF5", name: "Verde VIDECOL" },
-                            { hex: "#F0FDF4", name: "Menta Suave" },
-                            { hex: "#FFFFFF", name: "Blanco Puro" },
-                            { hex: "#F4F8FB", name: "Cristal Agua" },
-                            { hex: "#FEF3C7", name: "Kraft Natural" },
-                          ].map((preset) => (
-                            <button
-                              key={preset.hex}
-                              type="button"
-                              onClick={() => setProdCardBg(preset.hex)}
-                              style={{ backgroundColor: preset.hex }}
-                              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                                prodCardBg === preset.hex
-                                  ? "border-emerald-700 ring-2 ring-emerald-500/40"
-                                  : "border-slate-300"
-                              }`}
-                            >
-                              {preset.name}
-                            </button>
-                          ))}
-                          <input
-                            type="color"
-                            value={prodCardBg}
-                            onChange={(e) => setProdCardBg(e.target.value)}
-                            aria-label="Color de fondo personalizado"
-                            className="h-6 w-8 cursor-pointer rounded border border-slate-300"
-                          />
-                        </div>
-
-                        <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
-                          <div>
-                            <label className="block text-slate-600">
-                              Escala ({prodCardScale.toFixed(2)}x)
-                            </label>
-                            <input
-                              type="range"
-                              min={0.75}
-                              max={1.3}
-                              step={0.05}
-                              value={prodCardScale}
-                              onChange={(e) => setProdCardScale(Number(e.target.value))}
-                              className="w-full"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-slate-600">Pos. X ({prodCardPosX}%)</label>
-                            <input
-                              type="range"
-                              min={0}
-                              max={100}
-                              value={prodCardPosX}
-                              onChange={(e) => setProdCardPosX(Number(e.target.value))}
-                              className="w-full"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-slate-600">Pos. Y ({prodCardPosY}%)</label>
-                            <input
-                              type="range"
-                              min={0}
-                              max={100}
-                              value={prodCardPosY}
-                              onChange={(e) => setProdCardPosY(Number(e.target.value))}
-                              className="w-full"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="mt-2.5 border-t border-slate-200 pt-2">
-                          <label className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
-                            <input
-                              type="checkbox"
-                              checked={prodIsCompostable}
-                              onChange={(e) => setProdIsCompostable(e.target.checked)}
-                            />
-                            <span>Mostrar certificación de compostabilidad verificada</span>
-                          </label>
-                          {prodIsCompostable && (
-                            <input
-                              value={prodCertStandard}
-                              onChange={(e) => setProdCertStandard(e.target.value)}
-                              placeholder="Ej. ASTM D6400 / EN 13432 · 100% Compostable"
-                              className="mt-1.5 w-full rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Botones: Guardar como Borrador (DRAFT) o Publicar en Tienda (ACTIVE) */}
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() =>
-                          startTransition(async () => {
-                            try {
-                              const created = await adminCreateProductAction({
-                                prefix: prodPrefix,
-                                businessLine: prodBusinessLine,
-                                title: prodTitle,
-                                description:
-                                  prodDescription ||
-                                  "Producto oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
-                                category: prodCategory,
-                                presentationTitle: prodPresentation,
-                                stockUnitLabel: prodStockUnit,
-                                status: "ACTIVE",
-                                sku: prodSku,
-                                purchaseCost: prodCost,
-                                sellingPrice: prodPrice,
-                                compareAtPrice: prodComparePrice > 0 ? prodComparePrice : null,
-                                initialWarehouseId: "wh-bog-01",
-                                initialStock: prodInitialStock,
-                                reorderPoint: prodReorderPoint,
-                                images: prodImages.map((url) => ({ url, altText: prodTitle })),
-                                cardConfig: {
-                                  backgroundColor: prodCardBg,
-                                  imageScale: prodCardScale,
-                                  imagePositionX: prodCardPosX,
-                                  imagePositionY: prodCardPosY,
-                                  objectFit: "contain",
-                                },
-                                sustainability: prodIsCompostable
-                                  ? {
-                                      isCompostable: true,
-                                      compostabilityType: "INDUSTRIAL_COMPOSTABLE",
-                                      certificationStandard: prodCertStandard,
-                                    }
-                                  : undefined,
-                                packVariants:
-                                  prodHasPackVariant && prodPackSku.trim()
-                                    ? [
-                                        {
-                                          sku: prodPackSku.trim(),
-                                          title: prodPackTitle,
-                                          sellingPrice: prodPackPrice,
-                                          purchaseCost:
-                                            prodPackCost > 0
-                                              ? prodPackCost
-                                              : prodCost * prodPackUnits,
-                                          unitsPerPack: prodPackUnits,
-                                        },
-                                      ]
-                                    : undefined,
-                              });
-                              setProdTitle("");
-                              setProdSku("");
-                              setProdPackSku("");
-                              await refreshSnapshot();
-                              showToast(
-                                "ok",
-                                `Producto ${created.reference} (${BUSINESS_LINE_LABELS[created.businessLine]}) publicado en el catálogo.`,
-                              );
-                            } catch (e) {
-                              showToast(
-                                "err",
-                                e instanceof Error ? e.message : "Error creando producto",
-                              );
-                            }
-                          })
-                        }
-                        className="rounded-lg bg-[#047857] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#065f46]"
-                      >
-                        ✓ Publicar Producto en Tienda
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() =>
-                          startTransition(async () => {
-                            try {
-                              const created = await adminCreateProductAction({
-                                prefix: prodPrefix,
-                                businessLine: prodBusinessLine,
-                                title: prodTitle,
-                                description:
-                                  prodDescription ||
-                                  "Borrador de producto VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
-                                category: prodCategory,
-                                presentationTitle: prodPresentation,
-                                stockUnitLabel: prodStockUnit,
-                                status: "DRAFT",
-                                sku: prodSku,
-                                purchaseCost: prodCost,
-                                sellingPrice: prodPrice,
-                                initialWarehouseId: "wh-bog-01",
-                                initialStock: prodInitialStock,
-                                reorderPoint: prodReorderPoint,
-                                images: prodImages.map((url) => ({ url, altText: prodTitle })),
-                                cardConfig: {
-                                  backgroundColor: prodCardBg,
-                                  imageScale: prodCardScale,
-                                  imagePositionX: prodCardPosX,
-                                  imagePositionY: prodCardPosY,
-                                  objectFit: "contain",
-                                },
-                                sustainability: prodIsCompostable
-                                  ? {
-                                      isCompostable: true,
-                                      compostabilityType: "INDUSTRIAL_COMPOSTABLE",
-                                      certificationStandard: prodCertStandard,
-                                    }
-                                  : undefined,
-                              });
-                              setProdTitle("");
-                              setProdSku("");
-                              await refreshSnapshot();
-                              showToast(
-                                "ok",
-                                `Producto ${created.reference} guardado como BORRADOR (no visible en tienda pública hasta publicarlo).`,
-                              );
-                            } catch (e) {
-                              showToast(
-                                "err",
-                                e instanceof Error ? e.message : "Error guardando borrador",
-                              );
-                            }
-                          })
-                        }
-                        className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        Guardar como Borrador (DRAFT)
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Columna Derecha: Vista Previa en Vivo de la Tarjeta Cuadrada (object-fit: contain) */}
-                  <div className="lg:col-span-4">
-                    <div className="rounded-2xl border border-dashed border-emerald-700/40 bg-slate-50/70 p-4">
-                      <p className="mb-2.5 text-center font-mono text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                        Vista Previa de Tarjeta en Vivo (1:1 Cuadrada · Contain)
-                      </p>
-                      <div className="mx-auto max-w-[290px] rounded-2xl border border-emerald-900/15 bg-white p-3.5 shadow-sm">
-                        <div
-                          style={{ backgroundColor: prodCardBg }}
-                          className="relative aspect-square w-full overflow-hidden rounded-xl border border-emerald-900/10"
-                        >
-                          <div
-                            style={{ transform: `scale(${prodCardScale})` }}
-                            className="flex h-full w-full items-center justify-center p-4"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={prodImages[0] || "/images/products/quavite-chrome-1.webp"}
-                              alt={prodTitle || "Vista previa"}
-                              style={{
-                                objectFit: "contain",
-                                objectPosition: `${prodCardPosX}% ${prodCardPosY}%`,
-                              }}
-                              className="h-full w-full"
-                            />
-                          </div>
-                          <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                prodBusinessLine === "ECOLOGICAL_PRODUCTS"
-                                  ? "bg-emerald-700 text-white"
-                                  : "bg-white/95 text-slate-900"
-                              }`}
-                            >
-                              {prodBusinessLine === "ECOLOGICAL_PRODUCTS"
-                                ? "🌱 Productos ecológicos"
-                                : "💧 Filtros de agua"}
-                            </span>
-                          </div>
-                          <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between">
-                            <span className="rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              Disponible · {prodInitialStock} en stock
-                            </span>
-                            <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] text-slate-600">
-                              {prodCategory || "Categoría"}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="mt-3 space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-mono font-bold text-emerald-800">
-                              {prodSku || `${prodPrefix}-NUEVO`}
-                            </span>
-                            <span className="text-emerald-700 font-semibold">
-                              Pago Contra Entrega
-                            </span>
-                          </div>
-                          <p className="line-clamp-2 text-sm font-bold text-slate-900">
-                            {prodTitle || "Nombre del Producto VIDECOL"}
-                          </p>
-                          {prodIsCompostable && prodCertStandard.trim() && (
-                            <div className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                              ♻️ {prodCertStandard}
-                            </div>
-                          )}
-                          <p className="text-xs text-slate-600">
-                            Presentación: <strong>{prodPresentation}</strong>
-                          </p>
-                          <div className="flex items-baseline justify-between border-t border-slate-100 pt-2">
-                            <span className="text-[11px] text-slate-500">Precio COP</span>
-                            <span className="font-mono text-base font-bold text-slate-900">
-                              {cop(prodPrice)}
-                            </span>
-                          </div>
-                          <div className="mt-2 rounded-full bg-[#047857] py-2 text-center text-xs font-bold text-white">
-                            + Agregar al carrito
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Tabla de Productos, Variantes y Recetas BOM (Filtrada por Línea de Negocio Seleccionada) */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Catálogo Maestro de Productos, Presentaciones y Packs (
-                    {activeBusinessLineView === "ALL"
-                      ? "Todas las Líneas"
-                      : BUSINESS_LINE_LABELS[activeBusinessLineView]}
-                    )
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadCsv(
-                        "catalogo-videcol.csv",
-                        [
-                          "Referencia",
-                          "Linea de Negocio",
-                          "Categoria",
-                          "Estado",
-                          "Producto",
-                          "SKU",
-                          "Presentación",
-                          "Costo COP",
-                          "Precio COP",
-                          "Margen %",
-                        ],
-                        data.products
-                          .filter(
-                            (p) =>
-                              activeBusinessLineView === "ALL" ||
-                              (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
-                          )
-                          .flatMap((p) =>
-                            p.variants.map((v) => [
-                              p.reference,
-                              BUSINESS_LINE_LABELS[p.businessLine ?? "WATER_FILTERS"],
-                              p.category,
-                              p.status,
-                              p.title,
-                              v.sku,
-                              v.title,
-                              v.purchaseCost,
-                              v.sellingPrice,
-                              v.profitMarginPercent,
-                            ]),
-                          ),
-                      )
-                    }
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    ↓ Exportar Catálogo CSV
-                  </button>
-                </div>
-
-                <div className="mt-4 space-y-4">
-                  {data.products
-                    .filter(
-                      (p) =>
-                        activeBusinessLineView === "ALL" ||
-                        (p.businessLine ?? "WATER_FILTERS") === activeBusinessLineView,
-                    )
-                    .map((prod) => {
-                      const bLine = prod.businessLine ?? "WATER_FILTERS";
-                      return (
-                        <div
-                          key={prod.id}
-                          className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded bg-[#0F172A] px-2 py-0.5 font-mono text-xs font-bold text-white">
-                                {prod.reference}
-                              </span>
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                                  bLine === "ECOLOGICAL_PRODUCTS"
-                                    ? "bg-emerald-100 text-emerald-900"
-                                    : "bg-sky-100 text-sky-900"
-                                }`}
-                              >
-                                {bLine === "ECOLOGICAL_PRODUCTS" ? "🌱 " : "💧 "}
-                                {BUSINESS_LINE_LABELS[bLine]}
-                              </span>
-                              <span
-                                className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
-                                  prod.status === "ACTIVE"
-                                    ? "bg-emerald-600 text-white"
-                                    : prod.status === "DRAFT"
-                                      ? "bg-amber-200 text-amber-900"
-                                      : "bg-slate-300 text-slate-800"
-                                }`}
-                              >
-                                {prod.status}
-                              </span>
-                              <strong className="text-sm text-slate-900">{prod.title}</strong>
-                              <span className="text-xs text-slate-500">({prod.category})</span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Link
-                                href={`/products/${prod.handle}`}
-                                className="text-xs font-semibold text-[#047857] hover:underline"
-                              >
-                                Ver en Tienda ↗
-                              </Link>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startTransition(async () => {
-                                    try {
-                                      const nextStatus =
-                                        prod.status === "ACTIVE" ? "DRAFT" : "ACTIVE";
-                                      await adminUpdateProductAction({
-                                        productId: prod.id,
-                                        status: nextStatus,
-                                      });
-                                      await refreshSnapshot();
-                                      showToast(
-                                        "ok",
-                                        `Estado de ${prod.reference} cambiado a ${nextStatus}.`,
-                                      );
-                                    } catch (e) {
-                                      showToast("err", e instanceof Error ? e.message : "Error");
-                                    }
-                                  })
-                                }
-                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                              >
-                                {prod.status === "ACTIVE" ? "Pasar a Borrador" : "✓ Publicar"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startTransition(async () => {
-                                    try {
-                                      const nextPrice =
-                                        (prod.variants[0]?.sellingPrice ?? 189000) + 5000;
-                                      await adminUpdateProductAction({
-                                        productId: prod.id,
-                                        variantId: prod.variants[0]?.id,
-                                        sellingPrice: nextPrice,
-                                      });
-                                      await refreshSnapshot();
-                                      showToast(
-                                        "ok",
-                                        `Precio de ${prod.reference} actualizado a ${cop(nextPrice)} y registrado en Auditoría.`,
-                                      );
-                                    } catch (e) {
-                                      showToast("err", e instanceof Error ? e.message : "Error");
-                                    }
-                                  })
-                                }
-                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                              >
-                                ✎ Ajustar Precio (+5k COP)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startTransition(async () => {
-                                    try {
-                                      await adminDeleteProductAction(prod.id);
-                                      await refreshSnapshot();
-                                      showToast(
-                                        "ok",
-                                        `Producto ${prod.reference} eliminado y auditado.`,
-                                      );
-                                    } catch (e) {
-                                      showToast("err", e instanceof Error ? e.message : "Error");
-                                    }
-                                  })
-                                }
-                                className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                              >
-                                🗑 Eliminar
-                              </button>
-                            </div>
-                          </div>
-
-                      <div className="mt-3 overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-slate-500">
-                              <th className="pb-2">SKU</th>
-                              <th className="pb-2">Variante / Presentación</th>
-                              <th className="pb-2">Código Barras / GTIN</th>
-                              <th className="pb-2 text-right">Costo (COP)</th>
-                              <th className="pb-2 text-right">Precio Venta (COP)</th>
-                              <th className="pb-2 text-right">Margen</th>
-                              <th className="pb-2">Tipo Inventario</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-200/60">
-                            {prod.variants.map((v) => {
-                              const bom = prod.bundleComponents.filter(
-                                (b) => b.bundleVariantId === v.id,
-                              );
-                              return (
-                                <tr key={v.id}>
-                                  <td className="py-2 font-mono font-bold text-slate-900">
-                                    {v.sku}
-                                  </td>
-                                  <td className="py-2">{v.title}</td>
-                                  <td className="py-2 font-mono text-slate-500">
-                                    {v.barcode ?? "—"}
-                                  </td>
-                                  <td className="py-2 text-right font-mono">
-                                    {cop(v.purchaseCost)}
-                                  </td>
-                                  <td className="py-2 text-right font-mono font-bold text-slate-900">
-                                    {cop(v.sellingPrice)}
-                                  </td>
-                                  <td className="py-2 text-right font-mono text-emerald-700">
-                                    {v.profitMarginPercent}%
-                                  </td>
-                                  <td className="py-2">
-                                    {bom.length > 0 ? (
-                                      <span className="rounded bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-900">
-                                        KIT BOM ({bom.map((b) => `${b.quantityRequired}x ${b.componentSku}`).join(" + ")})
-                                      </span>
-                                    ) : (
-                                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                                        Componente Físico Directo
-                                      </span>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
+            <AdminProductsSection
+              products={data.products}
+              warehouses={data.warehouses}
+              inventoryLevels={data.inventoryLevels}
+              canWriteProducts={canWriteProducts}
+              canWriteInventory={canWriteInventory}
+              isPending={isPending}
+              openFormRequested={openCreateProductRequested}
+              onClearOpenFormRequest={() => setOpenCreateProductRequested(false)}
+              onCreateProduct={async (input) => {
+                try {
+                  const created = await adminCreateProductAction(input);
+                  await refreshSnapshot();
+                  showToast(
+                    "ok",
+                    `Producto ${created.reference} (${created.title}) guardado correctamente.`,
                   );
-                })}
-                </div>
-              </div>
-            </div>
+                  return true;
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error ? e.message : "Error al crear el producto.",
+                  );
+                  return false;
+                }
+              }}
+              onUpdateProduct={async (input) => {
+                try {
+                  const updated = await adminUpdateProductAction(input);
+                  await refreshSnapshot();
+                  showToast(
+                    "ok",
+                    `Producto ${updated.reference} actualizado y sincronizado con la tienda pública.`,
+                  );
+                  return true;
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error ? e.message : "Error al actualizar el producto.",
+                  );
+                  return false;
+                }
+              }}
+              onDeleteProduct={async (productId) => {
+                try {
+                  await adminDeleteProductAction(productId);
+                  await refreshSnapshot();
+                  showToast("ok", "Producto eliminado del catálogo.");
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error ? e.message : "Error al eliminar el producto.",
+                  );
+                }
+              }}
+              onOpenStockEntryForVariant={(variantId, warehouseId) => {
+                handleShortcutRegisterEntry(variantId, warehouseId);
+              }}
+              onDownloadCatalogCsv={() =>
+                downloadCsv(
+                  "catalogo-videcol.csv",
+                  [
+                    "Referencia",
+                    "Linea de Negocio",
+                    "Categoria",
+                    "Estado",
+                    "Producto",
+                    "SKU",
+                    "Presentación",
+                    "Costo COP",
+                    "Precio COP",
+                    "Margen %",
+                  ],
+                  data.products.flatMap((p) =>
+                    p.variants.map((v) => [
+                      p.reference,
+                      BUSINESS_LINE_LABELS[p.businessLine ?? "WATER_FILTERS"],
+                      p.category,
+                      p.status,
+                      p.title,
+                      v.sku,
+                      v.title,
+                      v.purchaseCost,
+                      v.sellingPrice,
+                      v.profitMarginPercent,
+                    ]),
+                  ),
+                )
+              }
+            />
           )}
 
           {/* ================================================================
-              4. MOTOR DE INVENTARIO MULTI-ESTADO Y LEDGER INMUTABLE
+              4. INVENTARIO — EXISTENCIAS, DISPONIBLES, ENTRADAS Y MOVIMIENTOS
              ================================================================ */}
           {section === "inventory" && (
-            <div className="space-y-6">
-              {/* Panel de Ajuste Operativo de Inventario */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Ejecutar Ajuste Operativo de Inventario / Conteo Físico / Control de Calidad
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  Cada operación valida la ecuación <code className="font-mono">En Mano = Disponible + Comprometido + No Disponible</code> y genera un registro inmutable <code className="font-mono">MOV-2026-XXXXXX</code>.
-                </p>
-
-                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      SKU Físico
-                    </label>
-                    <select
-                      value={adjVariantId}
-                      onChange={(e) => setAdjVariantId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    >
-                      {allPhysicalVariants
-                        .filter((v) => !v.isBundle)
-                        .map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.label}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">Bodega</label>
-                    <select
-                      value={adjWarehouseId}
-                      onChange={(e) => setAdjWarehouseId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    >
-                      {data.warehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          [{w.code}] {w.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">
-                      Tipo de Operación
-                    </label>
-                    <select
-                      value={adjOperation}
-                      onChange={(e) =>
-                        setAdjOperation(e.target.value as typeof adjOperation)
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    >
-                      <option value="ADD_AVAILABLE">Incrementar Disponible (+)</option>
-                      <option value="SUBTRACT_AVAILABLE">Descontar Disponible (-)</option>
-                      <option value="SET_AVAILABLE">Fijar Cantidad Disponible Exacta</option>
-                      <option value="CYCLE_COUNT">Reconciliar Conteo Físico (En Mano)</option>
-                      <option value="MARK_DAMAGED">Mover de Disponible a Dañado/Avería</option>
-                      <option value="MOVE_TO_QC">Retener en Control de Calidad (QC)</option>
-                      <option value="RELEASE_FROM_QC">Liberar de Control de Calidad a Disponible</option>
-                      <option value="SET_SAFETY_STOCK">Ajustar Stock de Seguridad Protegido</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700">Cantidad</label>
-                    <input
-                      type="number"
-                      value={adjQty}
-                      onChange={(e) => setAdjQty(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                    />
-                  </div>
-
-                  <div className="flex items-end">
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() =>
-                        startTransition(async () => {
-                          try {
-                            const res = await adminAdjustInventoryAction({
-                              variantId: adjVariantId,
-                              warehouseId: adjWarehouseId,
-                              operation: adjOperation,
-                              quantity: adjQty,
-                              reason: adjReason,
-                            });
-                            await refreshSnapshot();
-                            showToast(
-                              "ok",
-                              `Movimiento ${res.movement.reference} registrado. Nuevo disponible: ${res.level.available} uds.`,
-                            );
-                          } catch (e) {
-                            showToast("err", e instanceof Error ? e.message : "Error en ajuste");
-                          }
-                        })
-                      }
-                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
-                    >
-                      Aplicar en Ledger
-                    </button>
-                  </div>
-
-                  <div className="sm:col-span-2 lg:col-span-5">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Justificación de Auditoría (Inmutable)
-                    </label>
-                    <input
-                      value={adjReason}
-                      onChange={(e) => setAdjReason(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Matriz de Inventario Multi-Estado */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Matriz de Inventario por SKU y Bodega
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Desglose exacto: En Mano = Disponible + Comprometido + No Disponible (Reservado + Dañado + Control Calidad + Stock Seguridad).
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <select
-                      value={selectedWarehouseFilter}
-                      onChange={(e) => setSelectedWarehouseFilter(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                    >
-                      <option value="ALL">Todas las Bodegas</option>
-                      {data.warehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.code} · {w.city}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="pb-2.5">SKU / Línea</th>
-                        <th className="pb-2.5">Bodega / Ubicación</th>
-                        <th className="pb-2.5 text-right">En Mano</th>
-                        <th className="pb-2.5 text-right">Disponible</th>
-                        <th className="pb-2.5 text-right">Comprometido</th>
-                        <th className="pb-2.5 text-right">Reservado</th>
-                        <th className="pb-2.5 text-right">Dañado</th>
-                        <th className="pb-2.5 text-right">Umbral Alerta</th>
-                        <th className="pb-2.5 text-right">Costo Unit. (WAC)</th>
-                        <th className="pb-2.5 text-right">Entrante (PO/TRF)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredLevels.map((l) => {
-                        const wh = data.warehouses.find((w) => w.id === l.warehouseId);
-                        const prod = data.products.find((p) => p.id === l.productId);
-                        const bLine = prod?.businessLine ?? "WATER_FILTERS";
-                        const isLow = l.available <= l.reorderPoint;
-                        return (
-                          <tr key={l.id}>
-                            <td className="py-3 font-mono font-bold text-slate-900">
-                              <span>{l.sku}</span>
-                              <span
-                                className={`ml-1.5 rounded px-1.5 py-0.5 font-sans text-[10px] font-bold ${
-                                  bLine === "ECOLOGICAL_PRODUCTS"
-                                    ? "bg-emerald-100 text-emerald-900"
-                                    : "bg-sky-100 text-sky-900"
-                                }`}
-                              >
-                                {BUSINESS_LINE_LABELS[bLine]}
-                              </span>
-                            </td>
-                            <td className="py-3">
-                              <span className="font-mono font-semibold text-[#047857]">
-                                {wh?.code ?? l.warehouseId}
-                              </span>{" "}
-                              <span className="text-slate-400">({l.locationCode})</span>
-                            </td>
-                            <td className="py-3 text-right font-mono font-bold text-slate-900">
-                              {l.onHand}
-                            </td>
-                            <td className="py-3 text-right font-mono">
-                              <span
-                                className={`rounded px-2 py-0.5 font-bold ${
-                                  l.available === 0
-                                    ? "bg-red-100 text-red-800"
-                                    : isLow
-                                      ? "bg-amber-100 text-amber-900"
-                                      : "bg-emerald-100 text-emerald-900"
-                                }`}
-                              >
-                                {l.available}
-                              </span>
-                            </td>
-                            <td className="py-3 text-right font-mono text-blue-700">
-                              {l.committed}
-                            </td>
-                            <td className="py-3 text-right font-mono text-purple-700">
-                              {l.reserved}
-                            </td>
-                            <td className="py-3 text-right font-mono text-red-700">
-                              {l.damaged}
-                            </td>
-                            <td className="py-3 text-right font-mono text-slate-700">
-                              <div className="inline-flex items-center gap-1">
-                                <span>≤ {l.reorderPoint}</span>
-                                <button
-                                  type="button"
-                                  title="Ajustar umbral de alerta de stock bajo (+5)"
-                                  onClick={() =>
-                                    startTransition(async () => {
-                                      try {
-                                        const nextThreshold =
-                                          l.reorderPoint >= 50 ? 10 : l.reorderPoint + 5;
-                                        await adminUpdateLowStockThresholdAction({
-                                          variantId: l.variantId,
-                                          warehouseId: l.warehouseId,
-                                          reorderPoint: nextThreshold,
-                                        });
-                                        await refreshSnapshot();
-                                        showToast(
-                                          "ok",
-                                          `Umbral de stock bajo para ${l.sku} actualizado a ${nextThreshold} uds.`,
-                                        );
-                                      } catch (e) {
-                                        showToast("err", e instanceof Error ? e.message : "Error");
-                                      }
-                                    })
-                                  }
-                                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] hover:bg-slate-50"
-                                >
-                                  ✎
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 text-right font-mono text-slate-700">
-                              {cop(l.unitCost)}
-                            </td>
-                            <td className="py-3 text-right font-mono font-semibold text-cyan-700">
-                              +{l.incoming}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Ledger Inmutable de Movimientos de Inventario */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Libro Mayor Inmutable de Movimientos de Inventario (Kardex / Audit Trail)
-                </h3>
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="pb-2">Referencia</th>
-                        <th className="pb-2">Fecha / Hora</th>
-                        <th className="pb-2">SKU</th>
-                        <th className="pb-2">Bodega</th>
-                        <th className="pb-2">Categoría</th>
-                        <th className="pb-2 text-right">Delta</th>
-                        <th className="pb-2 text-right">Disp. Ant → Nuevo</th>
-                        <th className="pb-2">Motivo y Documento</th>
-                        <th className="pb-2">Responsable</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.inventoryMovements.map((m) => (
-                        <tr key={m.id}>
-                          <td className="py-2.5 font-mono font-bold text-[#047857]">
-                            {m.reference}
-                          </td>
-                          <td className="py-2.5 font-mono text-[11px] text-slate-500">
-                            {new Date(m.timestamp).toLocaleString("es-CO")}
-                          </td>
-                          <td className="py-2.5 font-mono font-semibold">{m.sku}</td>
-                          <td className="py-2.5 font-mono">{m.warehouseId}</td>
-                          <td className="py-2.5">
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold">
-                              {m.category}
-                            </span>
-                          </td>
-                          <td
-                            className={`py-2.5 text-right font-mono font-bold ${
-                              m.quantityDelta > 0
-                                ? "text-emerald-700"
-                                : m.quantityDelta < 0
-                                  ? "text-red-700"
-                                  : "text-slate-600"
-                            }`}
-                          >
-                            {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
-                          </td>
-                          <td className="py-2.5 text-right font-mono">
-                            {m.previousAvailable} → <strong>{m.newAvailable}</strong>
-                          </td>
-                          <td className="py-2.5 text-slate-700">
-                            {m.reason}{" "}
-                            {m.relatedDocumentRef && (
-                              <span className="font-mono font-semibold text-[#047857]">
-                                [{m.relatedDocumentRef}]
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 font-mono text-[11px] text-slate-500">
-                            {m.userResponsible}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
+            <AdminInventorySection
+              products={data.products}
+              warehouses={data.warehouses}
+              inventoryLevels={data.inventoryLevels}
+              inventoryMovements={data.inventoryMovements}
+              canWriteInventory={canWriteInventory}
+              isPending={isPending}
+              externalStatusFilter={inventoryExternalStatusFilter}
+              onClearExternalFilter={() => setInventoryExternalStatusFilter(null)}
+              externalModalTrigger={inventoryExternalModalTrigger}
+              onClearExternalModalTrigger={() => setInventoryExternalModalTrigger(null)}
+              onExecuteStockAction={async (input) => {
+                try {
+                  const res = await adminAdjustInventoryAction(input);
+                  await refreshSnapshot();
+                  showToast(
+                    "ok",
+                    `Movimiento ${res.movement.reference} guardado. Disponibles para vender ahora: ${res.level.available} uds (Existencias: ${res.level.onHand} uds).`,
+                  );
+                  return true;
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error
+                      ? e.message
+                      : "No se pudo guardar el movimiento de inventario.",
+                  );
+                  return false;
+                }
+              }}
+              onUpdateMinimumStock={async (input) => {
+                try {
+                  const updated = await adminUpdateLowStockThresholdAction(input);
+                  await refreshSnapshot();
+                  showToast(
+                    "ok",
+                    `Stock mínimo para ${updated.sku} actualizado a ${updated.reorderPoint} unidades.`,
+                  );
+                  return true;
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error
+                      ? e.message
+                      : "Error al actualizar el stock mínimo.",
+                  );
+                  return false;
+                }
+              }}
+              onDownloadInventoryCsv={() =>
+                downloadCsv(
+                  "inventario-videcol.csv",
+                  [
+                    "SKU",
+                    "Producto",
+                    "Linea de Negocio",
+                    "Categoria",
+                    "Bodega",
+                    "Existencias",
+                    "Reservadas",
+                    "Disponibles para vender",
+                    "Stock minimo",
+                    "Costo Unitario COP",
+                  ],
+                  data.inventoryLevels.map((l) => {
+                    const p = data.products.find((pr) => pr.id === l.productId);
+                    const wh = data.warehouses.find((w) => w.id === l.warehouseId);
+                    const bLine = p?.businessLine ?? "WATER_FILTERS";
+                    return [
+                      l.sku,
+                      p?.title ?? l.sku,
+                      BUSINESS_LINE_LABELS[bLine],
+                      p?.category ?? "General",
+                      wh?.code ?? l.warehouseId,
+                      l.onHand,
+                      l.committed + l.reserved,
+                      l.available,
+                      l.reorderPoint,
+                      l.unitCost,
+                    ];
+                  }),
+                )
+              }
+            />
           )}
 
           {/* ================================================================
@@ -4045,8 +4139,99 @@ export function EnterpriseAdminClient({
                       Contacto: {sup.contactPerson} · {sup.email} · {sup.telephone}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">{sup.purchaseConditions}</p>
+                    {data.suppliers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startTransition(async () => {
+                            try {
+                              await adminDeleteSupplierAction(sup.id);
+                              await refreshSnapshot();
+                              showToast("ok", `Proveedor ${sup.code} eliminado y auditado.`);
+                            } catch (e) {
+                              showToast("err", e instanceof Error ? e.message : "Error");
+                            }
+                          })
+                        }
+                        className="mt-3 rounded border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        🗑 Eliminar Proveedor
+                      </button>
+                    )}
                   </div>
                 ))}
+              </div>
+
+              {/* Crear Nuevo Proveedor CRUD */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Registrar Nuevo Proveedor Oficial (CRUD)
+                </h3>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
+                  <input
+                    value={supCode}
+                    onChange={(e) => setSupCode(e.target.value.toUpperCase())}
+                    placeholder="Código (SUP-002)"
+                    className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase"
+                  />
+                  <input
+                    value={supCompany}
+                    onChange={(e) => setSupCompany(e.target.value)}
+                    placeholder="Razón Social Proveedor *"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2"
+                  />
+                  <input
+                    value={supContact}
+                    onChange={(e) => setSupContact(e.target.value)}
+                    placeholder="Persona de Contacto"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={supEmail}
+                    onChange={(e) => setSupEmail(e.target.value)}
+                    placeholder="Correo Proveedor"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={supLeadDays}
+                    onChange={(e) => setSupLeadDays(Number(e.target.value))}
+                    placeholder="Lead Time (días)"
+                    className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() =>
+                      startTransition(async () => {
+                        try {
+                          const created = await adminCreateSupplierAction({
+                            code: supCode || `SUP-00${data.suppliers.length + 1}`,
+                            companyName: supCompany,
+                            contactPerson: supContact || "Departamento Comercial",
+                            email: supEmail || "proveedores@videcol.co",
+                            telephone: supPhone,
+                            city: supCity,
+                            country: "Colombia",
+                            leadTimeDays: supLeadDays,
+                          });
+                          setSupCode("");
+                          setSupCompany("");
+                          setSupContact("");
+                          setSupEmail("");
+                          await refreshSnapshot();
+                          showToast("ok", `Proveedor ${created.companyName} (${created.code}) creado.`);
+                        } catch (e) {
+                          showToast("err", e instanceof Error ? e.message : "Error");
+                        }
+                      })
+                    }
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    + Crear Proveedor
+                  </button>
+                </div>
               </div>
 
               {/* Crear Orden de Compra */}
@@ -4766,16 +4951,124 @@ export function EnterpriseAdminClient({
               9. DEVOLUCIONES, GARANTÍAS E INSPECCIÓN SANITARIA (RMA-2026-XXXXXX)
              ================================================================ */}
           {section === "returns" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900">
-                Gestión de Devoluciones (RMA), Inspección Sanitaria y Reglas de Reintegro
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Regla estricta de calidad Quavite: los cartuchos abiertos o productos dañados jamás regresan al stock disponible para la venta; se envían a cuarentena/dañados.
-              </p>
+            <div className="space-y-6">
+              {/* Registrar Nueva Solicitud de Devolución / Garantía (RMA) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Registrar Nueva Solicitud de Devolución o Garantía (RMA-2026-XXXXXX)
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Crea una orden RMA asociada a un pedido real para realizar su inspección sanitaria y decidir si reingresa a stock disponible o pasa a cuarentena/dañados.
+                </p>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Pedido Asociado
+                    </label>
+                    <select
+                      value={rmaOrderId}
+                      onChange={(e) => setRmaOrderId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    >
+                      <option value="">Selecciona un pedido...</option>
+                      {data.orders.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.orderNumber} — {o.customerName} ({o.items[0]?.productTitle ?? "Artículo"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Tipo de Resolución
+                    </label>
+                    <select
+                      value={rmaResolution}
+                      onChange={(e) =>
+                        setRmaResolution(
+                          e.target.value as "REFUND" | "PARTIAL_REFUND" | "EXCHANGE",
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    >
+                      <option value="EXCHANGE">Cambio por Garantía</option>
+                      <option value="REFUND">Reembolso Total</option>
+                      <option value="PARTIAL_REFUND">Reembolso Parcial</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Cantidad / Motivo
+                    </label>
+                    <div className="mt-1 flex gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        value={rmaQty}
+                        onChange={(e) => setRmaQty(Number(e.target.value))}
+                        className="w-16 rounded-lg border border-slate-300 px-2 py-2 font-mono text-xs"
+                      />
+                      <input
+                        value={rmaReason}
+                        onChange={(e) => setRmaReason(e.target.value)}
+                        placeholder="Motivo de devolución"
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={isPending || !rmaOrderId}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            const ord = data.orders.find((o) => o.id === rmaOrderId);
+                            const firstItem = ord?.items[0];
+                            if (!ord || !firstItem) {
+                              showToast("err", "Selecciona un pedido válido con artículos.");
+                              return;
+                            }
+                            const created = await adminCreateReturnAction({
+                              orderId: ord.id,
+                              orderItemId: firstItem.id,
+                              quantityRequested: rmaQty,
+                              reason: rmaReason,
+                              resolutionType: rmaResolution,
+                            });
+                            await refreshSnapshot();
+                            showToast(
+                              "ok",
+                              `Solicitud ${created.rmaReference} creada para el pedido ${ord.orderNumber}.`,
+                            );
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46] disabled:opacity-50"
+                    >
+                      + Crear Solicitud RMA
+                    </button>
+                  </div>
+                </div>
+              </div>
 
-              <div className="mt-5 space-y-4">
-                {data.returns.map((rma) => (
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Gestión de Devoluciones (RMA), Inspección Sanitaria y Reglas de Reintegro
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Regla estricta de calidad Quavite: los cartuchos abiertos o productos dañados jamás regresan al stock disponible para la venta; se envían a cuarentena/dañados.
+                </p>
+
+                {data.returns.length === 0 ? (
+                  <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                    No hay solicitudes de devolución (RMA) pendientes ni históricas en este momento.
+                  </div>
+                ) : (
+                  <div className="mt-5 space-y-4">
+                    {data.returns.map((rma) => (
                   <div
                     key={rma.id}
                     className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
@@ -4868,6 +5161,8 @@ export function EnterpriseAdminClient({
                     </div>
                   </div>
                 ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -5159,7 +5454,7 @@ export function EnterpriseAdminClient({
                     </p>
                   </div>
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <span className="text-[11px] font-semibold text-slate-500">🌱 Línea Productos Ecológicos</span>
+                    <span className="text-[11px] font-semibold text-slate-500">🌱 Línea Desechables Ecológicos</span>
                     <p className="mt-1 font-mono text-lg font-bold text-slate-900">
                       {(data.reviews ?? []).filter((r) => r.businessLine === "ECOLOGICAL_PRODUCTS").length}
                     </p>
@@ -5523,6 +5818,57 @@ export function EnterpriseAdminClient({
                 </div>
               </div>
 
+              {/* Simulador de Roles RBAC en Tiempo Real (Solo para sesión base SUPER_ADMIN) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Simulador de Control de Acceso Basado en Roles (RBAC)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Rol activo en sesión: <strong className="font-mono text-[#047857]">{data.session.role}</strong> ({data.session.email}). Si iniciaste sesión como <strong>SUPER_ADMIN</strong>, puedes simular cualquier rol operativo para verificar sus restricciones de permisos.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        "SUPER_ADMIN",
+                        "ADMIN",
+                        "SALES_MANAGER",
+                        "INVENTORY_MANAGER",
+                        "WAREHOUSE_OPERATOR",
+                        "SUPPORT",
+                        "VIEWER",
+                      ] as UserRole[]
+                    ).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={isPending}
+                        onClick={() =>
+                          startTransition(async () => {
+                            try {
+                              await switchAdminRoleAction(r);
+                              await refreshSnapshot();
+                              showToast("ok", `Rol de sesión cambiado a ${r}.`);
+                            } catch (e) {
+                              showToast("err", e instanceof Error ? e.message : "Error cambiando rol");
+                            }
+                          })
+                        }
+                        className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
+                          data.session.role === r
+                            ? "border-[#047857] bg-[#047857] text-white"
+                            : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               {/* Gestión de Cuentas de Personal Autorizado y Roles (RBAC) */}
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -5684,33 +6030,55 @@ export function EnterpriseAdminClient({
                           </td>
                           <td className="py-2.5 text-right">
                             {stf.id !== "usr-super-admin" && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startTransition(async () => {
-                                    try {
-                                      await adminToggleStaffAccountActiveAction({
-                                        staffId: stf.id,
-                                        active: !stf.active,
-                                      });
-                                      await refreshSnapshot();
-                                      showToast(
-                                        "ok",
-                                        `Cuenta ${stf.email} ${!stf.active ? "activada" : "desactivada"}.`,
-                                      );
-                                    } catch (e) {
-                                      showToast("err", e instanceof Error ? e.message : "Error");
-                                    }
-                                  })
-                                }
-                                className={`rounded border px-2.5 py-1 text-[11px] font-semibold ${
-                                  stf.active
-                                    ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
-                                    : "border-[#047857] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]"
-                                }`}
-                              >
-                                {stf.active ? "Desactivar Acceso" : "Reactivar Acceso"}
-                              </button>
+                              <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        await adminToggleStaffAccountActiveAction({
+                                          staffId: stf.id,
+                                          active: !stf.active,
+                                        });
+                                        await refreshSnapshot();
+                                        showToast(
+                                          "ok",
+                                          `Cuenta ${stf.email} ${!stf.active ? "activada" : "desactivada y acceso revocado"}.`,
+                                        );
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className={`rounded border px-2.5 py-1 text-[11px] font-semibold ${
+                                    stf.active
+                                      ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                      : "border-[#047857] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]"
+                                  }`}
+                                >
+                                  {stf.active ? "Quitar / Desactivar Acceso" : "Reactivar Acceso"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        await adminDeleteStaffAccountAction(stf.id);
+                                        await refreshSnapshot();
+                                        showToast(
+                                          "ok",
+                                          `Cuenta ${stf.email} eliminada permanentemente y acceso revocado.`,
+                                        );
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  🗑 Eliminar Cuenta
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>

@@ -75,18 +75,18 @@ function product(input: {
 export const DEV_PRODUCTS: Product[] = [
   product({
     handle: "quavite-chrome-pro",
-    title: "Purificador de Grifo Quavite Chrome Pro (Tecnología Geyser Euro)",
+    title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     productType: "Sistemas de Grifo",
     description:
       "Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar). Incorpora el cartucho patentado Aragon que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible (efecto cuasi-ablandador). Capacidad de 3.000 litros por cartucho.",
     images: [
       img(
         "/images/products/quavite-chrome-1.webp",
-        "Purificador de grifo Quavite Chrome Pro instalado en grifería cromada de alta precisión",
+        "Purificador de grifo VIDECOL tecnología Geyser Euro instalado en grifería cromada de alta precisión",
       ),
       img(
         "/images/products/quavite-chrome-2.webp",
-        "Vista frontal del cuerpo cromado y válvula selectora de flujo dual Quavite Chrome Pro",
+        "Vista frontal del cuerpo cromado y válvula selectora de flujo dual del purificador de grifo VIDECOL",
       ),
     ],
     sizes: [
@@ -102,18 +102,18 @@ export const DEV_PRODUCTS: Product[] = [
   }),
   product({
     handle: "quavite-titanium-matte",
-    title: "Purificador Quavite Titanium Matte (Edición Cocina Arquitectónica)",
+    title: "Purificador de Grifo VIDECOL Edición Titanio Mate",
     productType: "Sistemas de Grifo",
     description:
       "Acabado anodizado en titanio satinado antihuellas con selector rotativo de precisión (Original / Filtered). Diseñado para griferías modernas en negro mate, acero cepillado o gunmetal. Incluye kit universal de adaptadores de rosca interna y externa para instalación en menos de 3 minutos sin herramientas ni plomería.",
     images: [
       img(
         "/images/products/quavite-titanium-1.webp",
-        "Purificador Quavite Titanium Matte instalado en cocina moderna con selector Original y Filtered",
+        "Purificador de grifo VIDECOL Edición Titanio Mate instalado en cocina moderna con selector Original y Filtered",
       ),
       img(
         "/images/products/quavite-titanium-2.webp",
-        "Detalle del acabado en titanio satinado antihuellas y anillo cromado de Quavite Titanium Matte",
+        "Detalle del acabado en titanio satinado antihuellas y anillo cromado del purificador VIDECOL",
       ),
     ],
     sizes: [
@@ -123,7 +123,7 @@ export const DEV_PRODUCTS: Product[] = [
     ingredients:
       "Cuerpo en polímero técnico anodizado tono titanio mate antihuellas, anillo de acople en acero cromado y cartucho interno multietapa Aragon con carbón activado de coco.",
     feedingGuide:
-      "Desenrosca el aireador actual de tu grifo, coloca el adaptador universal Quavite incluido y acopla el purificador con un giro manual firme. Alterna al instante entre modo Original (lavado) y Filtered (bebida y cocción).",
+      "Desenrosca el aireador actual de tu grifo, coloca el adaptador universal VIDECOL incluido y acopla el purificador con un giro manual firme. Alterna al instante entre modo Original (lavado) y Filtered (bebida y cocción).",
     additionalInfo:
       "Caudal nominal de 2,0 litros por minuto. Elimina el 99.9% de cloro, sedimentos, óxido de tuberías y compuestos orgánicos volátiles conservando el magnesio y calcio natural del agua.",
   }),
@@ -136,7 +136,7 @@ export const DEV_PRODUCTS: Product[] = [
     images: [
       img(
         "/images/products/aragon-cartridge-1.webp",
-        "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa Quavite",
+        "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa VIDECOL",
       ),
       img(
         "/images/products/aragon-cartridge-2.webp",
@@ -150,9 +150,9 @@ export const DEV_PRODUCTS: Product[] = [
     ingredients:
       "Resina microporosa patentada Aragon (filtración mecánica > 0.5 micras + intercambio iónico), carbón activado de coco de alta densidad y plata activa bacteriostática (Ag+).",
     feedingGuide:
-      "Para reemplazar el cartucho, desenrosca la cámara cilíndrica del purificador Quavite, retira el núcleo agotado e inserta el nuevo cartucho Aragon verificando la posición de los empaques O-ring. Deja correr el agua 2 minutos antes del primer consumo.",
+      "Para reemplazar el cartucho, desenrosca la cámara cilíndrica del purificador VIDECOL, retira el núcleo agotado e inserta el nuevo cartucho Aragon verificando la posición de los empaques O-ring. Deja correr el agua 2 minutos antes del primer consumo.",
     additionalInfo:
-      "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con todos los sistemas de grifo Quavite Chrome Pro y Quavite Titanium Matte.",
+      "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con todos los sistemas de grifo VIDECOL (Geyser Euro y Edición Titanio Mate).",
   }),
 ];
 

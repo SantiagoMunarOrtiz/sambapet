@@ -147,9 +147,11 @@ async function CollectionContent({ params }: Props) {
           </div>
         </div>
 
-        <div className="mt-10 grid gap-8 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-10 grid items-stretch gap-8 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3">
           {products.map((product, index) => (
-            <ProductCard key={product.id} product={product} priority={index < 3} />
+            <div key={product.id} className="flex h-full w-full">
+              <ProductCard product={product} priority={index < 3} />
+            </div>
           ))}
         </div>
       </div>

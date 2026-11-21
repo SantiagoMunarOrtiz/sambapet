@@ -103,12 +103,12 @@ export function ProductsSection({
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Productos Ecológicos.
+                  Desechables Ecológicos.
                 </span>
               </span>
             </h2>
             <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-mute">
-              Dos líneas de negocio para tu hogar o empresa: purificadores de agua Geyser Aragon y línea ecológica 100% compostable VIDECOL.
+              Dos líneas de negocio para tu hogar o empresa: purificadores de agua Geyser Aragon y línea de desechables ecológicos 100% compostables VIDECOL.
             </p>
           </div>
 
@@ -123,7 +123,7 @@ export function ProductsSection({
               href="/products?linea=ECOLOGICAL_PRODUCTS"
               className="btn btn-ghost w-full border-emerald-800/30 text-xs text-emerald-900 md:w-auto"
             >
-              🌱 Productos ecológicos ({ecoCount})
+              🌱 Desechables ecológicos ({ecoCount})
             </Link>
             <Link
               href="/products"
@@ -174,7 +174,7 @@ export function ProductsSection({
                   : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
               }`}
             >
-              🌱 Productos ecológicos ({ecoCount})
+              🌱 Desechables ecológicos ({ecoCount})
             </button>
           </div>
 
@@ -183,13 +183,13 @@ export function ProductsSection({
           </p>
         </div>
 
-        {/* Grid de Productos: 1 sola columna en móvil (<768px), 2 en tablet, 3 en escritorio */}
+        {/* Grid de Productos: 1 sola columna en móvil (<768px), 2 en tablet, 3 en escritorio con altura uniforme */}
         <div
           data-prod-grid
-          className="mt-8 grid grid-cols-1 gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3"
+          className="mt-8 grid grid-cols-1 items-stretch gap-6 md:mt-12 md:grid-cols-2 md:gap-8 lg:grid-cols-3"
         >
           {filteredProducts.slice(0, 9).map((product) => (
-            <div key={product.id} data-prod-card className="h-auto w-full">
+            <div key={product.id} data-prod-card className="flex h-full w-full">
               <ProductCard product={product} priority={false} />
             </div>
           ))}

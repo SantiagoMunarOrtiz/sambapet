@@ -90,7 +90,7 @@ export function Hero() {
         <div data-hero-media className="absolute inset-0">
           <Image
             src="/images/hero.webp"
-            alt="Purificador de grifo Quavite Chrome Pro en acabado cromo quirúrgico de alta precisión"
+            alt="Purificador de grifo VIDECOL en acabado cromo quirúrgico de alta precisión"
             fill
             priority
             fetchPriority="high"

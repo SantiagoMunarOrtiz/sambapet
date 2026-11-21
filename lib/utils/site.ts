@@ -62,7 +62,7 @@ export const site = {
   ],
   nav: [
     { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
-    { label: "Productos ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
+    { label: "Desechables ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
     { label: "Catálogo", href: "/products" },
     { label: "Rastrear Pedido", href: "/rastrear" },
     { label: "Reseñas", href: "/resenas" },

@@ -1,18 +1,28 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
-import { hasPermission, verifySessionToken } from "@/lib/commerce/auth";
+import {
+  hasPermission,
+  validateActiveStaffSession,
+  verifySessionToken,
+} from "@/lib/commerce/auth";
 import {
   DEFAULT_AUTOMATION_RULES,
   runAutomationWorkflows,
   runFullEndToEndAutomationPipeline,
 } from "@/lib/commerce/automation";
+import { commerceDb } from "@/lib/commerce/db";
 
 function isAuthorizedAutomationRequest(req: NextRequest, sessionCookie?: string): {
   authorized: boolean;
   actorEmail: string;
 } {
-  const session = verifySessionToken(sessionCookie);
+  const rawSession = verifySessionToken(sessionCookie);
+  const { staffAccounts, revokedList } = commerceDb.read((db) => ({
+    staffAccounts: db.staffAccounts ?? [],
+    revokedList: db.revokedSessionIds ?? [],
+  }));
+  const session = validateActiveStaffSession(rawSession, staffAccounts, revokedList);
   if (session && hasPermission(session.role, "inventory:write")) {
     return { authorized: true, actorEmail: session.email };
   }

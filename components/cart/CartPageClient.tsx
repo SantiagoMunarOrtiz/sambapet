@@ -22,7 +22,7 @@ export function CartPageClient() {
       .then((res) => {
         if (res.ok) {
           setRecoveryNotice(
-            `¡Hemos restaurado tu carrito guardado para ${res.cart.customerEmail}!`,
+            `¡Hemos restaurado tu carrito guardado (${res.cart.totalQuantity} artículo${res.cart.totalQuantity === 1 ? "" : "s"})!`,
           );
           window.location.replace("/cart");
         } else {

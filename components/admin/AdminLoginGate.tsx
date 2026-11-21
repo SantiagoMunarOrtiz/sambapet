@@ -3,21 +3,44 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { loginAdminAction } from "@/app/actions/commerce";
+import {
+  type getAdminDashboardSnapshotAction,
+  loginAdminAction,
+} from "@/app/actions/commerce";
+import {
+  type AdminSection,
+  EnterpriseAdminClient,
+} from "@/components/admin/EnterpriseAdminClient";
+
+type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 
 export function AdminLoginGate({
   hostAllowed,
   hostBlockedReason,
+  initialSection = "dashboard",
 }: {
   hostAllowed: boolean;
   hostBlockedReason: string | null;
+  initialSection?: AdminSection;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [securityPin, setSecurityPin] = useState("");
+  const [showSecrets, setShowSecrets] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [authenticatedSnapshot, setAuthenticatedSnapshot] =
+    useState<Snapshot | null>(null);
+
+  if (authenticatedSnapshot) {
+    return (
+      <EnterpriseAdminClient
+        initialSnapshot={authenticatedSnapshot}
+        initialSection={initialSection}
+      />
+    );
+  }
 
   if (!hostAllowed) {
     return (
@@ -49,11 +72,26 @@ export function AdminLoginGate({
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const res = await loginAdminAction({ email, password, securityPin });
-      if (!res.ok) {
-        setError(res.error);
-      } else {
-        router.refresh();
+      try {
+        const res = await loginAdminAction({
+          email: email.trim(),
+          password: password.trim(),
+          securityPin: securityPin.trim(),
+        });
+        if (!res.ok) {
+          setError(res.error);
+        } else {
+          if (res.snapshot) {
+            setAuthenticatedSnapshot(res.snapshot);
+          }
+          router.refresh();
+        }
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Error conectando con el servidor de autenticación.",
+        );
       }
     });
   };
@@ -90,11 +128,20 @@ export function AdminLoginGate({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300">
-              Contraseña Maestra (<code className="font-mono text-[11px] text-slate-400">ADMIN_MASTER_PASSWORD</code>)
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-medium text-slate-300">
+                Contraseña Maestra (<code className="font-mono text-[11px] text-slate-400">ADMIN_MASTER_PASSWORD</code>)
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowSecrets((v) => !v)}
+                className="text-[11px] font-medium text-[#10B981] hover:underline"
+              >
+                {showSecrets ? "Ocultar" : "Mostrar contraseña/PIN"}
+              </button>
+            </div>
             <input
-              type="password"
+              type={showSecrets ? "text" : "password"}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -108,7 +155,7 @@ export function AdminLoginGate({
               PIN de Seguridad Operativa (6 dígitos · <code className="font-mono text-[11px] text-slate-400">ADMIN_SECURITY_PIN</code>)
             </label>
             <input
-              type="password"
+              type={showSecrets ? "text" : "password"}
               required
               maxLength={8}
               value={securityPin}

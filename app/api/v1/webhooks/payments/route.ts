@@ -21,7 +21,14 @@ function verifyMercadoPagoSignature(input: {
 }): { valid: boolean; reason?: string } {
   const secret = input.webhookSecret?.trim();
   if (!secret) {
-    // When MERCADOPAGO_WEBHOOK_SECRET is not set, authenticity is verified by
+    if (process.env.NODE_ENV === "production") {
+      return {
+        valid: false,
+        reason:
+          "MERCADOPAGO_WEBHOOK_SECRET es obligatorio en producción para verificar criptográficamente la cabecera x-signature.",
+      };
+    }
+    // In non-production sandbox without MERCADOPAGO_WEBHOOK_SECRET, authenticity is verified by
     // querying GET https://api.mercadopago.com/v1/payments/{dataId} with MERCADOPAGO_ACCESS_TOKEN
     return { valid: true };
   }
@@ -232,10 +239,16 @@ export async function POST(req: NextRequest) {
   let amountInCents: number | null = null;
   let currency: string | null = null;
   let paymentMethodType: string | undefined;
+  let merchantId: string | null = null;
+  let providerEnvironment: "prod" | "test" | null = null;
 
   if (isOfficialWompiEvent) {
     const wompiEvt = parsed as unknown as WompiOfficialEventPayload;
     eventType = wompiEvt.event;
+    providerEnvironment =
+      wompiEvt.environment === "prod" || wompiEvt.environment === "test"
+        ? wompiEvt.environment
+        : null;
     const tx = wompiEvt.data.transaction;
     externalTransactionId = tx.id ?? null;
     reference = tx.reference ?? null;
@@ -243,6 +256,7 @@ export async function POST(req: NextRequest) {
     amountInCents = typeof tx.amount_in_cents === "number" ? tx.amount_in_cents : null;
     currency = tx.currency ?? null;
     paymentMethodType = tx.payment_method_type;
+    merchantId = tx.merchant?.id ? String(tx.merchant.id) : null;
   } else {
     provider = parsed.provider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI";
     eventType = typeof parsed.event === "string" ? parsed.event : "payment.webhook";
@@ -263,6 +277,11 @@ export async function POST(req: NextRequest) {
     amountInCents =
       typeof parsed.amountInCents === "number" ? parsed.amountInCents : null;
     currency = typeof parsed.currency === "string" ? parsed.currency : null;
+    merchantId = typeof parsed.merchantId === "string" ? parsed.merchantId : null;
+    providerEnvironment =
+      parsed.environment === "prod" || parsed.environment === "test"
+        ? parsed.environment
+        : null;
   }
 
   // Always verify cryptographic signature
@@ -333,6 +352,8 @@ export async function POST(req: NextRequest) {
       rawStatus: rawStatus ?? "PENDING",
       amountInCents,
       currency,
+      merchantId,
+      providerEnvironment,
       paymentMethodType,
       provider,
       actor: `Webhook ${provider}`,

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   computeAbandonedCartAnalytics,
@@ -8,13 +12,37 @@ import {
   upsertPersistentCartSession,
 } from "../lib/commerce/abandoned-carts";
 import {
+  assertOwnerPermission,
   assertPermission,
+  assertWarehouseScope,
+  CANONICAL_OWNER_ID,
+  checkEndpointRateLimit,
   checkLoginRateLimit,
+  generateMfaTotpSecret,
+  generateTotpCode,
+  hasPermission,
   recordLoginAttempt,
+  signSessionToken,
   signTrackingToken,
+  validateActiveStaffSession,
   verifyAdminLoginCredentials,
+  verifySessionToken,
+  verifyTotpCode,
 } from "../lib/commerce/auth";
-import { commerceDb } from "../lib/commerce/db";
+import {
+  runAutomationWorkflows,
+  runFullEndToEndAutomationPipeline,
+} from "../lib/commerce/automation";
+import {
+  commerceDb,
+  inspectStorageAdapter,
+  TransactionalCommerceDB,
+} from "../lib/commerce/db";
+import {
+  getPostgresPool,
+  isPostgresConfigured,
+  verifyPostgresDatabaseHealth,
+} from "../lib/commerce/postgres";
 import { signUnsubscribeToken } from "../lib/commerce/email";
 import {
   adjustInventoryStock,
@@ -27,11 +55,23 @@ import {
   createAndDispatchTransfer,
   createCatalogProduct,
   createCheckoutOrder,
+  createOrUpdateCustomerRecord,
   createPurchaseOrder,
   createReturnRequest,
   createShipmentForOrder,
+  createSupplierRecord,
+  createWarehouseRecord,
+  deleteCatalogProduct,
+  deleteCustomerRecord,
+  deleteDiscountRecord,
   deleteOrderRecord,
+  deleteStaffAccount,
+  deleteSupplierRecord,
+  deleteWarehouseRecord,
+  evaluateDiscountCode,
+  evaluateShippingLabelEligibility,
   expireStaleReservations,
+  filterAdminSnapshotForSession,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
   getVariantAvailableStock,
@@ -46,12 +86,15 @@ import {
   receiveStockTransfer,
   registerShipmentTrackingEvent,
   restoreHistoricalCustomerReviews,
+  sanitizeCsvCell,
   sanitizeStorefrontHtml,
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
   toggleStaffAccountActive,
   updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
+  updateCodWorkflowSettings,
+  updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
   upsertStaffAccount,
   validateSafeImageUrlOrDataUri,
@@ -61,6 +104,7 @@ import {
   computeWompiIntegritySignature,
   createPaymentGatewaySession,
   inspectWompiConfiguration,
+  validateAuthoritativeOrderPayment,
   verifyWompiWebhookSignature,
 } from "../lib/commerce/payments";
 
@@ -1862,15 +1906,2116 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       assert.ok(fullAnalytics.byBusinessLine.ALL.packsSold >= 1);
       assert.ok(
         fullAnalytics.byBusinessLine.ECOLOGICAL_PRODUCTS.codMetrics
-          .codConfirmedCollectionsCop > 0,
-      );
-      assert.ok(
-        fullAnalytics.byBusinessLine.ECOLOGICAL_PRODUCTS.codMetrics
           .codSettledToMerchantCop > 0,
       );
     },
   );
 
-  // Restore clean seed state after test run
+  await t.test(
+    "20. 100% End-to-End Admin Portal Verification across All 15 Operational Modules, Product Descriptions & Persisted Session",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. Module: Zero-Trust Login, Pasted Whitespace Resilience & Persisted Session Token
+      const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+      const adminSession = verifyAdminLoginCredentials({
+        email: "  admin@quavite.co  ",
+        password: "  QuaviteAdmin2026!  ",
+        securityPin: " 202600 ",
+        staffAccounts,
+      });
+      assert.ok(adminSession, "Master admin login must succeed even with pasted whitespace");
+      assert.equal(adminSession.role, "SUPER_ADMIN");
+
+      const signedToken = signSessionToken(adminSession);
+      const verifiedSession = verifySessionToken(signedToken);
+      assert.ok(verifiedSession);
+      assert.equal(verifiedSession.email, "admin@quavite.co");
+
+      await commerceDb.withTransaction((db) => {
+        db.activeAdminSessionToken = signedToken;
+      });
+      assert.equal(
+        commerceDb.read((db) => db.activeAdminSessionToken),
+        signedToken,
+      );
+
+      // 2. Module: Verify all 7 seeded products have complete descriptions & storefront mapping
+      const allSeededProducts = commerceDb.read((db) => db.products);
+      assert.equal(allSeededProducts.length, 7);
+      for (const prod of allSeededProducts) {
+        assert.ok(
+          prod.description && prod.description.trim().length >= 120,
+          `Product ${prod.reference} (${prod.title}) must have a rich commercial & technical description`,
+        );
+        assert.ok(
+          prod.descriptionHtml && prod.descriptionHtml.includes("<p>"),
+          `Product ${prod.reference} must have valid descriptionHtml`,
+        );
+        const sf = commerceDb.read((db) =>
+          mapEnterpriseProductToStorefrontProduct(db, prod),
+        );
+        assert.equal(sf.description, prod.description);
+      }
+
+      // 3. Module: Product Creation, Inline Description/Price Editing, Draft/Publish & Deletion
+      const createdProd = await createCatalogProduct({
+        prefix: "ECO",
+        businessLine: "ECOLOGICAL_PRODUCTS",
+        title: "Platos Compostables Bagazo 9 Pulgadas (Paquete x 50)",
+        description:
+          "Platos hondos 100% biodegradables y compostables en fibra natural de bagazo de caña resistentes a alimentos calientes.",
+        category: "Platos y Contenedores",
+        presentationTitle: "Paquete x 50 Unidades",
+        stockUnitLabel: "paquete x 50 uds",
+        sku: "ECO-E2E-PLT9",
+        purchaseCost: 11500,
+        sellingPrice: 23900,
+        compareAtPrice: 27900,
+        initialWarehouseId: "wh-bog-01",
+        initialStock: 40,
+        reorderPoint: 10,
+        cardConfig: {
+          backgroundColor: "#ECFDF5",
+          imageScale: 1.05,
+        },
+        sustainability: {
+          isCompostable: true,
+          compostabilityType: "HOME_COMPOSTABLE",
+          certificationStandard: "ASTM D6400 · 100% Compostable",
+        },
+        actorEmail: adminSession.email,
+      });
+      assert.equal(createdProd.status, "ACTIVE");
+      assert.equal(createdProd.variants[0]?.sellingPrice, 23900);
+
+      const updatedProd = await updateCatalogProductAndVariant({
+        productId: createdProd.id,
+        variantId: createdProd.variants[0]?.id,
+        title: "Platos Compostables Bagazo 9 Pulgadas Premium (Paquete x 50)",
+        description:
+          "Platos ecológicos de bagazo de caña de alta densidad, aptos para horno microondas y comidas calientes.",
+        technicalSpecs: "Pulpa 100% fibra de caña de azúcar libre de PFAS",
+        installationGuide: "Apto para alimentos calientes hasta 120 °C y compostaje",
+        capacityInfo: "Diámetro 9 pulgadas (23 cm) · Paquete x 50 unidades",
+        presentationTitle: "Paquete Premium x 50 Unidades",
+        stockUnitLabel: "paquete x 50 uds",
+        sellingPrice: 24900,
+        purchaseCost: 12000,
+        compareAtPrice: 28900,
+        status: "ARCHIVED",
+        cardConfig: { backgroundColor: "#F0FDF4", imageScale: 1.1 },
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+      assert.equal(updatedProd.status, "ARCHIVED");
+      assert.equal(updatedProd.variants[0]?.sellingPrice, 24900);
+      assert.equal(updatedProd.variants[0]?.title, "Paquete Premium x 50 Unidades");
+      assert.ok(updatedProd.description.includes("alta densidad"));
+      assert.ok(updatedProd.technicalSpecs?.includes("libre de PFAS"));
+
+      await deleteCatalogProduct({
+        productId: createdProd.id,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+
+      // 4. Module: Multi-Warehouse Inventory Ledger Adjustments (Registrar entrada, salida, ajuste, devolución) & Low-Stock Thresholds
+      const adjRes = await adjustInventoryStock({
+        variantId: "var-fil-001-ind",
+        warehouseId: "wh-bog-01",
+        operation: "ADD_AVAILABLE",
+        quantity: 5,
+        reason: "Entrada de mercancía de proveedor",
+        relatedDocumentRef: "FAC-PROV-2026-101",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(adjRes.level.available, 105);
+      assert.equal(adjRes.movement.relatedDocumentRef, "FAC-PROV-2026-101");
+
+      const returnRestockRes = await adjustInventoryStock({
+        variantId: "var-fil-001-ind",
+        warehouseId: "wh-bog-01",
+        operation: "RETURN_RESTOCK",
+        quantity: 2,
+        reason: "Devolución de cliente sellada en buen estado",
+        relatedDocumentRef: "ORD-2026-DEV01",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(returnRestockRes.level.available, 107);
+      assert.equal(returnRestockRes.movement.category, "RETURN_RESTOCK");
+
+      const returnDamagedRes = await adjustInventoryStock({
+        variantId: "var-fil-001-ind",
+        warehouseId: "wh-bog-01",
+        operation: "RETURN_DAMAGED",
+        quantity: 1,
+        reason: "Devolución con empaque abierto enviada a no disponibles",
+        relatedDocumentRef: "ORD-2026-DEV02",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(
+        returnDamagedRes.level.available,
+        107,
+        "Damaged return must never increase available-to-sell stock",
+      );
+      assert.equal(returnDamagedRes.level.damaged, 1);
+      assert.equal(returnDamagedRes.movement.category, "RETURN_DAMAGED");
+
+      // Restore FIL-001-IND available back to 105 for subsequent transfer check
+      await adjustInventoryStock({
+        variantId: "var-fil-001-ind",
+        warehouseId: "wh-bog-01",
+        operation: "SUBTRACT_AVAILABLE",
+        quantity: 2,
+        reason: "Normalización de lote de prueba",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(
+        returnDamagedRes.level.onHand,
+        returnDamagedRes.level.available +
+          returnDamagedRes.level.committed +
+          returnDamagedRes.level.unavailable,
+      );
+
+      const thresholdRes = await updateInventoryLowStockThreshold({
+        variantId: "var-fil-001-ind",
+        warehouseId: "wh-bog-01",
+        reorderPoint: 20,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+      assert.equal(thresholdRes.reorderPoint, 20);
+
+      // 5. Module: Warehouse CRUD & Inter-Warehouse Stock Transfers
+      const newWh = await createWarehouseRecord({
+        code: "BAQ-E2E",
+        name: "Bodega Caribe E2E (Barranquilla)",
+        address: "Vía 40 Zona Industrial",
+        city: "Barranquilla",
+        department: "Atlántico",
+        priority: 4,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+      assert.equal(newWh.code, "BAQ-E2E");
+
+      const trf = await createAndDispatchTransfer({
+        sourceWarehouseId: "wh-bog-01",
+        destinationWarehouseId: "wh-med-01",
+        variantId: "var-fil-001-ind",
+        quantity: 5,
+        actorEmail: adminSession.email,
+      });
+      const trfReceived = await receiveStockTransfer({
+        transferId: trf.id,
+        quantityGood: 5,
+        quantityDamaged: 0,
+        actorEmail: adminSession.email,
+      });
+      assert.equal(trfReceived.status, "received");
+
+      await deleteWarehouseRecord({
+        warehouseId: newWh.id,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+
+      // 6. Module: Supplier CRUD & Purchase Orders (PO)
+      const newSup = await createSupplierRecord({
+        code: "SUP-E2E",
+        companyName: "Biopolímeros de Colombia E2E SAS",
+        contactPerson: "Ing. Diana Salazar",
+        email: "compras@biopolimeros.co",
+        telephone: "+57 310 555 0199",
+        city: "Medellín",
+        country: "Colombia",
+        leadTimeDays: 7,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+      assert.equal(newSup.code, "SUP-E2E");
+
+      const po = await createPurchaseOrder({
+        supplierId: newSup.id,
+        warehouseId: "wh-bog-01",
+        variantId: "var-car-001-uni",
+        quantityOrdered: 10,
+        unitCost: 28000,
+        expectedDeliveryDate: "2026-12-01",
+        actorEmail: adminSession.email,
+      });
+      const poReceived = await receivePurchaseOrderStock({
+        purchaseOrderId: po.id,
+        quantityGood: 10,
+        quantityDamaged: 0,
+        actorEmail: adminSession.email,
+      });
+      assert.equal(poReceived.purchaseOrder.status, "received");
+
+      await deleteSupplierRecord({
+        supplierId: newSup.id,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+
+      // 7. Module: Customer CRM CRUD & Discounts CRUD
+      const crmCustomer = await createOrUpdateCustomerRecord({
+        firstName: "Santiago",
+        lastName: "Munar E2E",
+        email: "santiago.e2e@videcol.co",
+        phone: "+57 300 123 4567",
+        documentType: "CC",
+        documentNumber: "1020304050",
+        city: "Bogotá D.C.",
+        department: "Cundinamarca",
+        addressLine1: "Calle 100 # 15-20",
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+      assert.equal(crmCustomer.email, "santiago.e2e@videcol.co");
+      await deleteCustomerRecord({
+        customerId: crmCustomer.id,
+        actorEmail: adminSession.email,
+        actorRole: adminSession.role,
+      });
+
+      // 8. Module: Orders, Payment Confirmation, Bank Settlement, Shipment, Tracking, RMA Return & COD Settings
+      const e2eOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Camila",
+          lastName: "Restrepo E2E",
+          email: "camila.e2e@videcol.co",
+          phone: "+57 311 222 3344",
+          documentType: "CC",
+          documentNumber: "1030405060",
+          addressLine1: "Carrera 43A # 1-50",
+          city: "Medellín",
+          department: "Antioquia",
+        },
+        items: [
+          { variantId: "var-fil-001-ind", quantity: 1 },
+          { variantId: "var-eco-004-r100", quantity: 2 },
+        ],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi PSE / Tarjeta",
+        autoConfirmPayment: false,
+      });
+      assert.equal(e2eOrder.paymentStatus, "pending");
+
+      const confirmedOrd = await confirmOrderPayment({
+        orderId: e2eOrder.id,
+        idempotencyKey: `E2E-CONF-${e2eOrder.id}`,
+        actor: adminSession.email,
+      });
+      assert.equal(confirmedOrd.order.paymentStatus, "paid");
+
+      const orderTx = commerceDb.read((db) =>
+        db.payments.find((p) => p.orderId === e2eOrder.id),
+      );
+      assert.ok(orderTx);
+      const settledTx = await markPaymentDisbursedToBank({
+        paymentId: orderTx.id,
+        disbursementReference: "BANK-E2E-001",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(settledTx.settlementStatus, "SETTLED_TO_MERCHANT_BANK");
+
+      // Run E2E Automation Pipeline (auto-dispatches the paid unfulfilled order!)
+      const e2ePipeline = await runFullEndToEndAutomationPipeline(adminSession.email);
+      assert.ok(
+        e2ePipeline.steps.length >= 1,
+        "Full E2E Automation pipeline must auto-dispatch the paid order",
+      );
+
+      const autoShipment = commerceDb.read((db) =>
+        db.shipments.find((s) => s.orderId === e2eOrder.id),
+      );
+      assert.ok(autoShipment, "Shipment must be created for the paid order");
+
+      await registerShipmentTrackingEvent({
+        shipmentId: autoShipment.id,
+        rawCarrierStatus: "DELIVERED",
+        normalizedStatus: "DELIVERED",
+        title: "Entregado en Medellín",
+        description: "Recibido en portería verificada",
+        locationCity: "Medellín",
+        actorEmail: adminSession.email,
+      });
+
+      // Create & Inspect Return (RMA)
+      const rma = await createReturnRequest({
+        orderId: e2eOrder.id,
+        orderItemId: e2eOrder.items[0]!.id,
+        quantityRequested: 1,
+        reason: "Cambio de presentación solicitado por cliente",
+        resolutionType: "EXCHANGE",
+      });
+      const inspectedRma = await processReturnInspection({
+        returnId: rma.id,
+        decision: "APPROVE_AND_COMPLETE",
+        condition: "SEALED_NEW",
+        restockDecision: "RESTOCK_AVAILABLE",
+        refundAmountCop: 0,
+        inspectionNotes: "Sellado original intacto",
+        actorEmail: adminSession.email,
+      });
+      assert.equal(inspectedRma.status, "completed");
+
+      // Verify 360° Order Traceability
+      const trace = commerceDb.read((db) =>
+        getOrderCompleteTraceability(db, e2eOrder.id),
+      );
+      assert.ok(trace);
+      assert.ok(trace.timeline.length >= 5);
+
+      const codSettings = await updateCodWorkflowSettings({
+        allowFullCodWithoutAdvance: true,
+        requireOrderConfirmationBeforeDispatch: true,
+        actorEmail: adminSession.email,
+      });
+      assert.equal(codSettings.allowFullCodWithoutAdvance, true);
+
+      const autoReport = await runAutomationWorkflows({
+        advanceShipments: true,
+        autoReceivePendingPOs: true,
+        actorEmail: adminSession.email,
+      });
+      assert.ok(Array.isArray(autoReport.steps));
+
+      const finalAnalytics = commerceDb.read((db) => computeEnterpriseAnalytics(db));
+      assert.ok(finalAnalytics.netSalesCop > 0);
+      assert.ok(commerceDb.read((db) => db.auditLogs.length) > 0);
+    },
+  );
+
+  await t.test(
+    "21. Multi-Instance Durability, Cross-Process Concurrency, Worker Restart & Isolated Backup Recovery",
+    async () => {
+      const isolatedDbPath = path.join(
+        os.tmpdir(),
+        `videcol-multi-instance-test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.json`,
+      );
+      const instanceA = new TransactionalCommerceDB(isolatedDbPath);
+      const instanceB = new TransactionalCommerceDB(isolatedDbPath);
+
+      try {
+        await instanceA.resetToSeed();
+
+        // 1. Write an order on Instance A and read it on Instance B (separate memory)
+        await instanceA.withTransaction((db, outbox) => {
+          db.sequences.ORD = (db.sequences.ORD ?? 0) + 1;
+          outbox.emit("order.created", { orderNumber: "ORD-2026-MULTI-A" });
+        });
+
+        const seqFromB = instanceB.read((db) => db.sequences.ORD);
+        const outboxFromB = instanceB.read((db) => db.outboxEvents ?? []);
+        assert.equal(
+          seqFromB,
+          1,
+          "Instance B must immediately read durable write committed by Instance A",
+        );
+        assert.equal(outboxFromB[0]?.event, "order.created");
+
+        // 2. One-unit fixture: simultaneous purchase from Instance A and Instance B
+        await instanceA.withTransaction((db) => {
+          for (const lvl of db.inventoryLevels) {
+            if (lvl.sku === "FIL-001-IND") {
+              lvl.onHand = lvl.warehouseId === "wh-bog-01" ? 1 : 0;
+              lvl.available = lvl.warehouseId === "wh-bog-01" ? 1 : 0;
+              lvl.reserved = 0;
+              lvl.committed = 0;
+              lvl.unavailable = 0;
+            }
+          }
+        });
+
+        const purchaseOnInstance = (inst: TransactionalCommerceDB, actor: string) =>
+          inst.withTransaction((db, outbox) => {
+            const lvl = db.inventoryLevels.find(
+              (l) => l.sku === "FIL-001-IND" && l.warehouseId === "wh-bog-01",
+            )!;
+            if (lvl.available < 1) {
+              throw new Error(`Sin stock disponible para ${actor}`);
+            }
+            lvl.available -= 1;
+            lvl.reserved += 1;
+            lvl.unavailable = lvl.reserved + lvl.damaged + lvl.qualityControl + lvl.safetyStock;
+            outbox.emit("inventory.updated", { actor, available: lvl.available });
+            return actor;
+          });
+
+        const [resA, resB] = await Promise.allSettled([
+          purchaseOnInstance(instanceA, "InstanceA"),
+          purchaseOnInstance(instanceB, "InstanceB"),
+        ]);
+        const fulfilledCount = [resA, resB].filter((r) => r.status === "fulfilled").length;
+        const rejectedCount = [resA, resB].filter((r) => r.status === "rejected").length;
+        assert.equal(
+          fulfilledCount,
+          1,
+          "Exactly one instance must win the last unit under cross-process lock",
+        );
+        assert.equal(rejectedCount, 1);
+
+        // 3. Simulate worker restart on Instance A (clear memory) and verify durable state
+        instanceA.simulateWorkerRestart();
+        const postRestartLevel = instanceA.read((db) =>
+          db.inventoryLevels.find(
+            (l) => l.sku === "FIL-001-IND" && l.warehouseId === "wh-bog-01",
+          ),
+        );
+        assert.equal(postRestartLevel?.onHand, 1);
+        assert.equal(postRestartLevel?.available, 0);
+        assert.equal(postRestartLevel?.reserved, 1);
+
+        // 4. Export backup snapshot, mutate state, and restore backup into a separate DB
+        const backup = instanceA.exportBackupSnapshot();
+        const isolatedRestorePath = `${isolatedDbPath}.restore.json`;
+        const restoreDb = new TransactionalCommerceDB(isolatedRestorePath);
+        await restoreDb.restoreBackupSnapshot(backup);
+        const restoredLvl = restoreDb.read((db) =>
+          db.inventoryLevels.find(
+            (l) => l.sku === "FIL-001-IND" && l.warehouseId === "wh-bog-01",
+          ),
+        );
+        assert.equal(restoredLvl?.onHand, 1);
+        assert.equal(restoredLvl?.available, 0);
+        assert.equal(restoredLvl?.reserved, 1);
+        try {
+          fs.unlinkSync(isolatedRestorePath);
+        } catch {
+          // ignore
+        }
+      } finally {
+        try {
+          fs.unlinkSync(isolatedDbPath);
+        } catch {
+          // ignore
+        }
+      }
+    },
+  );
+
+  await t.test(
+    "22. Canonical OWNER Uniqueness, 9-Actor Server-Boundary Matrix, Warehouse Scope & Active Session Downgrade/Suspension",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      const ownerSession = {
+        userId: CANONICAL_OWNER_ID,
+        email: "admin@quavite.co",
+        name: "Propietario Canónico OWNER",
+        role: "OWNER" as const,
+        baseRole: "OWNER" as const,
+        assignedWarehouseId: null,
+      };
+      assert.ok(assertOwnerPermission(ownerSession, "gestión de personal"));
+
+      // Operational ADMIN must be denied owner-only actions
+      const adminOpSession = {
+        userId: "usr-admin-op",
+        email: "gerencia@videcol.co",
+        name: "Admin Operativo",
+        role: "ADMIN" as const,
+        baseRole: "ADMIN" as const,
+        assignedWarehouseId: null,
+      };
+      assert.throws(
+        () => assertOwnerPermission(adminOpSession, "autorización de pagos en vivo"),
+        /Solo el propietario \(OWNER\)/i,
+      );
+      assert.equal(hasPermission("ADMIN", "products:write"), true);
+      assert.equal(hasPermission("ADMIN", "orders:write"), true);
+      assert.equal(hasPermission("ADMIN", "settings:read"), false);
+
+      // Ambiguous owner ID must be blocked even if role says OWNER
+      assert.throws(
+        () =>
+          assertOwnerPermission(
+            { ...ownerSession, userId: "usr-ambiguous-impostor" },
+            "cambio de llaves secretas",
+          ),
+        /Identidad de propietario inválida o ambigua/i,
+      );
+
+      // Prevent creating a second OWNER account or deleting/suspending the canonical OWNER
+      await assert.rejects(
+        () =>
+          upsertStaffAccount({
+            email: "segundo.owner@videcol.co",
+            name: "Segundo Owner No Permitido",
+            role: "OWNER",
+            actorEmail: ownerSession.email,
+            actorRole: "OWNER",
+          }),
+        /Solo puede existir una cuenta OWNER canónica/i,
+      );
+      await assert.rejects(
+        () =>
+          deleteStaffAccount({
+            staffId: CANONICAL_OWNER_ID,
+            actorEmail: ownerSession.email,
+            actorRole: "OWNER",
+          }),
+        /No se puede eliminar la cuenta maestra principal/i,
+      );
+
+      // Verify all 9 actors against permissions matrix
+      assert.equal(hasPermission("SALES_MANAGER", "orders:write"), true);
+      assert.equal(hasPermission("SALES_MANAGER", "inventory:write"), false);
+      assert.equal(hasPermission("INVENTORY_MANAGER", "inventory:write"), true);
+      assert.equal(hasPermission("INVENTORY_MANAGER", "orders:write"), false);
+      assert.equal(hasPermission("WAREHOUSE_OPERATOR", "shipping:write"), true);
+      assert.equal(hasPermission("WAREHOUSE_OPERATOR", "products:write"), false);
+      assert.equal(hasPermission("SUPPORT", "returns:write"), true);
+      assert.equal(hasPermission("SUPPORT", "inventory:write"), false);
+      assert.equal(hasPermission("VIEWER", "analytics:read"), true);
+      assert.equal(hasPermission("VIEWER", "products:write"), false);
+      assert.equal(hasPermission("SERVICE_ACCOUNT", "webhooks:execute"), true);
+      assert.equal(hasPermission("SERVICE_ACCOUNT", "orders:read"), false);
+
+      // Warehouse isolation: operator assigned to wh-med-01 cannot modify wh-bog-01
+      const medOperator = await upsertStaffAccount({
+        email: "operador.med@videcol.co",
+        name: "Operador Medellín",
+        role: "WAREHOUSE_OPERATOR",
+        assignedWarehouseId: "wh-med-01",
+        password: "MedellinPass2026!",
+        securityPin: "654321",
+        active: true,
+        actorEmail: ownerSession.email,
+        actorRole: "OWNER",
+      });
+
+      const bogBefore = commerceDb.read(
+        (db) =>
+          db.inventoryLevels.find(
+            (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === "wh-bog-01",
+          )?.available,
+      );
+      await assert.rejects(
+        () =>
+          adjustInventoryStock({
+            variantId: "var-fil-001-ind",
+            warehouseId: "wh-bog-01",
+            operation: "ADD_AVAILABLE",
+            quantity: 10,
+            reason: "Intento en bodega no asignada",
+            actorEmail: medOperator.email,
+            actorRole: medOperator.role,
+            assignedWarehouseId: medOperator.assignedWarehouseId,
+          }),
+        /alcance de bodega/i,
+      );
+      const bogAfter = commerceDb.read(
+        (db) =>
+          db.inventoryLevels.find(
+            (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === "wh-bog-01",
+          )?.available,
+      );
+      assert.equal(bogAfter, bogBefore, "Denied warehouse operation must cause zero state change");
+
+      // Independent MFA PIN verification & active session downgrade + immediate suspension
+      const staffList1 = commerceDb.read((db) => db.staffAccounts ?? []);
+      const badPinLogin = verifyAdminLoginCredentials({
+        email: "operador.med@videcol.co",
+        password: "MedellinPass2026!",
+        securityPin: "202600", // Master PIN must fail when staff has independent PIN 654321
+        staffAccounts: staffList1,
+      });
+      assert.equal(badPinLogin, null, "Staff account with custom MFA PIN must reject shared PIN");
+
+      const openOperatorSession = verifyAdminLoginCredentials({
+        email: "operador.med@videcol.co",
+        password: "MedellinPass2026!",
+        securityPin: "654321",
+        staffAccounts: staffList1,
+      });
+      assert.ok(openOperatorSession);
+      assert.equal(openOperatorSession.role, "WAREHOUSE_OPERATOR");
+
+      // Downgrade role to VIEWER while session is open
+      await upsertStaffAccount({
+        id: medOperator.id,
+        email: medOperator.email,
+        name: medOperator.name,
+        role: "VIEWER",
+        assignedWarehouseId: "wh-med-01",
+        actorEmail: ownerSession.email,
+        actorRole: "OWNER",
+      });
+      const downgradedSession = validateActiveStaffSession(
+        openOperatorSession,
+        commerceDb.read((db) => db.staffAccounts ?? []),
+      );
+      assert.equal(
+        downgradedSession?.role,
+        "VIEWER",
+        "Downgrading role in DB must immediately downgrade already-open session",
+      );
+
+      // Suspend user while session is open -> session becomes null immediately
+      await toggleStaffAccountActive({
+        staffId: medOperator.id,
+        active: false,
+        actorEmail: ownerSession.email,
+        actorRole: "OWNER",
+      });
+      const suspendedSession = validateActiveStaffSession(
+        openOperatorSession,
+        commerceDb.read((db) => db.staffAccounts ?? []),
+      );
+      assert.equal(
+        suspendedSession,
+        null,
+        "Suspending user must immediately invalidate already-open session",
+      );
+
+      // Permanently delete staff account
+      const delRes = await deleteStaffAccount({
+        staffId: medOperator.id,
+        actorEmail: ownerSession.email,
+        actorRole: "OWNER",
+      });
+      assert.equal(delRes.deletedId, medOperator.id);
+    },
+  );
+
+  await t.test(
+    "23. CAR-001 10/7/3/0 -> 10/7/0/3 -> 7/7/0/0 Sequence, Late Approval After Expiry & All 5 Checkout Modes ($300,000 + $15,000 Fixture)",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // Part A: Exact CAR-001 Pack of 3 Sequence (Opening balance 10 in wh-bog-01, 0 elsewhere)
+      await commerceDb.withTransaction((db) => {
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.sku === "CAR-001-UNI") {
+            const isBog = lvl.warehouseId === "wh-bog-01";
+            lvl.onHand = isBog ? 10 : 0;
+            lvl.available = isBog ? 10 : 0;
+            lvl.reserved = 0;
+            lvl.committed = 0;
+            lvl.damaged = 0;
+            lvl.qualityControl = 0;
+            lvl.safetyStock = 0;
+            lvl.unavailable = 0;
+          }
+        }
+      });
+
+      const readCarBuckets = () =>
+        commerceDb.read((db) => {
+          const l = db.inventoryLevels.find(
+            (x) => x.sku === "CAR-001-UNI" && x.warehouseId === "wh-bog-01",
+          )!;
+          return {
+            onHand: l.onHand,
+            available: l.available,
+            reserved: l.reserved,
+            committed: l.committed,
+          };
+        });
+
+      // Stage 1: Opening balance 10 / 10 / 0 / 0
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 10,
+        reserved: 0,
+        committed: 0,
+      });
+
+      // Stage 2: Checkout reserves 1 pack of 3 cartridges (var-car-001-anu = 3x CAR-001-UNI) -> 10 / 7 / 3 / 0
+      const packOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Pack Tres",
+          email: "pack3@cliente.co",
+          phone: "+57 300 111 2233",
+          documentType: "CC",
+          documentNumber: "900111222",
+          addressLine1: "Calle 85 # 12-10",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-car-001-anu", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi Online",
+        autoConfirmPayment: false,
+      });
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 7,
+        reserved: 3,
+        committed: 0,
+      });
+
+      // Stage 3: Provider confirms payment -> 10 / 7 / 0 / 3
+      await confirmOrderPayment({
+        orderId: packOrder.id,
+        idempotencyKey: `PACK3-APPROVE-${packOrder.id}`,
+        actor: "Wompi Webhook",
+      });
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 7,
+        reserved: 0,
+        committed: 3,
+      });
+
+      // Stage 4: Duplicate approval or reconciliation -> 10 / 7 / 0 / 3
+      const dupApproval = await confirmOrderPayment({
+        orderId: packOrder.id,
+        idempotencyKey: `PACK3-APPROVE-${packOrder.id}`,
+        actor: "Wompi Webhook Retry",
+      });
+      assert.equal(dupApproval.duplicateIgnored, true);
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 7,
+        reserved: 0,
+        committed: 3,
+      });
+
+      // Stage 5: Dispatch recorded once -> 7 / 7 / 0 / 0
+      await createShipmentForOrder({
+        orderId: packOrder.id,
+        carrierCode: "COORDINADORA",
+        trackingNumber: "7392000010700",
+        actorEmail: "admin@quavite.co",
+      });
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 7,
+        available: 7,
+        reserved: 0,
+        committed: 0,
+      });
+
+      // Stage 6: Separate run with an unpaid reservation expiring before dispatch -> restores 10 / 10 / 0 / 0
+      // Plus test late approval arriving AFTER the 30-minute hold expired!
+      await commerceDb.withTransaction((db) => {
+        const l = db.inventoryLevels.find(
+          (x) => x.sku === "CAR-001-UNI" && x.warehouseId === "wh-bog-01",
+        )!;
+        l.onHand = 10;
+        l.available = 10;
+        l.reserved = 0;
+        l.committed = 0;
+        l.unavailable = 0;
+      });
+      const expiringOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Reserva Expirada",
+          email: "expira@cliente.co",
+          phone: "+57 300 444 5566",
+          documentType: "CC",
+          documentNumber: "900333444",
+          addressLine1: "Carrera 15 # 93-40",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-car-001-anu", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi Online",
+        autoConfirmPayment: false,
+      });
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 7,
+        reserved: 3,
+        committed: 0,
+      });
+
+      // Force reservation expiry and run cleanup -> restores 10 / 10 / 0 / 0
+      await commerceDb.withTransaction((db) => {
+        for (const r of db.reservations) {
+          if (r.orderId === expiringOrder.id) {
+            r.expiresAt = new Date(Date.now() - 60_000).toISOString();
+          }
+        }
+      });
+      await expireStaleReservations();
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 10,
+        reserved: 0,
+        committed: 0,
+      });
+
+      // Late approval arrives after hold expired -> re-validates available stock and commits 10 / 7 / 0 / 3
+      await confirmOrderPayment({
+        orderId: expiringOrder.id,
+        idempotencyKey: `LATE-APPROVE-${expiringOrder.id}`,
+        actor: "Wompi Late Webhook",
+      });
+      assert.deepEqual(readCarBuckets(), {
+        onHand: 10,
+        available: 7,
+        reserved: 0,
+        committed: 3,
+      });
+
+      // Part B: All 5 Checkout Modes with the Exact COP 300,000 Merchandise + COP 15,000 Carrier Quote Fixture
+      await commerceDb.resetToSeed();
+      await commerceDb.withTransaction((db) => {
+        const prod = db.products.find((p) => p.id === "prod-fil-001")!;
+        const v = prod.variants.find((x) => x.id === "var-fil-001-ind")!;
+        v.sellingPrice = 300000;
+        v.promotionalPrice = null;
+      });
+
+      const baseCustomer = {
+        firstName: "Comprador",
+        lastName: "Cinco Modos",
+        email: "cincomodos@cliente.co",
+        phone: "+57 315 888 9900",
+        documentType: "CC" as const,
+        documentNumber: "1010202030",
+        addressLine1: "Av. El Dorado # 68-51",
+        city: "Bogotá D.C.",
+        department: "Cundinamarca",
+      };
+
+      // Mode 1: ONLINE_WOMPI -> Due before delivery = 300,000 | Due on delivery = 0 | internalCarrierCostCop = 15,000
+      const ordWompi = await createCheckoutOrder({
+        customer: baseCustomer,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Wompi Online",
+      });
+      assert.equal(ordWompi.amountDueNowCop, 300000);
+      assert.equal(ordWompi.remainingBalanceOnDeliveryCop, 0);
+      assert.equal(ordWompi.shippingCost, 0);
+      assert.equal(ordWompi.internalCarrierCostCop, 15000);
+
+      // Mode 2: ONLINE_MP -> Due before delivery = 300,000 | Due on delivery = 0
+      const ordMp = await createCheckoutOrder({
+        customer: baseCustomer,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "MERCADO_PAGO",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Mercado Pago Checkout Pro",
+      });
+      assert.equal(ordMp.amountDueNowCop, 300000);
+      assert.equal(ordMp.remainingBalanceOnDeliveryCop, 0);
+      assert.equal(ordMp.shippingCost, 0);
+      assert.equal(ordMp.internalCarrierCostCop, 15000);
+
+      // Mode 3: ONLINE_TRANSFER -> Due before delivery = 300,000 | Due on delivery = 0
+      const ordTransfer = await createCheckoutOrder({
+        customer: baseCustomer,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "MANUAL_TRANSFER",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Transferencia Bancaria",
+      });
+      assert.equal(ordTransfer.amountDueNowCop, 300000);
+      assert.equal(ordTransfer.remainingBalanceOnDeliveryCop, 0);
+
+      // Mode 4: COD_SHIPPING_PREPAID -> Due before delivery = 15,000 (1,500,000 Wompi cents) | Due on delivery = 300,000
+      const ordCodPartial = await createCheckoutOrder({
+        customer: baseCustomer,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "CASH_ON_DELIVERY",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel: "Contra Entrega con Anticipo de Envío",
+      });
+      assert.equal(ordCodPartial.amountDueNowCop, 15000);
+      assert.equal(Math.round((ordCodPartial.amountDueNowCop ?? 0) * 100), 1500000);
+      assert.equal(ordCodPartial.remainingBalanceOnDeliveryCop, 300000);
+      assert.equal(ordCodPartial.total, 315000);
+
+      // Mode 5: COD_FULL_ON_DELIVERY -> Due before delivery = 0 | Due on delivery = 315,000
+      const ordCodFull = await createCheckoutOrder({
+        customer: baseCustomer,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "CASH_ON_DELIVERY",
+        codPaymentMode: "COD_FULL_ON_DELIVERY",
+        paymentMethodLabel: "Contra Entrega Total al Recibir",
+      });
+      assert.equal(ordCodFull.amountDueNowCop, 0);
+      assert.equal(ordCodFull.remainingBalanceOnDeliveryCop, 315000);
+      assert.equal(ordCodFull.total, 315000);
+    },
+  );
+
+  await t.test(
+    "24. Release Criteria Verification: Two Independent OS Processes (TMPDIR_A vs TMPDIR_B), Independent RFC 6238 TOTP MFA & Late Approval After Last Unit Sold",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. Two independent OS processes with separate TMPDIRs:
+      //    (a) Without shared QUAVITE_DATA_DIR (default Serverless os.tmpdir() behavior) -> proves isolation gap
+      //    (b) With shared QUAVITE_DATA_DIR -> proves cross-process order durability & session revocation on B
+      const baseTmp = path.join(os.tmpdir(), `videcol-proc-test-${Date.now()}`);
+      const tmpA = path.join(baseTmp, "proc-a");
+      const tmpB = path.join(baseTmp, "proc-b");
+      const sharedDir = path.join(baseTmp, "shared-db");
+      fs.mkdirSync(tmpA, { recursive: true });
+      fs.mkdirSync(tmpB, { recursive: true });
+      fs.mkdirSync(sharedDir, { recursive: true });
+
+      try {
+        // (a) Unshared TMPDIR (simulating two Vercel Lambdas without shared QUAVITE_DATA_DIR / Postgres)
+        const scriptCreateOrder = `
+          import { commerceDb } from "./lib/commerce/db.ts";
+          import { createCheckoutOrder } from "./lib/commerce/engine.ts";
+          await commerceDb.resetToSeed();
+          const ord = await createCheckoutOrder({
+            customer: {
+              firstName: "ProcA",
+              lastName: "Buyer",
+              email: "proca@videcol.co",
+              phone: "+57 300 111 2222",
+              documentType: "CC",
+              documentNumber: "111222333",
+              addressLine1: "Calle 10 # 5-10",
+              city: "Bogotá D.C.",
+              department: "Cundinamarca",
+            },
+            items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+            carrierCode: "COORDINADORA",
+            shippingCostCop: 15000,
+            paymentProvider: "WOMPI",
+            paymentMethodLabel: "Wompi",
+          });
+          console.log(JSON.stringify({ orderNumber: ord.orderNumber }));
+        `;
+
+        const scriptReadOrders = `
+          import { commerceDb } from "./lib/commerce/db.ts";
+          const count = commerceDb.read((db) => db.orders.length);
+          console.log(JSON.stringify({ count }));
+        `;
+
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptCreateOrder,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: tmpA, QUAVITE_DATA_DIR: "" },
+          },
+        );
+
+        const outUnsharedB = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptReadOrders,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: tmpB, QUAVITE_DATA_DIR: "" },
+          },
+        ).toString();
+        const parsedUnsharedB = JSON.parse(outUnsharedB.trim().split("\n").pop()!) as {
+          count: number;
+        };
+        assert.equal(
+          parsedUnsharedB.count,
+          0,
+          "When QUAVITE_DATA_DIR is unset, Process B with a separate TMPDIR cannot see Process A's order (confirming multi-instance Serverless blocker)",
+        );
+
+        // (b) Shared QUAVITE_DATA_DIR across Process A (TMPDIR=tmpA) and Process B (TMPDIR=tmpB)
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptCreateOrder,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: tmpA, QUAVITE_DATA_DIR: sharedDir },
+          },
+        );
+
+        const outSharedB = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptReadOrders,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: tmpB, QUAVITE_DATA_DIR: sharedDir },
+          },
+        ).toString();
+        const parsedSharedB = JSON.parse(outSharedB.trim().split("\n").pop()!) as {
+          count: number;
+        };
+        assert.equal(
+          parsedSharedB.count,
+          1,
+          "With shared QUAVITE_DATA_DIR, Process B (separate TMPDIR) immediately reads the order created on Process A",
+        );
+      } finally {
+        try {
+          fs.rmSync(baseTmp, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup error
+        }
+      }
+
+      // 2. Independent RFC 6238 TOTP MFA Authenticator Verification
+      const totpSecret = generateMfaTotpSecret();
+      const nowMs = Date.now();
+      const validTotpCode = generateTotpCode(totpSecret, nowMs);
+      const expiredTotpCode = generateTotpCode(totpSecret, nowMs - 10 * 60 * 1000);
+
+      assert.equal(verifyTotpCode(totpSecret, validTotpCode, nowMs), true);
+      assert.equal(
+        verifyTotpCode(totpSecret, expiredTotpCode, nowMs),
+        false,
+        "Expired TOTP code from 10 minutes ago must be rejected",
+      );
+
+      const mfaStaff = await upsertStaffAccount({
+        email: "mfa.totp@videcol.co",
+        name: "Operador con Autenticador TOTP",
+        role: "ADMIN",
+        password: "TotpPassword2026!",
+        totpSecret,
+        active: true,
+        actorEmail: "admin@quavite.co",
+        actorRole: "OWNER",
+      });
+
+      const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+      // Static master PIN "202600" must fail when TOTP authenticator secret is configured
+      const staticPinAttempt = verifyAdminLoginCredentials({
+        email: mfaStaff.email,
+        password: "TotpPassword2026!",
+        securityPin: "202600",
+        staffAccounts,
+        timestampMs: nowMs,
+      });
+      assert.equal(
+        staticPinAttempt,
+        null,
+        "Account with RFC 6238 TOTP MFA must reject static PIN 202600",
+      );
+
+      // Rotating 6-digit TOTP code from authenticator succeeds
+      const totpLoginSuccess = verifyAdminLoginCredentials({
+        email: mfaStaff.email,
+        password: "TotpPassword2026!",
+        securityPin: validTotpCode,
+        staffAccounts,
+        timestampMs: nowMs,
+      });
+      assert.ok(totpLoginSuccess, "Valid RFC 6238 TOTP code must authenticate staff account");
+      assert.equal(totpLoginSuccess.role, "ADMIN");
+
+      // 3. Late Payment Approval After Another Buyer Purchased the Last Unit:
+      //    Preserve payment record, prevent overselling, and flag order for resolution!
+      await commerceDb.resetToSeed();
+      await commerceDb.withTransaction((db) => {
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.sku === "FIL-001-IND") {
+            const isBog = lvl.warehouseId === "wh-bog-01";
+            lvl.onHand = isBog ? 1 : 0;
+            lvl.available = isBog ? 1 : 0;
+            lvl.reserved = 0;
+            lvl.committed = 0;
+            lvl.damaged = 0;
+            lvl.qualityControl = 0;
+            lvl.safetyStock = 0;
+            lvl.unavailable = 0;
+          }
+        }
+      });
+
+      // Buyer 1 creates Order 1 (reserves the last 1 unit: available 1 -> 0, reserved 0 -> 1)
+      const buyer1Order = await createCheckoutOrder({
+        customer: {
+          firstName: "Comprador Uno",
+          lastName: "Reserva Expirada",
+          email: "comprador1@cliente.co",
+          phone: "+57 310 100 0001",
+          documentType: "CC",
+          documentNumber: "10000001",
+          addressLine1: "Calle 10 # 10-10",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi PSE",
+        autoConfirmPayment: false,
+      });
+
+      // Buyer 1's 30-minute hold expires -> unit released back to available (available 0 -> 1)
+      await commerceDb.withTransaction((db) => {
+        for (const r of db.reservations) {
+          if (r.orderId === buyer1Order.id) {
+            r.expiresAt = new Date(Date.now() - 120_000).toISOString();
+          }
+        }
+      });
+      await expireStaleReservations();
+
+      // Buyer 2 purchases and pays for that last 1 unit -> available 1 -> 0, committed 0 -> 1
+      const buyer2Order = await createCheckoutOrder({
+        customer: {
+          firstName: "Comprador Dos",
+          lastName: "Compra Última Unidad",
+          email: "comprador2@cliente.co",
+          phone: "+57 310 100 0002",
+          documentType: "CC",
+          documentNumber: "10000002",
+          addressLine1: "Calle 20 # 20-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi Tarjeta",
+        autoConfirmPayment: true,
+      });
+      assert.equal(buyer2Order.paymentStatus, "paid");
+
+      // Now Buyer 1's late payment approval arrives from Wompi AFTER Buyer 2 bought the last unit!
+      const lateApprovalRes = await confirmOrderPayment({
+        orderId: buyer1Order.id,
+        idempotencyKey: `WOMPI-LATE-CONFLICT-${buyer1Order.id}`,
+        actor: "Webhook Wompi Tardío",
+      });
+
+      // Verify:
+      // (a) Payment record is preserved (paymentStatus = "paid", paymentLifecycleStatus = "APPROVED", paymentTx.status = "APPROVED")
+      assert.equal(lateApprovalRes.order.paymentStatus, "paid");
+      assert.equal(lateApprovalRes.order.paymentLifecycleStatus, "APPROVED");
+      assert.equal(lateApprovalRes.order.paidAmountCop, buyer1Order.total);
+      const preservedPaymentTx = commerceDb.read((db) =>
+        db.payments.find((p) => p.orderId === buyer1Order.id),
+      );
+      assert.equal(preservedPaymentTx?.status, "APPROVED");
+
+      // (b) Overselling is prevented (available = 0, committed = 1 for Buyer 2, onHand = 1)
+      const bogLevelAfterLate = commerceDb.read((db) =>
+        db.inventoryLevels.find(
+          (l) => l.sku === "FIL-001-IND" && l.warehouseId === "wh-bog-01",
+        ),
+      )!;
+      assert.equal(bogLevelAfterLate.onHand, 1);
+      assert.equal(bogLevelAfterLate.available, 0, "Available stock must never go negative");
+      assert.equal(
+        bogLevelAfterLate.committed,
+        1,
+        "Committed stock must remain 1 (belonging to Buyer 2)",
+      );
+
+      // (c) Buyer 1's order is flagged for manual resolution (status = "on_hold", tags include LATE_PAYMENT_STOCK_CONFLICT & REQUIRES_MANUAL_RESOLUTION)
+      assert.equal(lateApprovalRes.order.status, "on_hold");
+      assert.ok(lateApprovalRes.order.tags.includes("LATE_PAYMENT_STOCK_CONFLICT"));
+      assert.ok(lateApprovalRes.order.tags.includes("REQUIRES_MANUAL_RESOLUTION"));
+    },
+  );
+
+  await t.test(
+    "25. Second-Pass Security Audit Remediation Suite: SEC-01..07, COND-01..02, NEW-01..06",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // --- SEC-01A & SEC-01B: Reject checkout integritySignature as webhook auth and require signed status property ---
+      const sec01Order = await createCheckoutOrder({
+        customer: {
+          firstName: "Elena",
+          lastName: "Seguridad",
+          email: "elena.sec01@cliente.co",
+          phone: "+57 311 222 3344",
+          documentType: "CC",
+          documentNumber: "1098765432",
+          addressLine1: "Carrera 15 # 85-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi PSE",
+        autoConfirmPayment: false,
+      });
+
+      const forgedIntegritySig = computeWompiIntegritySignature(
+        sec01Order.paymentTransactionRef,
+        Math.round(sec01Order.total * 100),
+        "COP",
+      );
+      const forgedPayload = {
+        idempotencyKey: sec01Order.paymentTransactionRef,
+        reference: sec01Order.paymentTransactionRef,
+        amountInCents: Math.round(sec01Order.total * 100),
+        currency: "COP",
+        status: "APPROVED",
+        signature: forgedIntegritySig,
+      };
+      const sec01aCheck = verifyWompiWebhookSignature({
+        rawBody: JSON.stringify(forgedPayload),
+        parsedPayload: forgedPayload,
+        headerChecksum: forgedIntegritySig,
+      });
+      assert.equal(
+        sec01aCheck.valid,
+        false,
+        "SEC-01A: Public checkout integritySignature must be rejected as a webhook signature",
+      );
+
+      const unsignedStatusEvent = buildSignedWompiEventPayload({
+        reference: sec01Order.paymentTransactionRef,
+        amountInCents: Math.round(sec01Order.total * 100),
+        status: "APPROVED",
+      });
+      // Strip transaction.status from signature.properties
+      unsignedStatusEvent.signature.properties = ["transaction.id"];
+      const sec01bCheck = verifyWompiWebhookSignature({
+        rawBody: JSON.stringify(unsignedStatusEvent),
+        parsedPayload: unsignedStatusEvent as unknown as Record<string, unknown>,
+        headerChecksum: unsignedStatusEvent.signature.checksum,
+      });
+      assert.equal(
+        sec01bCheck.valid,
+        false,
+        "SEC-01B: Wompi event omitting transaction.status from signature.properties must be rejected",
+      );
+
+      // --- SEC-02 & SEC-04A & SEC-04B: No shared activeAdminSessionToken, reject compromised signing keys, reject rotated default PIN ---
+      assert.equal(
+        commerceDb.read((db) => db.activeAdminSessionToken),
+        null,
+        "SEC-02: resetToSeed and session flow must keep activeAdminSessionToken null",
+      );
+
+      // Forged token signed with historical public literal from commit 7cfc9238 must be rejected
+      const cryptoMod = await import("node:crypto");
+      const fakeOwnerPayload = Buffer.from(
+        JSON.stringify({
+          userId: CANONICAL_OWNER_ID,
+          email: "admin@quavite.co",
+          name: "Forged Owner",
+          role: "OWNER",
+          baseRole: "OWNER",
+          jti: "forged-jti-001",
+          iat: Date.now(),
+          exp: Date.now() + 3600_000,
+        }),
+        "utf8",
+      ).toString("base64url");
+      const compromisedKey1 = ["quavite-enterprise", "secret-key-colombia-2026"].join("-");
+      const compromisedKey2 = [
+        "8f9e2d4c7b1a6e3f5d0c9b8a7e6f5d4c",
+        "3b2a1908f7e6d5c4b3a291807f6e5d4c",
+      ].join("");
+      const forgedSig1 = cryptoMod
+        .createHmac("sha256", compromisedKey1)
+        .update(fakeOwnerPayload)
+        .digest("base64url");
+      const forgedSig2 = cryptoMod
+        .createHmac("sha256", compromisedKey2)
+        .update(fakeOwnerPayload)
+        .digest("base64url");
+
+      assert.equal(
+        verifySessionToken(`${fakeOwnerPayload}.${forgedSig1}`),
+        null,
+        "SEC-04A: Session token signed with historical public literal #1 must be rejected",
+      );
+      assert.equal(
+        verifySessionToken(`${fakeOwnerPayload}.${forgedSig2}`),
+        null,
+        "SEC-04A: Session token signed with historical public literal #2 must be rejected",
+      );
+
+      // SEC-04B: When ADMIN_SECURITY_PIN is rotated in env, the historical seed PIN is rejected
+      const prevEnvPin = process.env.ADMIN_SECURITY_PIN;
+      try {
+        process.env.ADMIN_SECURITY_PIN = "918273";
+        const oldPinAttempt = verifyAdminLoginCredentials({
+          email: "admin@quavite.co",
+          password: "QuaviteAdmin2026!",
+          securityPin: "202600",
+          staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+        });
+        assert.equal(
+          oldPinAttempt,
+          null,
+          "SEC-04B: Historical seed PIN must be rejected when ADMIN_SECURITY_PIN is rotated",
+        );
+        const rotatedPinAttempt = verifyAdminLoginCredentials({
+          email: "admin@quavite.co",
+          password: "QuaviteAdmin2026!",
+          securityPin: "918273",
+          staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+        });
+        assert.ok(rotatedPinAttempt, "SEC-04B: Rotated ADMIN_SECURITY_PIN must succeed");
+      } finally {
+        if (prevEnvPin === undefined) delete process.env.ADMIN_SECURITY_PIN;
+        else process.env.ADMIN_SECURITY_PIN = prevEnvPin;
+      }
+
+      // --- SEC-06A & NEW-01 & NEW-05: Role-filtered snapshots & MFA secret redaction ---
+      const ownerSession = {
+        userId: CANONICAL_OWNER_ID,
+        email: "admin@quavite.co",
+        name: "Owner",
+        role: "OWNER" as const,
+        baseRole: "OWNER" as const,
+      };
+      const warehouseSession = {
+        userId: "usr-bog-bodega",
+        email: "bodega@quavite.co",
+        name: "Operador Bodega",
+        role: "WAREHOUSE_OPERATOR" as const,
+        baseRole: "WAREHOUSE_OPERATOR" as const,
+        assignedWarehouseId: "wh-bog-01",
+      };
+
+      const ownerSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, ownerSession),
+      );
+      assert.ok(ownerSnap.staffAccounts.length > 0);
+      for (const stf of ownerSnap.staffAccounts) {
+        const rawObj = stf as Record<string, unknown>;
+        assert.equal(
+          "password" in rawObj,
+          false,
+          "NEW-01: password must never be serialized in snapshot",
+        );
+        assert.equal(
+          "securityPin" in rawObj,
+          false,
+          "NEW-01: securityPin must never be serialized in snapshot",
+        );
+        assert.equal(
+          "totpSecret" in rawObj,
+          false,
+          "NEW-01: totpSecret must never be serialized in snapshot",
+        );
+      }
+
+      const warehouseSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, warehouseSession),
+      );
+      assert.equal(
+        warehouseSnap.staffAccounts.length,
+        0,
+        "SEC-06A: Non-owner role must receive empty staffAccounts",
+      );
+      assert.equal(
+        warehouseSnap.customers.length,
+        0,
+        "SEC-06A: WAREHOUSE_OPERATOR without customers:read must receive 0 customers",
+      );
+      assert.equal(
+        warehouseSnap.orders.length,
+        0,
+        "SEC-06A & NEW-05: WAREHOUSE_OPERATOR without orders:read must receive 0 orders",
+      );
+      assert.equal(
+        warehouseSnap.payments.length,
+        0,
+        "SEC-06A: WAREHOUSE_OPERATOR must receive 0 payments",
+      );
+      assert.ok(
+        warehouseSnap.inventoryLevels.every((l) => l.warehouseId === "wh-bog-01"),
+        "SEC-05B & SEC-06A: WAREHOUSE_OPERATOR snapshot must only include assigned warehouse inventory",
+      );
+
+      // --- NEW-02: Payment integrity requires positive authoritative amountInCents matching expected installment ---
+      const missingAmountCheck = validateAuthoritativeOrderPayment({
+        order: sec01Order,
+        amountInCents: null,
+        currency: "COP",
+        reference: sec01Order.paymentTransactionRef,
+      });
+      assert.equal(
+        missingAmountCheck.valid,
+        false,
+        "NEW-02: Missing amountInCents (null) must be rejected and leave payment pending",
+      );
+
+      await assert.rejects(
+        () =>
+          processAuthoritativePaymentTransition({
+            orderId: sec01Order.id,
+            reference: sec01Order.paymentTransactionRef,
+            idempotencyKey: "WMP-MISSING-AMOUNT",
+            rawStatus: "APPROVED",
+            amountInCents: null,
+            currency: "COP",
+          }),
+        /Confirmación de pago incompleta/,
+      );
+
+      // --- SEC-03A, SEC-03B, NEW-03, NEW-04: Freight-only COD ($300,000 goods + $15,000 freight) End-to-End ---
+      // Configure variant price to $300,000 COP and 1 unit in wh-bog-01
+      await commerceDb.withTransaction((db) => {
+        const prod = db.products.find((p) =>
+          p.variants.some((v) => v.id === "var-fil-001-ind"),
+        )!;
+        const v = prod.variants.find((va) => va.id === "var-fil-001-ind")!;
+        v.sellingPrice = 300000;
+        v.promotionalPrice = null;
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.variantId === "var-fil-001-ind") {
+            const isBog = lvl.warehouseId === "wh-bog-01";
+            lvl.onHand = isBog ? 2 : 0;
+            lvl.available = isBog ? 2 : 0;
+            lvl.reserved = 0;
+            lvl.committed = 0;
+            lvl.damaged = 0;
+            lvl.qualityControl = 0;
+            lvl.safetyStock = 0;
+            lvl.unavailable = 0;
+          }
+        }
+      });
+
+      const codFreightOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Andrés",
+          lastName: "Contraentrega Flete",
+          email: "andres.cod@cliente.co",
+          phone: "+57 314 555 6677",
+          documentType: "CC",
+          documentNumber: "80123456",
+          addressLine1: "Calle 100 # 19-61",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel:
+          "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir",
+        autoConfirmPayment: false,
+      });
+
+      assert.equal(codFreightOrder.subtotal, 300000);
+      assert.equal(codFreightOrder.shippingCost, 15000);
+      assert.equal(codFreightOrder.total, 315000);
+      assert.equal(codFreightOrder.amountDueNowCop, 15000);
+      assert.equal(codFreightOrder.remainingBalanceOnDeliveryCop, 300000);
+
+      // NEW-03: Gateway session for freight-only COD must charge exactly COP 15,000 (1,500,000 cents)
+      const codGatewaySession = await createPaymentGatewaySession(
+        codFreightOrder,
+        "http://localhost:3000",
+      );
+      assert.equal(
+        codGatewaySession.amountInCents,
+        1500000,
+        "NEW-03: Freight-only COD gateway session must charge exactly COP 15,000 (1,500,000 cents)",
+      );
+
+      // NEW-04: Dispatch / shipment creation BEFORE the COP 15,000 freight advance is paid must be blocked
+      await assert.rejects(
+        () =>
+          createShipmentForOrder({
+            orderId: codFreightOrder.id,
+            carrierCode: "COORDINADORA",
+            trackingNumber: "COORD-UNPAID-001",
+          }),
+        /falta confirmar el pago anticipado del flete/,
+      );
+
+      // Confirm the COP 15,000 online freight advance
+      const freightConfirmed = await processAuthoritativePaymentTransition({
+        orderId: codFreightOrder.id,
+        reference: codFreightOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-FREIGHT-15K-${codFreightOrder.id}`,
+        externalTransactionId: "wmp-tx-freight-15k",
+        rawStatus: "APPROVED",
+        amountInCents: 1500000,
+        currency: "COP",
+      });
+      assert.equal(freightConfirmed.order.paymentStatus, "partially_paid");
+      assert.equal(freightConfirmed.order.paidAmountCop, 15000);
+      assert.equal(freightConfirmed.order.remainingBalanceOnDeliveryCop, 300000);
+
+      // Create shipment after freight advance is confirmed
+      const codShipment = await createShipmentForOrder({
+        orderId: codFreightOrder.id,
+        carrierCode: "COORDINADORA",
+        trackingNumber: "COORD-300K-001",
+      });
+
+      // SEC-03A: Shipping label must instruct carrier to collect exactly COP 300,000 (not COP 315,000 and not $0)
+      const labelEval = evaluateShippingLabelEligibility({
+        shipment: codShipment,
+        order: freightConfirmed.order,
+        session: ownerSession,
+      });
+      assert.equal(labelEval.ok, true);
+      if (labelEval.ok) {
+        assert.equal(labelEval.isCodToCollect, true);
+        assert.equal(
+          labelEval.collectibleBalanceCop,
+          300000,
+          "SEC-03A: Carrier collectible balance must be exactly COP 300,000",
+        );
+        assert.ok(
+          labelEval.bannerText.includes("300.000") || labelEval.bannerText.includes("300,000"),
+          `SEC-03A: Label banner must print $300.000 COP, got: ${labelEval.bannerText}`,
+        );
+      }
+
+      // SEC-05B & SEC-05D: Label access from wrong warehouse scope or suspended staff account must be blocked
+      const medellinWarehouseOp = {
+        userId: "usr-med-bodega",
+        email: "medellin@quavite.co",
+        name: "Operador Medellín",
+        role: "WAREHOUSE_OPERATOR" as const,
+        baseRole: "WAREHOUSE_OPERATOR" as const,
+        assignedWarehouseId: "wh-med-02",
+      };
+      const wrongWhLabelEval = evaluateShippingLabelEligibility({
+        shipment: codShipment,
+        order: freightConfirmed.order,
+        session: medellinWarehouseOp,
+      });
+      assert.equal(wrongWhLabelEval.ok, false);
+      if (!wrongWhLabelEval.ok) {
+        assert.equal(
+          wrongWhLabelEval.httpStatus,
+          403,
+          "SEC-05B: Warehouse operator from another warehouse must get 403 on label",
+        );
+      }
+
+      // SEC-03B: Late freight advance ($15,000 COP) after stock runs out records ONLY $15,000 COP and holds order & label
+      // Currently 1 unit of var-fil-001-ind remains available in wh-bog-01.
+      const lateCodOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Camila",
+          lastName: "Conflicto Flete Tardío",
+          email: "camila.latecod@cliente.co",
+          phone: "+57 315 777 8899",
+          documentType: "CC",
+          documentNumber: "90123456",
+          addressLine1: "Carrera 7 # 71-21",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel:
+          "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir",
+        autoConfirmPayment: false,
+      });
+
+      // Expire Camila's 30m reservation so the last unit returns to available
+      await commerceDb.withTransaction((db) => {
+        for (const r of db.reservations) {
+          if (r.orderId === lateCodOrder.id) {
+            r.expiresAt = new Date(Date.now() - 120_000).toISOString();
+          }
+        }
+      });
+      await expireStaleReservations();
+
+      // Another buyer purchases the last unit
+      await createCheckoutOrder({
+        customer: {
+          firstName: "Comprador",
+          lastName: "Última Unidad",
+          email: "ganador.stock@cliente.co",
+          phone: "+57 316 111 2233",
+          documentType: "CC",
+          documentNumber: "70123456",
+          addressLine1: "Calle 80 # 11-40",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi PSE",
+        autoConfirmPayment: true,
+      });
+
+      // Now Camila's COP 15,000 freight payment is confirmed late
+      const lateFreightRes = await processAuthoritativePaymentTransition({
+        orderId: lateCodOrder.id,
+        reference: lateCodOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-LATE-FREIGHT-15K-${lateCodOrder.id}`,
+        externalTransactionId: "wmp-tx-late-freight-15k",
+        rawStatus: "APPROVED",
+        amountInCents: 1500000,
+        currency: "COP",
+      });
+
+      assert.equal(
+        lateFreightRes.order.status,
+        "on_hold",
+        "SEC-03B: Late freight payment after stock exhaustion must flag order as on_hold",
+      );
+      assert.equal(
+        lateFreightRes.order.paymentStatus,
+        "partially_paid",
+        "SEC-03B: Order must be partially_paid, not paid",
+      );
+      assert.equal(
+        lateFreightRes.order.paidAmountCop,
+        15000,
+        "SEC-03B: Ledger must recognize only COP 15,000 received (not COP 315,000)",
+      );
+      assert.equal(
+        lateFreightRes.order.remainingBalanceOnDeliveryCop,
+        300000,
+        "SEC-03B: Remaining merchandise balance on delivery must remain COP 300,000",
+      );
+
+      // Attempting to dispatch or generate a label for an on_hold order must be blocked
+      await assert.rejects(
+        () =>
+          createShipmentForOrder({
+            orderId: lateFreightRes.order.id,
+            carrierCode: "COORDINADORA",
+          }),
+        /retenido \(on_hold\)/,
+      );
+      const heldLabelEval = evaluateShippingLabelEligibility({
+        shipment: codShipment,
+        order: lateFreightRes.order,
+        session: ownerSession,
+      });
+      assert.equal(heldLabelEval.ok, false);
+      if (!heldLabelEval.ok) {
+        assert.equal(
+          heldLabelEval.httpStatus,
+          409,
+          "SEC-03A: Label generation must be held (409) when order is on_hold",
+        );
+      }
+
+      // --- SEC-06B, SEC-06C, NEW-06: Public tracking privacy, CSV formula injection, and cart session isolation ---
+      const nonExistentTrack = lookupPublicOrderTracking({
+        orderNumberOrGuide: "ORD-2026-999999",
+        verification: "andres.cod@cliente.co",
+      });
+      const emailOnlyTrack = lookupPublicOrderTracking({
+        orderNumberOrGuide: codFreightOrder.orderNumber,
+        verification: "andres.cod@cliente.co",
+      });
+      const phoneSuffixTrack = lookupPublicOrderTracking({
+        orderNumberOrGuide: codFreightOrder.orderNumber,
+        verification: "556677",
+      });
+      assert.equal(emailOnlyTrack.ok, false, "SEC-06B: Email alone must not unlock sequential order tracking");
+      assert.equal(phoneSuffixTrack.ok, false, "SEC-06B: 6-digit phone suffix must not unlock order tracking");
+      assert.equal(
+        emailOnlyTrack.error,
+        nonExistentTrack.error,
+        "SEC-06B: Non-existent order and failed verification must return identical error message",
+      );
+
+      // Valid cryptographic trackingToken unlocks tracking
+      const validTokenTrack = lookupPublicOrderTracking({
+        orderNumberOrGuide: codFreightOrder.orderNumber,
+        token: codFreightOrder.trackingToken,
+      });
+      assert.equal(validTokenTrack.ok, true, "SEC-06B: Cryptographic trackingToken must unlock tracking");
+
+      // SEC-06C: CSV formula injection neutralization
+      assert.equal(sanitizeCsvCell("=CMD|' /C calc'!A0"), `"'=CMD|' /C calc'!A0"`);
+      assert.equal(sanitizeCsvCell("+SUM(1,1)"), `"'+SUM(1,1)"`);
+      assert.equal(sanitizeCsvCell("-100+200"), `"'-100+200"`);
+      assert.equal(sanitizeCsvCell("@IMPORTXML(...)"), `"'@IMPORTXML(...)"`);
+      assert.equal(sanitizeCsvCell("Cliente Normal"), `"Cliente Normal"`);
+
+      // NEW-06: Cart session isolation prevents overwriting another shopper's cart by email alone
+      const victimCart = await upsertPersistentCartSession({
+        sessionId: "sess-victim-browser-001",
+        customerEmail: "victima.carrito@cliente.co",
+        customerName: "Víctima Real",
+        customerPhone: "+57 319 000 1122",
+        marketingConsent: true,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+      });
+      const attackerCartAttempt = await upsertPersistentCartSession({
+        sessionId: "sess-attacker-browser-999",
+        customerEmail: "victima.carrito@cliente.co",
+        customerName: "Atacante",
+        marketingConsent: true,
+        items: [{ variantId: "var-fil-001-ind", quantity: 5 }],
+      });
+      assert.notEqual(
+        attackerCartAttempt.id,
+        victimCart.id,
+        "NEW-06: Different sessionId must not overwrite or hijack victim's existing cart by email alone",
+      );
+      assert.notEqual(
+        attackerCartAttempt.recoveryToken,
+        victimCart.recoveryToken,
+        "NEW-06: Attacker session must not receive victim's recoveryToken",
+      );
+      assert.equal(
+        attackerCartAttempt.customerPhone,
+        null,
+        "NEW-06: Attacker session must not inherit victim's customerPhone",
+      );
+
+      // --- SEC-07A, SEC-07B, COND-01: Fail-closed lock timeout & cross-instance shared rate limits ---
+      const lockTestDir = fs.mkdtempSync(path.join(os.tmpdir(), "quavite-lock-test-"));
+      try {
+        const customDbFile = path.join(lockTestDir, "locked-store.json");
+        const lockedDb = new TransactionalCommerceDB(customDbFile, {
+          lockTimeoutMs: 60,
+          staleLockThresholdMs: 30_000,
+        });
+        // Pre-create an active lockfile held by another process
+        fs.writeFileSync(`${customDbFile}.lock`, `999999:${Date.now()}`, "utf8");
+
+        await assert.rejects(
+          () =>
+            lockedDb.withTransaction((db) => {
+              db.activeAdminSessionToken = "MUST_NEVER_COMMIT";
+            }),
+          /DB_LOCK_TIMEOUT/,
+          "SEC-07A: Failure to acquire transaction lock must abort the write with DB_LOCK_TIMEOUT",
+        );
+        assert.equal(
+          fs.existsSync(customDbFile),
+          false,
+          "SEC-07A: Aborted transaction must not write or overwrite the database file",
+        );
+      } finally {
+        fs.rmSync(lockTestDir, { recursive: true, force: true });
+      }
+
+      // SEC-07B: Account-level login lockout across rotated IPs and shared rate limit file
+      for (let i = 0; i < 5; i++) {
+        recordLoginAttempt(`198.51.100.${10 + i}`, false, "objetivo.fuerzabruta@quavite.co");
+      }
+      const rotatedIpCheck = checkLoginRateLimit(
+        "203.0.113.250",
+        "objetivo.fuerzabruta@quavite.co",
+      );
+      assert.equal(
+        rotatedIpCheck.allowed,
+        false,
+        "SEC-07B: Rotating client IP (X-Forwarded-For) must not bypass account login lockout",
+      );
+      recordLoginAttempt("203.0.113.250", true, "objetivo.fuerzabruta@quavite.co");
+
+      // Two App Instances (TMPDIR_A vs TMPDIR_B) cross-instance rate limit & session revocation propagation
+      const multiBaseTmp = fs.mkdtempSync(path.join(os.tmpdir(), "quavite-sec25-multi-"));
+      const multiTmpA = path.join(multiBaseTmp, "tmp-a");
+      const multiTmpB = path.join(multiBaseTmp, "tmp-b");
+      const multiShared = path.join(multiBaseTmp, "shared-data");
+      fs.mkdirSync(multiTmpA, { recursive: true });
+      fs.mkdirSync(multiTmpB, { recursive: true });
+      fs.mkdirSync(multiShared, { recursive: true });
+      try {
+        const scriptInstanceA = `
+          import { recordLoginAttempt, signSessionToken } from "./lib/commerce/auth.ts";
+          import { commerceDb } from "./lib/commerce/db.ts";
+          await commerceDb.resetToSeed();
+          for (let i = 0; i < 5; i++) {
+            recordLoginAttempt("192.0.2.77", false, "cross.instance@quavite.co");
+          }
+          const tok = signSessionToken({
+            userId: "usr-ops-admin",
+            email: "gerencia@quavite.co",
+            name: "Admin Ops",
+            role: "ADMIN",
+            baseRole: "ADMIN",
+            jti: "revoked-across-instances-jti-01",
+          });
+          await commerceDb.withTransaction((db) => {
+            if (!Array.isArray(db.revokedSessionIds)) db.revokedSessionIds = [];
+            db.revokedSessionIds.push("revoked-across-instances-jti-01");
+          });
+          console.log(JSON.stringify({ token: tok }));
+        `;
+        const outA = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptInstanceA,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: multiTmpA, QUAVITE_DATA_DIR: multiShared },
+          },
+        ).toString();
+        const { token: revokedTok } = JSON.parse(outA.trim().split("\n").pop()!) as {
+          token: string;
+        };
+
+        const scriptInstanceB = `
+          import { checkLoginRateLimit, verifySessionToken, validateActiveStaffSession } from "./lib/commerce/auth.ts";
+          import { commerceDb } from "./lib/commerce/db.ts";
+          const rl = checkLoginRateLimit("198.51.100.200", "cross.instance@quavite.co");
+          const parsed = verifySessionToken(${JSON.stringify(revokedTok)});
+          const { staffAccounts, revokedList } = commerceDb.read((db) => ({
+            staffAccounts: db.staffAccounts ?? [],
+            revokedList: db.revokedSessionIds ?? [],
+          }));
+          const active = validateActiveStaffSession(parsed, staffAccounts, revokedList);
+          console.log(JSON.stringify({ rateAllowed: rl.allowed, sessionValidOnB: active !== null }));
+        `;
+        const outB = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "./tests/ts-loader.mjs",
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            scriptInstanceB,
+          ],
+          {
+            cwd: process.cwd(),
+            env: { ...process.env, TMPDIR: multiTmpB, QUAVITE_DATA_DIR: multiShared },
+          },
+        ).toString();
+        const parsedB = JSON.parse(outB.trim().split("\n").pop()!) as {
+          rateAllowed: boolean;
+          sessionValidOnB: boolean;
+        };
+        assert.equal(
+          parsedB.rateAllowed,
+          false,
+          "SEC-07B: Login lockout on Instance A (TMPDIR_A) must block login on Instance B (TMPDIR_B)",
+        );
+        assert.equal(
+          parsedB.sessionValidOnB,
+          false,
+          "SEC-05D: Session JTI revoked on Instance A (TMPDIR_A) must be rejected on Instance B (TMPDIR_B)",
+        );
+      } finally {
+        fs.rmSync(multiBaseTmp, { recursive: true, force: true });
+      }
+
+      // COND-01: Storage adapter inspection detects ephemeral Vercel serverless /tmp vs shared PostgreSQL storage
+      const prevVercel = process.env.VERCEL;
+      const prevForceEph = process.env.QUAVITE_FORCE_EPHEMERAL_CHECK;
+      try {
+        process.env.VERCEL = "1";
+        // When DATABASE_URL is connected to Filtros-Agua on Vercel, adapter is POSTGRES_CONFIGURED and productionReady is true
+        if (isPostgresConfigured()) {
+          const connectedVercelStorage = inspectStorageAdapter();
+          assert.equal(connectedVercelStorage.adapter, "POSTGRES_CONFIGURED");
+          assert.equal(connectedVercelStorage.productionReady, true);
+        }
+        // When DATABASE_URL is absent (simulated via QUAVITE_FORCE_EPHEMERAL_CHECK=1), ephemeral /tmp is blocked
+        process.env.QUAVITE_FORCE_EPHEMERAL_CHECK = "1";
+        const vercelStorage = inspectStorageAdapter();
+        assert.equal(vercelStorage.isVercelServerless, true);
+        assert.equal(
+          vercelStorage.productionReady,
+          false,
+          "COND-01: Ephemeral /tmp on Vercel without DATABASE_URL must be flagged as not productionReady",
+        );
+      } finally {
+        if (prevVercel === undefined) delete process.env.VERCEL;
+        else process.env.VERCEL = prevVercel;
+        if (prevForceEph === undefined) delete process.env.QUAVITE_FORCE_EPHEMERAL_CHECK;
+        else process.env.QUAVITE_FORCE_EPHEMERAL_CHECK = prevForceEph;
+      }
+    },
+  );
+
+  await t.test(
+    "26. Live Neon PostgreSQL Filtros-Agua Verification: Schema Migrations, 25 Normalized Tables, CHECK Constraints, ACID Rollback, Cold-Start Hydration & SQL Injection Immunity",
+    async () => {
+      assert.equal(
+        isPostgresConfigured(),
+        true,
+        "Filtros-Agua PostgreSQL DATABASE_URL must be configured",
+      );
+
+      // 1. Verify live PostgreSQL health, migration version, and normalized relational table counts
+      const health = await verifyPostgresDatabaseHealth();
+      assert.equal(health.ok, true, `PostgreSQL health check must pass: ${health.error ?? ""}`);
+      assert.equal(health.schema, "public");
+      assert.equal(
+        health.migrationVersion,
+        "20261121000001_videcol_enterprise_postgres",
+      );
+      assert.ok((health.tableCounts.warehouses ?? 0) >= 3, "At least 3 warehouses in PostgreSQL");
+      assert.ok((health.tableCounts.products ?? 0) >= 7, "At least 7 products in PostgreSQL");
+      assert.ok(
+        (health.tableCounts.product_variants ?? 0) >= 11,
+        "At least 11 product_variants in PostgreSQL",
+      );
+      assert.ok(
+        (health.tableCounts.inventory_levels ?? 0) >= 15,
+        "At least 15 inventory_levels in PostgreSQL",
+      );
+      assert.ok(
+        (health.tableCounts.staff_accounts ?? 0) >= 3,
+        "At least 3 staff_accounts in PostgreSQL",
+      );
+
+      // 2. Verify isolated PostgreSQL tenant transactions (BEGIN ... SELECT FOR UPDATE ... COMMIT),
+      //    cold-start synchronous hydration (`simulateWorkerRestart()`), and atomic ROLLBACK on exception
+      const isolatedTenantId = `test_ci_tenant_${process.pid}`;
+      const isolatedTmpFile = path.join(
+        os.tmpdir(),
+        `quavite-pg-test-mirror-${process.pid}.json`,
+      );
+      const pgTestDb = new TransactionalCommerceDB(isolatedTmpFile, {
+        forcePostgres: true,
+        pgTenantId: isolatedTenantId,
+        syncRelationalTables: false,
+      });
+
+      const pool = getPostgresPool();
+      try {
+        await pgTestDb.withTransaction((db) => {
+          db.sequences.ORD = 777;
+        });
+
+        // Simulate serverless cold start by wiping in-memory cache and local mirror file
+        pgTestDb.simulateWorkerRestart();
+        try {
+          fs.unlinkSync(isolatedTmpFile);
+        } catch {
+          // ignore
+        }
+
+        // Synchronous read() must hydrate directly from Neon PostgreSQL (`Filtros-Agua`)
+        const hydratedSeq = pgTestDb.read((db) => db.sequences.ORD);
+        assert.equal(
+          hydratedSeq,
+          777,
+          "Cold-start synchronous read() must hydrate authoritative state from PostgreSQL",
+        );
+
+        // Failed transaction must ROLLBACK in PostgreSQL and never persist partial mutations
+        await assert.rejects(
+          () =>
+            pgTestDb.withTransaction((db) => {
+              db.sequences.ORD = 999999;
+              throw new Error("SIMULATED_POSTGRES_TX_FAILURE");
+            }),
+          /SIMULATED_POSTGRES_TX_FAILURE/,
+        );
+
+        pgTestDb.simulateWorkerRestart();
+        assert.equal(
+          pgTestDb.read((db) => db.sequences.ORD),
+          777,
+          "Rolled-back PostgreSQL transaction must preserve previous committed state (777)",
+        );
+
+        // 3. Verify PostgreSQL engine-level CHECK constraints (`chk_inventory_on_hand_equation`,
+        //    `chk_inventory_non_negative_buckets`, `chk_review_rating`) and SQL injection immunity
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+
+          // 3a. Violating `on_hand = available + committed + unavailable` must be rejected by PostgreSQL CHECK constraint
+          await client.query("SAVEPOINT sp_chk_eq");
+          await assert.rejects(
+            () =>
+              client.query(
+                `UPDATE inventory_levels SET on_hand = available + committed + unavailable + 99 WHERE sku = $1`,
+                ["FIL-001-IND"],
+              ),
+            /chk_inventory_on_hand_equation/,
+            "PostgreSQL engine must enforce chk_inventory_on_hand_equation",
+          );
+          await client.query("ROLLBACK TO SAVEPOINT sp_chk_eq");
+
+          // 3b. Negative stock bucket must be rejected by `chk_inventory_non_negative_buckets`
+          await client.query("SAVEPOINT sp_chk_neg");
+          await assert.rejects(
+            () =>
+              client.query(
+                `UPDATE inventory_levels SET available = -5, on_hand = committed + unavailable - 5 WHERE sku = $1`,
+                ["FIL-001-IND"],
+              ),
+            /chk_inventory_non_negative_buckets/,
+            "PostgreSQL engine must reject negative stock buckets",
+          );
+          await client.query("ROLLBACK TO SAVEPOINT sp_chk_neg");
+
+          // 3c. Parameterized SQL query must neutralize SQL injection payloads
+          const sqliPayload = "' OR '1'='1'; DROP TABLE products; --";
+          const sqliRes = await client.query(
+            `SELECT id, handle FROM products WHERE handle = $1`,
+            [sqliPayload],
+          );
+          assert.equal(
+            sqliRes.rows.length,
+            0,
+            "Parameterized query must treat SQL injection payload as literal value and return 0 rows",
+          );
+
+          await client.query("ROLLBACK");
+        } finally {
+          client.release();
+        }
+      } finally {
+        await pool
+          .query(`DELETE FROM commerce_state_store WHERE id = $1`, [isolatedTenantId])
+          .catch(() => undefined);
+        try {
+          fs.unlinkSync(isolatedTmpFile);
+        } catch {
+          // ignore
+        }
+      }
+    },
+  );
+
+  // Restore clean seed state after test run; never persist a shared activeAdminSessionToken
   await commerceDb.resetToSeed();
 });

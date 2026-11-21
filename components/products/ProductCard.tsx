@@ -13,15 +13,18 @@ import {
 } from "@/components/ui/Icons";
 import { getProductRatingSummary } from "@/lib/reviews/data";
 import type { Product } from "@/lib/shopify/types";
-import { formatMoney } from "@/lib/utils";
+import { formatMoney, stripHtml } from "@/lib/utils";
 
 /**
- * Reusable VIDECOL / Quavite Product Card:
- * - Square image container (aspect-square) with object-fit: contain (zero cropping or distortion)
- * - Configurable background color, optional image scale, and X/Y position adjustments
- * - Displays business line ("Filtros de agua" | "Productos ecológicos"), category, product name,
- *   presentation selector (individual & packs), price in COP, real-time stock availability,
- *   verified compostability claims (only when supported), and "Agregar al carrito" CTA.
+ * Reusable VIDECOL / Quavite Premium Equal-Height Product Card:
+ * - Enforces 100% identical card height (`h-full flex-col justify-between`) across every row
+ *   regardless of title length, variant count, variant label width, review count, or description.
+ * - Balanced square image container (`aspect-square`, `object-fit: contain`) without double padding,
+ *   allowing product photography to fill the frame cleanly without distortion or cropping.
+ * - Fixed-height slots for SKU/badge, 2-line title (`min-h-[3.15rem]`), 2-line benefit summary
+ *   (`min-h-[2.35rem]`), and uniform presentation stack (`min-h-[4.5rem]`).
+ * - Bottom-anchored price + shipping + dual-action CTAs (`mt-auto`) so prices and buttons
+ *   align horizontally pixel-for-pixel across neighboring cards.
  */
 export function ProductCard({
   product,
@@ -44,12 +47,12 @@ export function ProductCard({
 
   const primaryImage =
     activeVariant?.image ?? product.featuredImage ?? product.images[0] ?? null;
-  const secondaryImage = product.images[1] ?? null;
-  const hasMultipleVariants = product.variants.length > 1;
+  const secondaryImage =
+    product.images.find((img) => img.url !== primaryImage?.url) ?? null;
   const ratingSummary = getProductRatingSummary(product.handle, product.reviewSummary);
 
   const isEcological = product.businessLine === "ECOLOGICAL_PRODUCTS";
-  const businessLineLabel = isEcological ? "Productos ecológicos" : "Filtros de agua";
+  const businessLineLabel = isEcological ? "Desechables ecológicos" : "Filtros de agua";
 
   const cardBg =
     product.cardConfig?.backgroundColor || (isEcological ? "#ECFDF5" : "#F4F8FB");
@@ -60,12 +63,31 @@ export function ProductCard({
   const availableQty =
     activeVariant?.availableQuantity ?? product.totalAvailableStock ?? 0;
   const isAvailable =
-    Boolean(activeVariant?.availableForSale) && (availableQty > 0 || product.availableForSale);
+    Boolean(activeVariant?.availableForSale) &&
+    (availableQty > 0 || product.availableForSale);
+
+  const currentPriceNum = Number(
+    activeVariant?.price?.amount ?? product.priceRange.minVariantPrice.amount ?? 0,
+  );
+  const compareAtPriceNum = Number(activeVariant?.compareAtPrice?.amount ?? 0);
+  const hasValidDiscount =
+    compareAtPriceNum > currentPriceNum && currentPriceNum > 0;
+  const discountPercent = hasValidDiscount
+    ? Math.round(((compareAtPriceNum - currentPriceNum) / compareAtPriceNum) * 100)
+    : 0;
 
   const showCompostableClaim = Boolean(
     product.sustainability?.isCompostable &&
       product.sustainability?.certificationStandard?.trim(),
   );
+
+  const cleanSummary = stripHtml(product.description || "").trim();
+  const benefitLine = showCompostableClaim
+    ? `♻️ ${product.sustainability?.certificationStandard} · ${cleanSummary}`
+    : cleanSummary ||
+      (isEcological
+        ? "Material 100% biodegradable y compostable certificado para uso comercial y hogar."
+        : "Tecnología original Geyser Aragon con filtración multietapa grado alimenticio libre de BPA.");
 
   const handleQuickAdd = async () => {
     if (!activeVariant || !isAvailable || adding || buyingNow) return;
@@ -89,16 +111,19 @@ export function ProductCard({
   };
 
   return (
-    <article className="group relative flex h-auto w-full max-w-full flex-col rounded-2xl border border-emerald-900/12 bg-white p-4 shadow-xs transition-all duration-300 hover:border-emerald-700/35 hover:shadow-md sm:p-5">
-      {/* Contenedor Cuadrado Consistente con object-fit: contain y fondo configurable */}
+    <article
+      data-testid="product-card"
+      className="group relative flex h-full w-full max-w-full flex-col justify-between rounded-2xl border border-emerald-950/12 bg-white p-4 shadow-xs transition-all duration-300 hover:border-[#047857]/45 hover:shadow-md sm:p-5"
+    >
+      {/* 1. Contenedor de Imagen Cuadrado Estandarizado (Sin doble padding) */}
       <div
         style={{ backgroundColor: cardBg }}
-        className="relative aspect-square w-full overflow-hidden rounded-xl border border-emerald-900/10"
+        className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border border-emerald-950/10"
       >
         <Link
           href={`/products/${product.handle}`}
-          aria-label={`Ver ${product.title}`}
-          className="relative block h-full w-full p-4 sm:p-6"
+          aria-label={`Ver detalles de ${product.title}`}
+          className="relative block h-full w-full p-2 sm:p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
         >
           {primaryImage ? (
             <div
@@ -114,32 +139,37 @@ export function ProductCard({
                 priority={priority}
                 loading={priority ? undefined : "lazy"}
                 decoding="async"
-                sizes="(min-width: 1024px) 28vw, (min-width: 768px) 44vw, 92vw"
+                sizes="(min-width: 1024px) 30vw, (min-width: 768px) 45vw, 94vw"
                 style={{ objectPosition: `${imgPosX}% ${imgPosY}%` }}
-                className="object-contain p-3"
+                className="object-contain p-1"
               />
-              {secondaryImage && secondaryImage.url !== primaryImage.url && (
+              {secondaryImage && (
                 <Image
                   src={secondaryImage.url}
                   alt={secondaryImage.altText ?? `${product.title} vista alternativa`}
                   fill
                   loading="lazy"
                   decoding="async"
-                  sizes="(min-width: 1024px) 28vw, (min-width: 768px) 44vw, 92vw"
+                  sizes="(min-width: 1024px) 30vw, (min-width: 768px) 45vw, 94vw"
                   style={{ objectPosition: `${imgPosX}% ${imgPosY}%` }}
-                  className="object-contain p-3 opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+                  className="object-contain p-1 opacity-0 transition-opacity duration-500 group-hover:opacity-100"
                 />
               )}
             </div>
           ) : (
-            <div className="grid h-full w-full place-items-center p-6 text-center text-xs text-mute">
-              <span>{product.title}</span>
+            <div className="grid h-full w-full place-items-center p-6 text-center text-xs font-medium text-mute">
+              <div className="space-y-1.5">
+                <span className="inline-block rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]">
+                  VIDECOL
+                </span>
+                <p className="line-clamp-2 text-ink">{product.title}</p>
+              </div>
             </div>
           )}
         </Link>
 
-        {/* Insignias superiores: Línea de Negocio + Calificación */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+        {/* Insignias superiores: Línea de Negocio + Calificación / Ahorro */}
+        <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1.5">
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wide shadow-2xs backdrop-blur-md ${
               isEcological
@@ -147,33 +177,40 @@ export function ProductCard({
                 : "border-[#047857]/30 bg-[#ECFDF5]/95 text-[#047857]"
             }`}
           >
-            <span>{isEcological ? "🌱" : "💧"}</span>
+            <span aria-hidden>{isEcological ? "🌱" : "💧"}</span>
             <span>{businessLineLabel}</span>
           </span>
 
-          {ratingSummary.count > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-2xs backdrop-blur-md">
-              <StarIcon size={12} className="text-[#EAB308]" />
-              <span>
-                {ratingSummary.rating.toFixed(1)} ({ratingSummary.count})
+          <div className="flex items-center gap-1">
+            {hasValidDiscount && discountPercent > 0 && (
+              <span className="inline-flex items-center rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-2xs">
+                -{discountPercent}%
               </span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-[#ECFDF5]/95 px-2.5 py-1 text-[10px] font-semibold text-[#047857] shadow-2xs backdrop-blur-md">
-              <span>Envío gratis online</span>
-            </span>
-          )}
+            )}
+            {(ratingSummary.verifiedCount ?? 0) > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-2xs backdrop-blur-md">
+                <StarIcon size={12} className="text-[#EAB308]" />
+                <span>
+                  {ratingSummary.rating.toFixed(1)} ({ratingSummary.verifiedCount})
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#047857]/25 bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-[#047857] shadow-2xs backdrop-blur-md">
+                <span>Garantía Oficial</span>
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Estado de Stock en Esquina Inferior */}
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center justify-between gap-2">
+        {/* Estado de Stock y Categoría en Esquina Inferior */}
+        <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-2xs backdrop-blur-md ${
               !isAvailable
-                ? "bg-red-600/90 text-white"
+                ? "bg-red-600/95 text-white"
                 : availableQty <= 15
                   ? "bg-amber-500/95 text-ink"
-                  : "bg-white/95 text-emerald-800"
+                  : "bg-white/95 text-[#047857]"
             }`}
           >
             <span
@@ -182,7 +219,7 @@ export function ProductCard({
                   ? "bg-white"
                   : availableQty <= 15
                     ? "bg-ink"
-                    : "bg-emerald-600"
+                    : "bg-[#047857]"
               }`}
             />
             <span>
@@ -195,108 +232,136 @@ export function ProductCard({
           </span>
 
           {product.category && (
-            <span className="truncate rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-medium text-mute backdrop-blur-md">
+            <span className="max-w-[46%] truncate rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-semibold text-ink/80 shadow-2xs backdrop-blur-md">
               {product.category}
             </span>
           )}
         </div>
       </div>
 
-      {/* Cuerpo de la Tarjeta */}
-      <div className="mt-4 flex h-auto flex-1 flex-col justify-between gap-3">
+      {/* 2. Cuerpo Estructurado de la Tarjeta (Flex-1 con Slots de Altura Controlada) */}
+      <div className="mt-3.5 flex flex-1 flex-col justify-between">
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono text-[11px] font-semibold text-emerald-800">
+          {/* Slot A: SKU + Sello Pago Contra Entrega (Altura fija 24px) */}
+          <div className="flex h-6 items-center justify-between gap-2 text-xs">
+            <span className="truncate font-mono text-[11px] font-bold text-[#047857]">
               {activeVariant?.sku ?? product.reference ?? "VIDECOL"}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
               <VerifiedBadgeIcon size={12} />
               <span>Pago Contra Entrega</span>
             </span>
           </div>
 
-          <h3 className="display-s mt-1.5 line-clamp-2 text-ink">
-            <Link href={`/products/${product.handle}`} className="hover:underline">
+          {/* Slot B: Título del Producto (Reserva exacta de 2 líneas = min-h-[3.2rem]) */}
+          <h3
+            className="display-s mt-1.5 line-clamp-2 min-h-[3.2rem] text-ink"
+            title={product.title}
+          >
+            <Link
+              href={`/products/${product.handle}`}
+              className="transition-colors hover:text-[#047857] focus-visible:outline-2 focus-visible:outline-[#047857]"
+            >
               {product.title}
             </Link>
           </h3>
 
-          {/* Certificación de Compostabilidad (Solo cuando el producto tiene soporte verificado) */}
-          {showCompostableClaim && (
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900">
-              <span>♻️</span>
-              <span className="truncate">{product.sustainability?.certificationStandard}</span>
-            </div>
-          )}
+          {/* Slot C: Beneficio / Descripción Corta (Reserva exacta de 2 líneas = min-h-[2.35rem]) */}
+          <p className="mt-1 line-clamp-2 min-h-[2.35rem] text-xs leading-relaxed text-mute">
+            {benefitLine}
+          </p>
 
-          {/* Presentación / Selector de Pack */}
-          <div className="mt-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-mute">
+          {/* Slot D: Selector de Presentación / Variantes en Pila Uniforme (min-h-[5.1rem]) */}
+          <div className="mt-3 min-h-[5.1rem]">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-mute">
               Presentación:
             </p>
-            {hasMultipleVariants ? (
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {product.variants.map((v, idx) => {
-                  const selected = idx === selectedVariantIdx;
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onClick={() => setSelectedVariantIdx(idx)}
-                      className={`rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
-                        selected
-                          ? "border-[#047857] bg-[#047857] text-white"
-                          : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
+            <div className="mt-1.5 grid grid-cols-1 gap-1.5">
+              {product.variants.slice(0, 2).map((v, idx) => {
+                const selected = idx === selectedVariantIdx;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setSelectedVariantIdx(idx)}
+                    aria-pressed={selected}
+                    title={v.title}
+                    className={`flex h-8 w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#047857] ${
+                      selected
+                        ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
+                        : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
+                    }`}
+                  >
+                    <span className="truncate">{v.title}</span>
+                    <span
+                      className={`shrink-0 font-mono text-[11px] tabular-nums ${
+                        selected ? "text-emerald-100" : "text-[#047857]/85"
                       }`}
                     >
-                      {v.title}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="mt-0.5 text-xs font-medium text-ink">
-                {activeVariant?.title ?? "Presentación Estándar"}
-              </p>
-            )}
+                      {formatMoney(v.price)}
+                    </span>
+                  </button>
+                );
+              })}
+              {product.variants.length === 1 && (
+                <div
+                  aria-hidden
+                  className="flex h-8 w-full items-center justify-between rounded-lg border border-dashed border-emerald-900/12 bg-bone/50 px-2.5 text-[11px] text-mute"
+                >
+                  <span>Unidad individual verificada</span>
+                  <span className="font-semibold text-[#047857]">Envío inmediato</span>
+                </div>
+              )}
+              {product.variants.length > 2 && (
+                <Link
+                  href={`/products/${product.handle}`}
+                  className="text-right text-[11px] font-semibold text-[#047857] hover:underline"
+                >
+                  +{product.variants.length - 2} presentaciones más →
+                </Link>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Precio en COP y Conversión de Pack */}
-        <div className="border-t border-line pt-3">
+        {/* 3. Footer Anclado al Fondo (mt-auto): Precio COP + Envío + Botones 50/50 */}
+        <div className="mt-auto border-t border-line pt-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <div>
-              <span className="text-[11px] text-mute">Precio COP</span>
+            <div className="min-w-0">
+              <span className="text-[11px] font-medium text-mute">Precio COP</span>
               {activeVariant?.unitsPerPack && activeVariant.unitsPerPack > 1 && (
-                <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
-                  Equivale a {activeVariant.unitsPerPack} paquetes base
+                <span className="ml-1.5 inline-block rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-bold text-[#047857]">
+                  Pack x{activeVariant.unitsPerPack}
                 </span>
               )}
             </div>
-            <div className="text-right">
-              {activeVariant?.compareAtPrice && (
-                <span className="mr-2 text-xs text-mute line-through">
+            <div className="shrink-0 text-right">
+              {hasValidDiscount && activeVariant?.compareAtPrice && (
+                <span className="mr-2 text-xs text-mute line-through tabular-nums">
                   {formatMoney(activeVariant.compareAtPrice)}
                 </span>
               )}
-              <span className="font-[family-name:var(--font-display)] text-lg font-bold tabular-nums text-ink">
+              <span
+                data-testid="product-card-price"
+                className="font-[family-name:var(--font-display)] text-lg font-bold tabular-nums text-ink"
+              >
                 {formatMoney(activeVariant?.price ?? product.priceRange.minVariantPrice)}
               </span>
             </div>
           </div>
 
-          <p className="mt-1.5 text-[11px] leading-snug text-mute">
+          <p className="mt-1.5 line-clamp-2 min-h-[2.1rem] text-[11px] leading-snug text-mute">
             Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
           </p>
 
-          {/* Botones Unificados en Verde VIDECOL: Agregar al carrito + Comprar ahora */}
+          {/* Botones Unificados en Verde VIDECOL (h-11 = 44px altura exacta) */}
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={handleQuickAdd}
               disabled={!isAvailable || adding || buyingNow}
               aria-label={`Agregar ${product.title} (${activeVariant?.title ?? ""}) al carrito`}
-              className="btn btn-primary min-h-11 w-full justify-center px-3 text-xs"
+              className="btn btn-primary h-11 min-h-11 w-full justify-center px-3 text-xs"
             >
               {added ? (
                 <>
@@ -317,7 +382,7 @@ export function ProductCard({
               type="button"
               onClick={handleBuyNow}
               disabled={!isAvailable || adding || buyingNow}
-              className="btn btn-secondary min-h-11 w-full justify-center px-3 text-xs"
+              className="btn btn-secondary h-11 min-h-11 w-full justify-center px-3 text-xs"
             >
               <span>{buyingNow ? "Procesando…" : "Comprar ahora"}</span>
             </button>

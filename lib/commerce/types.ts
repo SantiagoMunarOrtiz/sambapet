@@ -6,13 +6,15 @@
  */
 
 export type UserRole =
+  | "OWNER"
   | "SUPER_ADMIN"
   | "ADMIN"
   | "SALES_MANAGER"
   | "INVENTORY_MANAGER"
   | "WAREHOUSE_OPERATOR"
   | "SUPPORT"
-  | "VIEWER";
+  | "VIEWER"
+  | "SERVICE_ACCOUNT";
 
 export interface StaffAccount {
   id: string;
@@ -22,6 +24,8 @@ export interface StaffAccount {
   assignedWarehouseId: string | null;
   active: boolean;
   password?: string;
+  securityPin?: string;
+  totpSecret?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,7 +34,7 @@ export type BusinessLine = "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS";
 
 export const BUSINESS_LINE_LABELS: Record<BusinessLine, string> = {
   WATER_FILTERS: "Filtros de agua",
-  ECOLOGICAL_PRODUCTS: "Productos ecológicos",
+  ECOLOGICAL_PRODUCTS: "Desechables ecológicos",
 };
 
 export interface ProductCardVisualConfig {
@@ -282,6 +286,9 @@ export interface EnterpriseProduct {
   warrantyInfo: string | null;
   compatibility: string[];
   documentationUrls: string[];
+  /** Optional external Mercado Libre marketplace listing URL & toggle */
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -609,7 +616,11 @@ export interface CodWorkflowSettings {
   cancellationAndAdvanceRefundPolicy: string;
 }
 
-export type ReviewModerationStatus = "PUBLISHED" | "PENDING_MODERATION" | "REJECTED";
+export type ReviewModerationStatus =
+  | "PUBLISHED"
+  | "PENDING_MODERATION"
+  | "REJECTED"
+  | "ARCHIVED_UNVERIFIED";
 
 export interface CustomerReview {
   id: string;
@@ -627,8 +638,13 @@ export interface CustomerReview {
   city: string;
   orderId: string | null;
   orderNumber: string | null;
+  orderItemId?: string | null;
   /** True ONLY when an actual qualifying order in db.orders supports it */
   verifiedPurchase: boolean;
+  /** True ONLY for isolated QA / staging synthetic fixtures; never shown in production */
+  isTestData?: boolean;
+  adminResponse?: string | null;
+  adminRespondedAt?: string | null;
   status: ReviewModerationStatus;
   photoUrl?: string | null;
   photoCaption?: string | null;

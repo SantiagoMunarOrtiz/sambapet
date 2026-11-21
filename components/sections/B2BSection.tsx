@@ -200,7 +200,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
             Conviértete en Distribuidor Autorizado VIDECOL
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-bone/80">
-            Distribuye en tu ciudad nuestras dos líneas de alta rotación: <strong className="text-emerald-300">Productos ecológicos 100% compostables</strong> (bolsas de fécula de maíz, vasos, contenedores de bagazo y cubiertos CPLA) y <strong className="text-sky-300">Filtros de agua con tecnología Geyser Aragon</strong>.
+            Distribuye en tu ciudad nuestras dos líneas de alta rotación: <strong className="text-emerald-300">Desechables ecológicos 100% compostables</strong> (bolsas de fécula de maíz, vasos, contenedores de bagazo y cubiertos CPLA) y <strong className="text-sky-300">Filtros de agua con tecnología Geyser Aragon</strong>.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -216,7 +216,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
               href="/products?linea=ECOLOGICAL_PRODUCTS"
               className="btn border border-white/20 bg-white/5 text-white hover:bg-white/10"
             >
-              Ver Línea Ecológica
+              Ver Desechables Ecológicos
             </Link>
             <Link
               href="/products?linea=WATER_FILTERS"
@@ -277,7 +277,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                 <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-emerald-300">
-                      🌱 LÍNEA 1 · PRODUCTOS ECOLÓGICOS
+                      🌱 LÍNEA 1 · DESECHABLES ECOLÓGICOS
                     </span>
                     <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
                       Cajas x 50 a 500 uds
@@ -298,7 +298,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                     </span>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-bone/80">
-                    Purificadores de grifo Chrome Pro y Titanium Matte junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
+                    Purificadores de grifo VIDECOL (Tecnología Geyser Euro y Edición Titanio Mate) junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
                   </p>
                 </div>
               </div>

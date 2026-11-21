@@ -9,13 +9,19 @@ import {
   upsertPersistentCartSession,
 } from "@/lib/commerce/abandoned-carts";
 import {
+  assertOwnerPermission,
   assertPermission,
+  assertWarehouseScope,
+  CANONICAL_OWNER_ID,
   checkEndpointRateLimit,
   checkLoginRateLimit,
+  hasPermission,
   isAdminHostAllowed,
+  isOwnerRole,
   recordLoginAttempt,
   revokeSessionToken,
   signSessionToken,
+  validateActiveStaffSession,
   verifyAdminLoginCredentials,
   verifySessionToken,
   type AdminSession,
@@ -26,7 +32,7 @@ import {
   runFullEndToEndAutomationPipeline,
 } from "@/lib/commerce/automation";
 import { quoteColombianShipping } from "@/lib/commerce/carriers";
-import { commerceDb } from "@/lib/commerce/db";
+import { commerceDb, inspectStorageAdapter } from "@/lib/commerce/db";
 import {
   adjustInventoryStock,
   cancelOrderAndReleaseStock,
@@ -47,8 +53,10 @@ import {
   deleteCustomerRecord,
   deleteDiscountRecord,
   deleteOrderRecord,
+  deleteStaffAccount,
   deleteSupplierRecord,
   deleteWarehouseRecord,
+  evaluateAndSendPostPurchaseReviewInvitations,
   evaluateDiscountCode,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
@@ -75,6 +83,7 @@ import {
   upsertStaffAccount,
   verifyAndSyncTransactionFromMercadoPagoApi,
   verifyAndSyncTransactionFromWompiApi,
+  verifyCustomerPurchaseEligibility,
 } from "@/lib/commerce/engine";
 import {
   buildAbandonedCartRecoveryEmailTemplate,
@@ -109,16 +118,34 @@ const ADMIN_SESSION_COOKIE = "quavite_admin_session";
 
 async function getClientIpAndHost() {
   const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
-  const host = h.get("x-forwarded-host")?.split(",")[0]?.trim() ?? h.get("host") ?? "localhost:3000";
+  // Prefer platform-verified IP headers (Vercel / reverse proxy) before falling back to x-forwarded-for
+  const ip =
+    h.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ??
+    h.get("x-real-ip")?.trim() ??
+    h.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    "127.0.0.1";
+  const forwardedHost = h.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const rawHost = h.get("host")?.trim();
+  const host = forwardedHost || rawHost || "localhost:3000";
+  const isLocalHost = (val: string) =>
+    val.includes("localhost") ||
+    val.startsWith("127.0.0.1") ||
+    val.startsWith("0.0.0.0") ||
+    val.startsWith("[::1]");
   const proto =
     h.get("x-forwarded-proto")?.split(",")[0]?.trim() ??
-    (host.includes("localhost") || /^\d+\.\d+\.\d+\.\d+/.test(host) ? "http" : "https");
+    (isLocalHost(host) || /^\d+\.\d+\.\d+\.\d+/.test(host) ? "http" : "https");
   const origin = h.get("origin");
-  if (origin) {
+  if (origin && origin !== "null") {
     try {
       const originHost = new URL(origin).host.toLowerCase();
-      if (originHost !== host.toLowerCase()) {
+      const allowedHosts = new Set(
+        [host, forwardedHost, rawHost]
+          .filter((v): v is string => Boolean(v))
+          .map((v) => v.toLowerCase()),
+      );
+      const bothLocal = isLocalHost(originHost) && isLocalHost(host.toLowerCase());
+      if (!allowedHosts.has(originHost) && !bothLocal) {
         throw new Error("Solicitud bloqueada por política CSRF: Origin no coincide con Host.");
       }
     } catch (err) {
@@ -127,8 +154,9 @@ async function getClientIpAndHost() {
       }
     }
   }
-  const baseUrl = origin?.trim() || `${proto}://${host}`;
-  return { ip, host, baseUrl };
+  const baseUrl = origin && origin !== "null" ? origin.trim() : `${proto}://${host}`;
+  const isHttps = proto === "https" && !isLocalHost(host.toLowerCase());
+  return { ip, host, proto, isHttps, baseUrl };
 }
 
 export async function getAdminSessionAction(): Promise<AdminSession | null> {
@@ -136,37 +164,151 @@ export async function getAdminSessionAction(): Promise<AdminSession | null> {
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) return null;
 
+  const { staffAccounts, revokedList } = commerceDb.read((db) => ({
+    staffAccounts: db.staffAccounts ?? [],
+    revokedList: db.revokedSessionIds ?? [],
+  }));
+
   const store = await cookies();
-  const raw = store.get(ADMIN_SESSION_COOKIE)?.value;
-  return verifySessionToken(raw);
+  let raw = store.get(ADMIN_SESSION_COOKIE)?.value;
+  if (!raw) {
+    const h = await headers();
+    const authHeader = h.get("authorization");
+    if (authHeader?.toLowerCase().startsWith("bearer ")) {
+      raw = authHeader.slice(7).trim();
+    }
+  }
+
+  const parsedCookie = verifySessionToken(raw);
+  if (!parsedCookie) {
+    return null;
+  }
+
+  return validateActiveStaffSession(parsedCookie, staffAccounts, revokedList);
+}
+
+function buildAdminDashboardSnapshotForSession(session: AdminSession) {
+  const role = session.role;
+  const whScope =
+    !isOwnerRole(role) && role !== "ADMIN" && session.assignedWarehouseId
+      ? session.assignedWarehouseId
+      : null;
+
+  const canReadOrders = hasPermission(role, "orders:read");
+  const canWriteOrders = hasPermission(role, "orders:write");
+  const canReadCustomers = hasPermission(role, "customers:read");
+  const canReadPurchasing = hasPermission(role, "purchasing:read");
+  const canReadShipping = hasPermission(role, "shipping:read");
+  const canReadReturns = hasPermission(role, "returns:read");
+  const canReadDiscounts = hasPermission(role, "discounts:read");
+  const isEffectiveOwner =
+    isOwnerRole(role) &&
+    isOwnerRole(session.baseRole ?? role) &&
+    session.userId === CANONICAL_OWNER_ID;
+
+  return commerceDb.read((db) => ({
+    session,
+    wompiConfig: inspectWompiConfiguration({
+      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+    }),
+    wompiRuntimeAuth: db.wompiRuntimeAuth ?? {
+      livePaymentsExplicitlyAuthorized:
+        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
+      authorizedByEmail: null,
+      authorizedAt: null,
+    },
+    analytics: computeEnterpriseAnalytics(db),
+    warehouses: db.warehouses,
+    suppliers: canReadPurchasing ? db.suppliers : [],
+    products: db.products,
+    inventoryLevels: whScope
+      ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)
+      : db.inventoryLevels,
+    inventoryMovements: (whScope
+      ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
+      : db.inventoryMovements
+    ).slice(0, 60),
+    stockTransfers: whScope
+      ? db.stockTransfers.filter(
+          (t) =>
+            t.sourceWarehouseId === whScope || t.destinationWarehouseId === whScope,
+        )
+      : db.stockTransfers,
+    purchaseOrders: canReadPurchasing
+      ? whScope
+        ? db.purchaseOrders.filter((po) => po.warehouseId === whScope)
+        : db.purchaseOrders
+      : [],
+    customers: canReadCustomers ? db.customers : [],
+    orders: canReadOrders ? db.orders : [],
+    payments: canWriteOrders ? (db.payments ?? []) : [],
+    webhookEvents: canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
+    abandonedCarts: canReadOrders
+      ? (db.abandonedCarts ?? []).map(({ recoveryToken: _rt, ...safeCart }) => ({
+          ...safeCart,
+          recoveryToken: "[REDACTED]",
+        }))
+      : [],
+    abandonedCartConfig: db.abandonedCartConfig,
+    codSettings: db.codSettings,
+    reviews: db.reviews ?? [],
+    staffAccounts: isEffectiveOwner
+      ? (db.staffAccounts ?? []).map(
+          ({ password: _p, securityPin: _pin, totpSecret: _totp, ...rest }) => ({
+            ...rest,
+            hasMfaConfigured: Boolean(_totp || _pin),
+          }),
+        )
+      : [],
+    shipments: canReadShipping
+      ? whScope
+        ? db.shipments.filter((s) => s.warehouseId === whScope)
+        : db.shipments
+      : [],
+    returns: canReadReturns ? db.returns : [],
+    discounts: canReadDiscounts ? db.discounts : [],
+    notifications: db.notifications.slice(0, 30),
+    auditLogs: isEffectiveOwner ? db.auditLogs.slice(0, 40) : [],
+    automationRules: DEFAULT_AUTOMATION_RULES,
+  }));
 }
 
 export async function loginAdminAction(input: {
   email: string;
   password: string;
   securityPin: string;
-}): Promise<{ ok: true; session: AdminSession } | { ok: false; error: string }> {
-  const { ip, host } = await getClientIpAndHost();
+}): Promise<
+  | {
+      ok: true;
+      session: AdminSession;
+      snapshot: ReturnType<typeof buildAdminDashboardSnapshotForSession>;
+    }
+  | { ok: false; error: string }
+> {
+  const { ip, host, isHttps } = await getClientIpAndHost();
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) {
     return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
   }
 
-  const rateCheck = checkLoginRateLimit(ip);
+  const normalizedEmail = (input.email ?? "").trim().toLowerCase();
+  const rateCheck = checkLoginRateLimit(ip, normalizedEmail);
   if (!rateCheck.allowed) {
     return {
       ok: false,
-      error: `Demasiados intentos fallidos desde tu IP (${ip}). Acceso bloqueado temporalmente por ${Math.ceil(rateCheck.remainingSeconds / 60)} minutos.`,
+      error: `Demasiados intentos fallidos. Acceso bloqueado temporalmente por ${Math.ceil(rateCheck.remainingSeconds / 60)} minutos.`,
     };
   }
 
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
   const session = verifyAdminLoginCredentials({ ...input, staffAccounts });
+
   if (!session) {
-    recordLoginAttempt(ip, false);
+    recordLoginAttempt(ip, false, normalizedEmail);
+    const afterCheck = checkLoginRateLimit(ip, normalizedEmail);
     await commerceDb.withTransaction((_db, outbox) => {
       outbox.audit({
-        actorEmail: input.email.trim() || "desconocido",
+        actorEmail: normalizedEmail || "desconocido",
         actorRole: "VIEWER",
         action: "ADMIN_LOGIN_FAILED",
         entityType: "SecuritySession",
@@ -174,23 +316,32 @@ export async function loginAdminAction(input: {
         summary: `Intento fallido de inicio de sesión administrativo desde IP ${ip} (${host}).`,
       });
     });
+    if (!afterCheck.allowed) {
+      return {
+        ok: false,
+        error: `Demasiados intentos fallidos. Acceso bloqueado temporalmente por ${Math.ceil(afterCheck.remainingSeconds / 60)} minutos.`,
+      };
+    }
     return {
       ok: false,
-      error: "Credenciales o PIN de seguridad inválidos. Este intento ha sido registrado en el Audit Log.",
+      error:
+        "Credenciales o código de verificación MFA inválidos. Verifica tu correo corporativo, contraseña y código TOTP / PIN asignado.",
     };
   }
 
-  recordLoginAttempt(ip, true);
+  recordLoginAttempt(ip, true, normalizedEmail);
+  const signedToken = signSessionToken(session);
   const store = await cookies();
-  store.set(ADMIN_SESSION_COOKIE, signSessionToken(session), {
+  store.set(ADMIN_SESSION_COOKIE, signedToken, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    secure: isHttps,
     path: "/",
     maxAge: 60 * 60 * 8, // 8 hours
   });
 
-  await commerceDb.withTransaction((_db, outbox) => {
+  await commerceDb.withTransaction((db, outbox) => {
+    db.activeAdminSessionToken = null;
     outbox.audit({
       actorEmail: session.email,
       actorRole: session.role,
@@ -201,8 +352,9 @@ export async function loginAdminAction(input: {
     });
   });
 
+  const snapshot = buildAdminDashboardSnapshotForSession(session);
   revalidatePath("/admin");
-  return { ok: true, session };
+  return { ok: true, session, snapshot };
 }
 
 export async function logoutAdminAction(): Promise<void> {
@@ -213,8 +365,15 @@ export async function logoutAdminAction(): Promise<void> {
   const store = await cookies();
   store.delete(ADMIN_SESSION_COOKIE);
 
-  if (session) {
-    await commerceDb.withTransaction((_db, outbox) => {
+  await commerceDb.withTransaction((db, outbox) => {
+    db.activeAdminSessionToken = null;
+    if (session?.jti) {
+      if (!Array.isArray(db.revokedSessionIds)) db.revokedSessionIds = [];
+      if (!db.revokedSessionIds.includes(session.jti)) {
+        db.revokedSessionIds.push(session.jti);
+      }
+    }
+    if (session) {
       outbox.audit({
         actorEmail: session.email,
         actorRole: session.role,
@@ -223,8 +382,8 @@ export async function logoutAdminAction(): Promise<void> {
         entityId: session.userId,
         summary: `Sesión administrativa cerrada de forma segura por ${session.email}.`,
       });
-    });
-  }
+    }
+  });
 
   revalidatePath("/admin");
 }
@@ -236,39 +395,47 @@ export async function switchAdminRoleAction(role: UserRole): Promise<AdminSessio
   }
 
   const baseRole = currentSession.baseRole ?? currentSession.role;
-  if (baseRole !== "SUPER_ADMIN") {
+  if (!isOwnerRole(baseRole) || currentSession.userId !== CANONICAL_OWNER_ID) {
     throw new Error(
-      `Acceso denegado: Solo una sesión autenticada originalmente como SUPER_ADMIN puede simular otros roles RBAC.`,
+      `Acceso denegado: Solo una sesión autenticada originalmente como propietario canónico (OWNER) puede simular otros roles RBAC.`,
     );
   }
 
   const roleNames: Record<UserRole, { name: string; email: string }> = {
-    SUPER_ADMIN: { name: "Santiago Munar (Super Admin)", email: "admin@quavite.co" },
-    ADMIN: { name: "Laura Gómez (Administradora)", email: "gerencia@quavite.co" },
-    SALES_MANAGER: { name: "Andrés Pineda (Gerente Comercial)", email: "ventas@quavite.co" },
-    INVENTORY_MANAGER: { name: "Carlos Ruiz (Jefe de Inventario)", email: "inventario@quavite.co" },
-    WAREHOUSE_OPERATOR: { name: "Julián Mora (Operador Bodega BOG-01)", email: "bodega@quavite.co" },
-    SUPPORT: { name: "Diana Torres (Soporte & SAC)", email: "soporte@quavite.co" },
-    VIEWER: { name: "Auditor Externo (Solo Lectura)", email: "auditoria@quavite.co" },
+    OWNER: { name: "Santiago Munar (Propietario · OWNER)", email: "admin@quavite.co" },
+    SUPER_ADMIN: { name: "Santiago Munar (Propietario · OWNER)", email: "admin@quavite.co" },
+    ADMIN: { name: "Laura Gómez (Simulación Administradora Operativa)", email: "gerencia@quavite.co" },
+    SALES_MANAGER: { name: "Andrés Pineda (Simulación Gerente Comercial)", email: "ventas@quavite.co" },
+    INVENTORY_MANAGER: { name: "Carlos Ruiz (Simulación Jefe de Inventario)", email: "inventario@quavite.co" },
+    WAREHOUSE_OPERATOR: { name: "Julián Mora (Simulación Operador Bodega BOG-01)", email: "bodega@quavite.co" },
+    SUPPORT: { name: "Diana Torres (Simulación Soporte & SAC)", email: "soporte@quavite.co" },
+    VIEWER: { name: "Auditor Externo (Simulación Solo Lectura)", email: "auditoria@quavite.co" },
+    SERVICE_ACCOUNT: { name: "Cuenta de Servicio (Simulación Webhooks / Cron)", email: "service@quavite.co" },
   };
 
   const info = roleNames[role];
   const session: AdminSession = {
-    userId: `usr-${role.toLowerCase()}`,
+    userId: CANONICAL_OWNER_ID,
     email: info.email,
     name: info.name,
     role,
-    baseRole: "SUPER_ADMIN",
+    baseRole: "OWNER",
     assignedWarehouseId: role === "WAREHOUSE_OPERATOR" ? "wh-bog-01" : null,
   };
 
+  const { isHttps } = await getClientIpAndHost();
+  const signedToken = signSessionToken(session);
   const store = await cookies();
-  store.set(ADMIN_SESSION_COOKIE, signSessionToken(session), {
+  store.set(ADMIN_SESSION_COOKIE, signedToken, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    secure: isHttps,
     path: "/",
     maxAge: 60 * 60 * 8,
+  });
+
+  await commerceDb.withTransaction((db) => {
+    db.activeAdminSessionToken = null;
   });
 
   revalidatePath("/admin");
@@ -311,43 +478,9 @@ export async function getAdminPortalStateAction() {
  */
 export async function getAdminDashboardSnapshotAction() {
   const session = assertPermission(await getAdminSessionAction(), "products:read");
-  await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
+  void syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
 
-  return commerceDb.read((db) => ({
-    session,
-    wompiConfig: inspectWompiConfiguration({
-      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
-    }),
-    wompiRuntimeAuth: db.wompiRuntimeAuth ?? {
-      livePaymentsExplicitlyAuthorized:
-        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
-      authorizedByEmail: null,
-      authorizedAt: null,
-    },
-    analytics: computeEnterpriseAnalytics(db),
-    warehouses: db.warehouses,
-    suppliers: db.suppliers,
-    products: db.products,
-    inventoryLevels: db.inventoryLevels,
-    inventoryMovements: db.inventoryMovements.slice(0, 60),
-    stockTransfers: db.stockTransfers,
-    purchaseOrders: db.purchaseOrders,
-    customers: db.customers,
-    orders: db.orders,
-    payments: db.payments ?? [],
-    webhookEvents: (db.webhookEvents ?? []).slice(0, 60),
-    abandonedCarts: db.abandonedCarts ?? [],
-    abandonedCartConfig: db.abandonedCartConfig,
-    codSettings: db.codSettings,
-    reviews: db.reviews ?? [],
-    staffAccounts: (db.staffAccounts ?? []).map(({ password: _p, ...rest }) => rest),
-    shipments: db.shipments,
-    returns: db.returns,
-    discounts: db.discounts,
-    notifications: db.notifications.slice(0, 30),
-    auditLogs: db.auditLogs.slice(0, 40),
-    automationRules: DEFAULT_AUTOMATION_RULES,
-  }));
+  return buildAdminDashboardSnapshotForSession(session);
 }
 
 /**
@@ -543,6 +676,29 @@ export async function submitCheckoutOrderAction(input: {
   };
 }
 
+const CART_SESSION_COOKIE = "quavite_cart_session_id";
+
+async function getOrCreateCartSessionCookieId(isHttps: boolean): Promise<string> {
+  const store = await cookies();
+  const existing = store.get(CART_SESSION_COOKIE)?.value?.trim();
+  if (existing && existing.startsWith("sess-")) {
+    return existing;
+  }
+  const created = `sess-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+  try {
+    store.set(CART_SESSION_COOKIE, created, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isHttps,
+      path: "/",
+      maxAge: 60 * 60 * 24 * 14,
+    });
+  } catch {
+    // Ignore when called outside mutable cookie context
+  }
+  return created;
+}
+
 /**
  * Persists a guest or customer checkout cart session for abandoned-cart recovery.
  */
@@ -556,12 +712,20 @@ export async function saveCheckoutCartSessionAction(input: {
   if (!input.customerEmail.includes("@") || input.items.length === 0) {
     return null;
   }
-  return upsertPersistentCartSession(input);
+  const { isHttps } = await getClientIpAndHost();
+  const sessionId = await getOrCreateCartSessionCookieId(isHttps);
+  const saved = await upsertPersistentCartSession({
+    ...input,
+    sessionId,
+  });
+  const { recoveryToken: _rt, ...safeCart } = saved;
+  return { ...safeCart, recoveryToken: "[REDACTED]" };
 }
 
 /**
  * Saves the shopper's active cart and immediately sends a Cart Reminder / Recovery Email
  * with a cryptographic 1-click restoration link (`/cart?recover=...`).
+ * Never exposes `recoveryToken` or `recoveryUrl` in the HTTP response body.
  */
 export async function sendCartReminderEmailNowAction(input: {
   customerEmail: string;
@@ -576,7 +740,7 @@ export async function sendCartReminderEmailNowAction(input: {
     };
   }
 
-  const { ip, baseUrl } = await getClientIpAndHost();
+  const { ip, baseUrl, isHttps } = await getClientIpAndHost();
   const rateCheck = checkEndpointRateLimit(`cart-reminder:${ip}`, 10, 60_000);
   if (!rateCheck.allowed) {
     return {
@@ -585,7 +749,9 @@ export async function sendCartReminderEmailNowAction(input: {
     };
   }
 
+  const sessionId = await getOrCreateCartSessionCookieId(isHttps);
   const savedCart = await upsertPersistentCartSession({
+    sessionId,
     customerEmail: emailClean,
     customerName: input.customerName?.trim() || "Cliente Quavite",
     marketingConsent: true,
@@ -654,7 +820,6 @@ export async function sendCartReminderEmailNowAction(input: {
     ok: true as const,
     cartId: savedCart.id,
     customerEmail: savedCart.customerEmail,
-    recoveryUrl: tpl.recoveryUrl,
     subject: tpl.subject,
     subtotalCop: savedCart.subtotalCop,
     itemsSummary: savedCart.items
@@ -665,6 +830,7 @@ export async function sendCartReminderEmailNowAction(input: {
 
 /**
  * Restores an abandoned cart into the active shopping cart cookie from a recovery token.
+ * Redacts private customer contact fields from the client response.
  */
 export async function restoreAbandonedCartAction(recoveryToken: string) {
   const res = await restoreAbandonedCartByToken(recoveryToken);
@@ -685,7 +851,17 @@ export async function restoreAbandonedCartAction(recoveryToken: string) {
 
   revalidatePath("/cart");
   revalidatePath("/checkout");
-  return res;
+  return {
+    ok: true as const,
+    cart: {
+      id: res.cart.id,
+      status: res.cart.status,
+      items: res.cart.items,
+      subtotalCop: res.cart.subtotalCop,
+      totalQuantity: res.cart.totalQuantity,
+      recoveredAt: res.cart.recoveredAt,
+    },
+  };
 }
 
 /**
@@ -714,7 +890,16 @@ export async function executeSandboxWompiTransactionAction(input: {
     return { ok: false as const, error: "Pedido o referencia de transacción no encontrada." };
   }
 
-  const amountInCents = Math.round(order.total * 100);
+  const isShippingAdvanceOnly =
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.amountDueNowCop ?? 0) > 0 &&
+    (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+    order.paymentStatus === "pending";
+  const payableCop = isShippingAdvanceOnly
+    ? (order.amountDueNowCop ?? order.shippingCost)
+    : order.total;
+  const amountInCents = Math.round(payableCop * 100);
+
   const signedPayload = buildSignedWompiEventPayload({
     reference: order.paymentTransactionRef,
     amountInCents,
@@ -830,15 +1015,21 @@ export async function adminAdjustInventoryAction(input: {
     | "MOVE_TO_QC"
     | "RELEASE_FROM_QC"
     | "SET_SAFETY_STOCK"
-    | "CYCLE_COUNT";
+    | "CYCLE_COUNT"
+    | "RETURN_RESTOCK"
+    | "RETURN_DAMAGED";
   quantity: number;
   reason: string;
+  relatedDocumentRef?: string | null;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+  assertWarehouseScope(session, input.warehouseId);
 
   const res = await adjustInventoryStock({
     ...input,
     actorEmail: session.email,
+    actorRole: session.role,
+    assignedWarehouseId: session.assignedWarehouseId,
   });
 
   revalidatePath("/");
@@ -885,8 +1076,11 @@ export async function adminCreateProductAction(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "products:write");
+  assertWarehouseScope(session, input.initialWarehouseId);
 
   const product = await createCatalogProduct({
     ...input,
@@ -910,6 +1104,7 @@ export async function adminCreateTransferAction(input: {
   notes?: string;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  assertWarehouseScope(session, input.sourceWarehouseId);
 
   const transfer = await createAndDispatchTransfer({
     ...input,
@@ -929,6 +1124,13 @@ export async function adminReceiveTransferAction(input: {
   quantityDamaged?: number;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  const targetTransfer = commerceDb.read((db) =>
+    db.stockTransfers.find((t) => t.id === input.transferId),
+  );
+  if (!targetTransfer) {
+    throw new Error("Transferencia no encontrada.");
+  }
+  assertWarehouseScope(session, targetTransfer.destinationWarehouseId);
 
   const transfer = await receiveStockTransfer({
     ...input,
@@ -954,6 +1156,7 @@ export async function adminCreatePurchaseOrderAction(input: {
   notes?: string;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  assertWarehouseScope(session, input.warehouseId);
 
   const po = await createPurchaseOrder({
     ...input,
@@ -973,6 +1176,13 @@ export async function adminReceivePurchaseOrderAction(input: {
   quantityDamaged?: number;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  const targetPo = commerceDb.read((db) =>
+    db.purchaseOrders.find((p) => p.id === input.purchaseOrderId),
+  );
+  if (!targetPo) {
+    throw new Error("Orden de compra no encontrada.");
+  }
+  assertWarehouseScope(session, targetPo.warehouseId);
 
   const res = await receivePurchaseOrderStock({
     ...input,
@@ -996,10 +1206,27 @@ export async function adminUpdateOrderStatusAction(input: {
   const session = assertPermission(await getAdminSessionAction(), "orders:write");
 
   if (input.action === "CONFIRM_PAYMENT") {
+    const targetOrder = commerceDb.read((db) =>
+      db.orders.find((o) => o.id === input.orderId),
+    );
+    if (!targetOrder) {
+      throw new Error("Pedido no encontrado.");
+    }
+    if (
+      targetOrder.paymentProvider === "WOMPI" ||
+      targetOrder.paymentProvider === "MERCADO_PAGO"
+    ) {
+      throw new Error(
+        `Integridad de Pagos: El pedido ${targetOrder.orderNumber} pertenece a la pasarela ${targetOrder.paymentProvider} y requiere evidencia autoritativa de la pasarela (webhook firmado o verificación API). La confirmación manual directa está reservada para Transferencia Bancaria Anticipada (MANUAL_TRANSFER).`,
+      );
+    }
     const res = await confirmOrderPayment({
-      orderId: input.orderId,
-      idempotencyKey: `ADMIN-CONF-${input.orderId}`,
-      actor: session.email,
+      orderId: targetOrder.id,
+      idempotencyKey: `ADMIN-MANUAL-TRANSFER-${targetOrder.id}`,
+      amountInCents: Math.round(targetOrder.total * 100),
+      currency: targetOrder.currencyCode || "COP",
+      reference: targetOrder.paymentTransactionRef,
+      actor: `Confirmación Auditada Transferencia (${session.email})`,
     });
     revalidatePath("/admin");
     return res.order;
@@ -1031,9 +1258,20 @@ export async function adminCreateShipmentAction(input: {
   internalNotes?: string;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "shipping:write");
+  const targetWarehouseId = commerceDb.read((db) => {
+    const ord = db.orders.find((o) => o.id === input.orderId);
+    return (
+      input.warehouseId ??
+      ord?.allocations[0]?.warehouseId ??
+      db.warehouses[0]?.id ??
+      "wh-bog-01"
+    );
+  });
+  assertWarehouseScope(session, targetWarehouseId);
 
   const shipment = await createShipmentForOrder({
     ...input,
+    warehouseId: targetWarehouseId,
     actorEmail: session.email,
   });
 
@@ -1101,9 +1339,17 @@ export async function adminInspectReturnAction(input: {
   inspectionNotes?: string;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "returns:write");
+  const targetWarehouseId = commerceDb.read((db) => {
+    if (input.warehouseId) return input.warehouseId;
+    const rmaRecord = db.returns.find((r) => r.id === input.returnId);
+    const ord = rmaRecord ? db.orders.find((o) => o.id === rmaRecord.orderId) : undefined;
+    return ord?.allocations[0]?.warehouseId ?? db.warehouses[0]?.id ?? "wh-bog-01";
+  });
+  assertWarehouseScope(session, targetWarehouseId);
 
   const rma = await processReturnInspection({
     ...input,
+    warehouseId: targetWarehouseId,
     actorEmail: session.email,
   });
 
@@ -1180,13 +1426,21 @@ export async function adminUpdateProductAction(input: {
   businessLine?: BusinessLine;
   category?: string;
   description?: string;
+  technicalSpecs?: string;
+  installationGuide?: string;
+  capacityInfo?: string;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  presentationTitle?: string;
+  stockUnitLabel?: string;
+  sku?: string;
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
   images?: Array<{ url: string; altText?: string | null }>;
   cardConfig?: Partial<ProductCardVisualConfig>;
   sustainability?: Partial<ProductSustainabilityInfo>;
+  mercadoLibreUrl?: string | null;
+  mercadoLibreEnabled?: boolean;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "products:write");
   const updated = await updateCatalogProductAndVariant({
@@ -1207,6 +1461,7 @@ export async function adminUpdateLowStockThresholdAction(input: {
   reorderQuantity?: number;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "inventory:write");
+  assertWarehouseScope(session, input.warehouseId);
   const updated = await updateInventoryLowStockThreshold({
     ...input,
     actorEmail: session.email,
@@ -1350,7 +1605,15 @@ export async function adminDeleteDiscountAction(discountId: string) {
 }
 
 export async function adminClearOperationalDataAction() {
-  const session = assertPermission(await getAdminSessionAction(), "settings:read");
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "reinicio de datos operativos del sistema",
+  );
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Operación bloqueada: El reinicio destructivo de datos operativos está estrictamente deshabilitado en el entorno de producción.",
+    );
+  }
   await clearOperationalData({
     actorEmail: session.email,
     actorRole: session.role,
@@ -1419,15 +1682,48 @@ export async function adminReconcilePaymentAction(input: {
   const order = commerceDb.read((db) => db.orders.find((o) => o.id === input.orderId));
   if (!order) throw new Error("Pedido no encontrado para conciliación.");
 
+  const cfg = inspectWompiConfiguration();
+  if (cfg.environment === "PRODUCTION" || process.env.NODE_ENV === "production") {
+    const liveSync = await verifyAndSyncTransactionFromWompiApi({
+      orderId: order.id,
+      reference: input.reference,
+      actor: `Conciliación API Oficial Wompi (${session.email})`,
+    });
+    if (!liveSync.ok) {
+      throw new Error(
+        liveSync.error ??
+          "Integridad de Pagos: No se encontró evidencia autoritativa en Wompi API para conciliar este pedido en producción.",
+      );
+    }
+    revalidatePath("/");
+    revalidatePath("/products");
+    revalidatePath("/admin");
+    revalidatePath("/rastrear");
+    return {
+      order: liveSync.order,
+      duplicateIgnored: liveSync.duplicateIgnored,
+      paymentLifecycleStatus: liveSync.paymentLifecycleStatus,
+    };
+  }
+
+  const isShippingAdvanceOnly =
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.amountDueNowCop ?? 0) > 0 &&
+    (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+    order.paymentStatus === "pending";
+  const expectedInstallmentCop = isShippingAdvanceOnly
+    ? (order.amountDueNowCop ?? order.shippingCost)
+    : order.total;
+
   const res = await processAuthoritativePaymentTransition({
     orderId: order.id,
     reference: input.reference,
-    idempotencyKey: `RECON-${input.reference}-${input.resolvedStatus}-${Date.now()}`,
-    externalTransactionId: `WMP-RECON-${Date.now()}`,
+    idempotencyKey: `RECON-${input.reference}-${input.resolvedStatus}`,
+    externalTransactionId: `WMP-RECON-${input.reference}`,
     rawStatus: input.resolvedStatus,
-    amountInCents: Math.round(order.total * 100),
-    currency: "COP",
-    actor: `Conciliación Admin (${session.email})`,
+    amountInCents: Math.round(expectedInstallmentCop * 100),
+    currency: order.currencyCode || "COP",
+    actor: `Conciliación Sandbox (${session.email})`,
     isReconciliation: true,
   });
 
@@ -1454,7 +1750,10 @@ export async function adminProcessAbandonedCartsAction() {
 export async function adminUpdateAbandonedCartConfigAction(
   partial: Partial<AbandonedCartConfig>,
 ) {
-  const session = assertPermission(await getAdminSessionAction(), "settings:read");
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "configuración de recuperación de carritos abandonados",
+  );
   const cfg = await updateAbandonedCartConfig(partial, session.email);
   revalidatePath("/admin");
   return cfg;
@@ -1464,9 +1763,17 @@ export async function adminUpdateAbandonedCartConfigAction(
  * Admin Action: Explicitly Authorize or Revoke Live Wompi Production Payments
  */
 export async function adminSetWompiLiveAuthorizationAction(authorized: boolean) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
-  if ((session.baseRole ?? session.role) !== "SUPER_ADMIN") {
-    throw new Error("Solo el propietario del comercio (SUPER_ADMIN) puede autorizar pagos reales en vivo con Wompi.");
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "autorización de pagos reales en vivo con Wompi",
+  );
+  if (authorized) {
+    const storageCheck = inspectStorageAdapter();
+    if (storageCheck.isVercelServerless && !storageCheck.isSharedAcrossInstances) {
+      throw new Error(
+        "Seguridad de Producción: No se pueden habilitar pagos reales en vivo sobre almacenamiento efímero /tmp en Vercel Serverless. Configura DATABASE_URL (PostgreSQL compartido) primero.",
+      );
+    }
   }
   const state = await setMerchantLivePaymentsAuthorization({
     authorized,
@@ -1524,7 +1831,7 @@ export async function adminMarkPaymentSettledInBankAction(input: {
 }
 
 /**
- * Admin Action: Save Wompi API Keys & Secrets directly from the Admin Panel into process.env and .env.local
+ * Admin Action: Save Wompi API Keys & Secrets (Strictly restricted to canonical OWNER and disabled in Production)
  */
 export async function adminSaveWompiCredentialsAction(input: {
   publicKey: string;
@@ -1534,9 +1841,18 @@ export async function adminSaveWompiCredentialsAction(input: {
   mercadoPagoAccessToken?: string;
   environment: "production" | "sandbox";
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
-  if ((session.baseRole ?? session.role) !== "SUPER_ADMIN") {
-    throw new Error("Solo el SUPER_ADMIN puede actualizar las llaves secretas de Wompi.");
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "actualización de credenciales de pasarela de pagos",
+  );
+  if (
+    process.env.NODE_ENV === "production" ||
+    process.env.VERCEL === "1" ||
+    Boolean(process.env.VERCEL_ENV)
+  ) {
+    throw new Error(
+      "Seguridad de Producción: La modificación de llaves secretas desde el navegador está deshabilitada en producción. Administra las credenciales exclusivamente en el gestor de variables de entorno del proveedor de infraestructura.",
+    );
   }
 
   const pub = input.publicKey.trim();
@@ -1546,7 +1862,7 @@ export async function adminSaveWompiCredentialsAction(input: {
   const mpToken = (input.mercadoPagoAccessToken ?? "").trim();
   const envMode = input.environment;
 
-  // Update active runtime process.env immediately
+  // In non-production local environments only, update active runtime process.env for sandbox testing
   process.env.WOMPI_ENVIRONMENT = envMode;
   if (pub) {
     process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = pub;
@@ -1556,40 +1872,9 @@ export async function adminSaveWompiCredentialsAction(input: {
   if (integ) process.env.WOMPI_INTEGRITY_SECRET = integ;
   if (evts) process.env.WOMPI_EVENTS_SECRET = evts;
   if (mpToken) process.env.MERCADOPAGO_ACCESS_TOKEN = mpToken;
-  process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED = "true";
-
-  // Persist into .env.local if writable
-  try {
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const envPath = path.join(process.cwd(), ".env.local");
-    let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
-    const upsertVar = (key: string, val: string) => {
-      if (!val) return;
-      const re = new RegExp(`^${key}=.*$`, "m");
-      if (re.test(content)) {
-        content = content.replace(re, `${key}=${val}`);
-      } else {
-        content += `\n${key}=${val}`;
-      }
-    };
-    upsertVar("WOMPI_ENVIRONMENT", envMode);
-    upsertVar("WOMPI_LIVE_PAYMENTS_AUTHORIZED", "true");
-    if (pub) {
-      upsertVar("NEXT_PUBLIC_WOMPI_PUBLIC_KEY", pub);
-      upsertVar("WOMPI_PUBLIC_KEY", pub);
-    }
-    if (prv) upsertVar("WOMPI_PRIVATE_KEY", prv);
-    if (integ) upsertVar("WOMPI_INTEGRITY_SECRET", integ);
-    if (evts) upsertVar("WOMPI_EVENTS_SECRET", evts);
-    if (mpToken) upsertVar("MERCADOPAGO_ACCESS_TOKEN", mpToken);
-    fs.writeFileSync(envPath, content, "utf8");
-  } catch {
-    // Ignore if read-only filesystem
-  }
 
   await setMerchantLivePaymentsAuthorization({
-    authorized: true,
+    authorized: envMode === "production",
     actorEmail: session.email,
   });
 
@@ -1611,6 +1896,7 @@ export async function getPublishedReviewsAction(filters?: {
   businessLine?: BusinessLine | "ALL";
   category?: string;
   rating?: number;
+  verifiedOnly?: boolean;
 }) {
   return commerceDb.read((db) => {
     const summaryData = getPublishedReviewsAndSummary(db, filters);
@@ -1632,8 +1918,55 @@ export async function getPublishedReviewsAction(filters?: {
 }
 
 /**
- * Public Action: Submit an authentic customer review (post-delivery or public customer).
- * Marks "Compra verificada" ONLY when backed by an actual qualifying order in db.orders.
+ * Public Action: Verify on the server whether a visitor or guest-invitation holder
+ * has an eligible paid/delivered order for the specified product before allowing review submission.
+ */
+export async function verifyReviewPurchaseEligibilityAction(input: {
+  productHandle: string;
+  customerEmail?: string;
+  orderNumber?: string;
+  invitationToken?: string;
+}) {
+  const { ip } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`review-verify:${ip}`, 20, 60_000);
+  if (!rateCheck.allowed) {
+    return {
+      eligible: false as const,
+      error: `Demasiadas verificaciones desde tu conexión. Intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+      reason: "RATE_LIMIT",
+    };
+  }
+
+  return commerceDb.read((db) => {
+    const res = verifyCustomerPurchaseEligibility(db, {
+      productIdOrHandle: input.productHandle,
+      customerEmail: input.customerEmail,
+      orderNumber: input.orderNumber,
+      invitationToken: input.invitationToken,
+    });
+    if (!res.eligible) {
+      return {
+        eligible: false as const,
+        error: res.error,
+        reason: res.reason,
+      };
+    }
+    return {
+      eligible: true as const,
+      orderNumber: res.order.orderNumber,
+      customerName: res.order.customerName,
+      customerEmail: res.order.customerEmail,
+      city: res.order.shippingAddress.city,
+      variantTitle: res.orderItem.variantTitle,
+      productTitle: res.product.title,
+      message: res.message,
+    };
+  });
+}
+
+/**
+ * Public Action: Submit an authentic customer review (strictly restricted on the server
+ * to verified purchasers with an eligible order in PostgreSQL).
  */
 export async function submitCustomerReviewAction(input: {
   productHandle: string;
@@ -1642,6 +1975,7 @@ export async function submitCustomerReviewAction(input: {
   customerEmail?: string;
   customerCity?: string;
   orderNumber?: string;
+  invitationToken?: string;
   rating: number;
   title: string;
   comment: string;
@@ -1663,9 +1997,11 @@ export async function submitCustomerReviewAction(input: {
     title: input.title,
     comment: input.comment,
     customerDisplayName: input.customerName,
-    customerEmail: input.customerEmail?.trim() || "cliente@videcol.co",
+    customerEmail: input.customerEmail?.trim() || "",
     city: input.customerCity?.trim() || "Colombia",
     orderNumber: input.orderNumber,
+    invitationToken: input.invitationToken,
+    requireVerifiedPurchase: true,
     photoUrl: input.photoUrl ?? null,
     photoCaption: input.photoCaption ?? null,
     autoPublish: true,
@@ -1679,17 +2015,19 @@ export async function submitCustomerReviewAction(input: {
 }
 
 /**
- * Admin Action: Moderate a customer review (PUBLISHED, REJECTED, PENDING_MODERATION, or DELETE).
- * Both positive and negative legitimate reviews remain eligible for publication.
+ * Admin Action: Moderate a customer review (PUBLISHED, REJECTED, PENDING_MODERATION, ARCHIVED_UNVERIFIED, or DELETE)
+ * and optionally record an official administrator response.
  */
 export async function adminModerateReviewAction(input: {
   reviewId: string;
   action: ReviewModerationStatus | "DELETE";
+  adminResponse?: string | null;
 }) {
   const session = assertPermission(await getAdminSessionAction(), "orders:write");
   const res = await moderateCustomerReview({
     reviewId: input.reviewId,
     action: input.action,
+    adminResponse: input.adminResponse,
     actorEmail: session.email,
     actorRole: session.role,
   });
@@ -1697,6 +2035,21 @@ export async function adminModerateReviewAction(input: {
   revalidatePath("/resenas");
   revalidatePath("/products");
   revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Dispatch Post-Purchase Review Invitations for Delivered/Paid Orders toward the 357 Goal
+ */
+export async function adminDispatchReviewInvitationsAction() {
+  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const { baseUrl } = await getClientIpAndHost();
+  const res = await evaluateAndSendPostPurchaseReviewInvitations({
+    siteBaseUrl: baseUrl,
+    actorEmail: session.email,
+  });
+  revalidatePath("/admin");
+  revalidatePath("/resenas");
   return res;
 }
 
@@ -1807,7 +2160,7 @@ export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSet
 }
 
 /**
- * Admin Action: Create or Update an Authorized Staff Account (Restricted to SUPER_ADMIN).
+ * Admin Action: Create or Update an Authorized Staff Account (Restricted to OWNER).
  */
 export async function adminUpsertStaffAccountAction(input: {
   id?: string;
@@ -1816,14 +2169,17 @@ export async function adminUpsertStaffAccountAction(input: {
   role: UserRole;
   assignedWarehouseId?: string | null;
   password?: string;
+  securityPin?: string;
   active?: boolean;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
-  const baseRole = session.baseRole ?? session.role;
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "gestión de cuentas de personal y roles",
+  );
   const staff = await upsertStaffAccount({
     ...input,
     actorEmail: session.email,
-    actorRole: baseRole,
+    actorRole: session.role,
   });
   revalidatePath("/admin");
   const { password: _p, ...safeStaff } = staff;
@@ -1831,22 +2187,41 @@ export async function adminUpsertStaffAccountAction(input: {
 }
 
 /**
- * Admin Action: Activate or Deactivate a Staff Account (Restricted to SUPER_ADMIN).
+ * Admin Action: Activate or Deactivate a Staff Account (Restricted to OWNER).
  */
 export async function adminToggleStaffAccountActiveAction(input: {
   staffId: string;
   active: boolean;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
-  const baseRole = session.baseRole ?? session.role;
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "activación o suspensión de cuentas de personal",
+  );
   const staff = await toggleStaffAccountActive({
     ...input,
     actorEmail: session.email,
-    actorRole: baseRole,
+    actorRole: session.role,
   });
   revalidatePath("/admin");
   const { password: _p, ...safeStaff } = staff;
   return safeStaff;
+}
+
+/**
+ * Admin Action: Permanently Delete a Staff Account and Revoke Access (Restricted to OWNER).
+ */
+export async function adminDeleteStaffAccountAction(staffId: string) {
+  const session = assertOwnerPermission(
+    await getAdminSessionAction(),
+    "eliminación permanente de cuentas de personal",
+  );
+  const res = await deleteStaffAccount({
+    staffId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
 }
 
 

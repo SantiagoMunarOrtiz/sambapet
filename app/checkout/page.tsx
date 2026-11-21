@@ -373,7 +373,7 @@ export default function CheckoutPage() {
     }
 
     const resolvedProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY" =
-      paymentChoice === "ONLINE_WOMPI"
+      paymentChoice === "ONLINE_WOMPI" || paymentChoice === "COD_SHIPPING_PREPAID"
         ? "WOMPI"
         : paymentChoice === "ONLINE_MP"
           ? "MERCADO_PAGO"

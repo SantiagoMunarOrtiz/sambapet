@@ -14,7 +14,7 @@ const columns = [
     title: "Líneas de Negocio",
     links: [
       { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
-      { label: "Productos ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
+      { label: "Desechables ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
       { label: "Bolsas compostables", href: "/products?linea=ECOLOGICAL_PRODUCTS&categoria=Bolsas%20y%20Empaques" },
       { label: "Catálogo completo", href: "/products" },
       { label: "Ser Distribuidores", href: "/distribuidores" },
