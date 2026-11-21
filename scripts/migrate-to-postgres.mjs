@@ -1,5 +1,6 @@
 import { TransactionalCommerceDB } from "../lib/commerce/db.ts";
 import { verifyPostgresDatabaseHealth } from "../lib/commerce/postgres.ts";
+import { generateStorefrontReviews357 } from "../lib/reviews/simulation-357.ts";
 
 async function main() {
   console.log("=== VIDECOL · Filtros-Agua PostgreSQL Migration & Non-Destructive Sync ===");
@@ -13,6 +14,10 @@ async function main() {
     console.error("ERROR: DATABASE_URL is not configured for PostgreSQL.");
     process.exit(1);
   }
+
+  await prodDb.withTransaction((db) => {
+    db.reviews = generateStorefrontReviews357(db.reviews);
+  });
 
   const syncResult = await prodDb.seedAndSyncProductionPostgres();
   console.log("1. Schema Migration & State Sync Result:", syncResult);

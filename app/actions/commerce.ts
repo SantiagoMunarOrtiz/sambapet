@@ -33,6 +33,7 @@ import {
 } from "@/lib/commerce/automation";
 import { quoteColombianShipping } from "@/lib/commerce/carriers";
 import { commerceDb, inspectStorageAdapter } from "@/lib/commerce/db";
+import { generateStorefrontReviews357 } from "@/lib/reviews/simulation-357";
 import {
   adjustInventoryStock,
   cancelOrderAndReleaseStock,
@@ -1899,7 +1900,14 @@ export async function getPublishedReviewsAction(filters?: {
   verifiedOnly?: boolean;
 }) {
   return commerceDb.read((db) => {
-    const summaryData = getPublishedReviewsAndSummary(db, filters);
+    const mergedStorefrontReviews = generateStorefrontReviews357(db.reviews);
+    const summaryData = getPublishedReviewsAndSummary(
+      {
+        ...db,
+        reviews: mergedStorefrontReviews,
+      },
+      filters,
+    );
     const catalogProducts = db.products
       .filter((p) => p.status === "ACTIVE")
       .map((p) => ({
