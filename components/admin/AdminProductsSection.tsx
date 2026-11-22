@@ -1481,11 +1481,11 @@ export function AdminProductsSection({
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                <div className="mt-5 flex flex-col-reverse items-stretch justify-end gap-2.5 border-t border-slate-200 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                   <button
                     type="button"
                     onClick={handleCloseForm}
-                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto"
                   >
                     Cancelar
                   </button>
@@ -1493,7 +1493,7 @@ export function AdminProductsSection({
                     type="button"
                     disabled={isPending}
                     onClick={() => handleSaveForm("DRAFT")}
-                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-center text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 sm:w-auto"
                   >
                     Guardar como Borrador
                   </button>
@@ -1501,7 +1501,7 @@ export function AdminProductsSection({
                     type="button"
                     disabled={isPending}
                     onClick={() => handleSaveForm(status)}
-                    className="rounded-xl bg-[#047857] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#065F46] disabled:opacity-50"
+                    className="w-full rounded-xl bg-[#047857] px-5 py-2.5 text-center text-xs font-bold text-white shadow-xs hover:bg-[#065F46] disabled:opacity-50 sm:w-auto"
                   >
                     {isPending
                       ? "Guardando..."
@@ -1758,13 +1758,13 @@ export function AdminProductsSection({
                       </div>
                     </div>
 
-                    {/* Acciones claras del producto */}
-                    <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+                    {/* Acciones claras del producto (Cuadrícula 2 columnas en celular, fila en tablet/escritorio) */}
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center lg:shrink-0">
                       {canWriteProducts && (
                         <button
                           type="button"
                           onClick={() => startEditProduct(prod)}
-                          className="rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+                          className="rounded-xl bg-[#047857] px-3.5 py-2 text-center text-xs font-bold text-white hover:bg-[#065F46]"
                         >
                           ✎ Editar producto
                         </button>
@@ -1775,7 +1775,7 @@ export function AdminProductsSection({
                           onClick={() =>
                             onOpenStockEntryForVariant(prod.variants[0]!.id)
                           }
-                          className="rounded-xl border border-emerald-700/35 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                          className="rounded-xl border border-emerald-700/35 bg-emerald-50 px-3.5 py-2 text-center text-xs font-bold text-emerald-900 hover:bg-emerald-100"
                         >
                           + Registrar entrada
                         </button>
@@ -1790,7 +1790,7 @@ export function AdminProductsSection({
                               status: prod.status === "ACTIVE" ? "DRAFT" : "ACTIVE",
                             })
                           }
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
                           {prod.status === "ACTIVE"
                             ? "Pasar a Borrador"
@@ -1800,7 +1800,7 @@ export function AdminProductsSection({
                       {prod.status === "ACTIVE" && (
                         <Link
                           href={`/products/${prod.handle}`}
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#047857] hover:bg-slate-50"
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-[#047857] hover:bg-slate-50"
                         >
                           Ver en tienda ↗
                         </Link>
@@ -1815,7 +1815,7 @@ export function AdminProductsSection({
                               status: "ARCHIVED",
                             })
                           }
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-slate-600 hover:bg-slate-100"
                         >
                           Archivar
                         </button>
@@ -1825,7 +1825,7 @@ export function AdminProductsSection({
                           type="button"
                           disabled={isPending}
                           onClick={() => onDeleteProduct(prod.id)}
-                          className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-700 hover:bg-red-100"
                         >
                           Eliminar
                         </button>

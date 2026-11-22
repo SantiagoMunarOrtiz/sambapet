@@ -842,39 +842,68 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
-      {/* Barra Superior Móvil (< 1024px) con Botón para Abrir el Cajón de Navegación */}
-      <div className="flex w-full items-center justify-between gap-2 border-b border-slate-200 bg-[#0F172A] px-4 py-3 text-white lg:hidden">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(true)}
-            aria-expanded={mobileNavOpen}
-            aria-controls="admin-mobile-drawer"
-            aria-label="Abrir menú de administración"
-            className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
-          >
-            ☰ Menú
-          </button>
-          <div className="min-w-0">
-            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#10B981]">
-              VIDECOL ADMIN
-            </p>
-            <p className="truncate text-xs font-bold text-white">
-              {SECTION_TITLES[section] ?? "Administración"}
-            </p>
+      {/* Barra Superior Móvil + Riel Deslizable de Pestañas (< 1024px) */}
+      <div className="sticky top-[var(--header-h)] z-30 border-b border-slate-800 bg-[#0F172A] text-white shadow-md lg:hidden">
+        <div className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-expanded={mobileNavOpen}
+              aria-controls="admin-mobile-drawer"
+              aria-label="Abrir menú de administración"
+              className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              ☰ Menú
+            </button>
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#10B981]">
+                VIDECOL ADMIN
+              </p>
+              <p className="truncate text-xs font-bold text-white">
+                {SECTION_TITLES[section] ?? "Administración"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {canWriteProducts && (
+              <button
+                type="button"
+                onClick={handleShortcutCreateProduct}
+                className="rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white"
+              >
+                + Producto
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {canWriteProducts && (
-            <button
-              type="button"
-              onClick={handleShortcutCreateProduct}
-              className="rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white"
-            >
-              + Producto
-            </button>
-          )}
+        {/* Riel horizontal de pestañas principales para cambiar con 1 toque en celular */}
+        <div
+          role="tablist"
+          aria-label="Secciones del panel administrativo"
+          className="no-scrollbar flex snap-x snap-mandatory items-center gap-1.5 overflow-x-auto border-t border-slate-800/90 bg-slate-900/90 px-3 py-2"
+        >
+          {allowedPrimaryNavItems.map((item) => {
+            const active = activePrimaryGroup === item.id;
+            return (
+              <button
+                key={`mob-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSection(item.id)}
+                className={`shrink-0 snap-start rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                  active
+                    ? "bg-[#047857] text-white shadow-2xs"
+                    : "bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1165,10 +1194,10 @@ export function EnterpriseAdminClient({
             </div>
           </div>
 
-          {/* Sub-pestañas contextuales cuando el usuario está dentro de Pedidos, Clientes o Configuración */}
+          {/* Sub-pestañas contextuales deslizables cuando el usuario está dentro de Pedidos, Clientes o Configuración */}
           {activePrimaryGroup === "orders" && (
-            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
-              <span className="px-2 text-xs font-bold text-slate-500">Sección Pedidos:</span>
+            <div className="no-scrollbar mb-5 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xs sm:mb-6 sm:p-3">
+              <span className="shrink-0 px-1.5 text-xs font-bold text-slate-500">Pedidos:</span>
               {[
                 { id: "orders" as const, label: `📋 Pedidos (${data.orders.length})` },
                 { id: "shipping" as const, label: `🚚 Envíos y guías (${data.shipments.length})` },
@@ -1178,7 +1207,7 @@ export function EnterpriseAdminClient({
                   key={sub.id}
                   type="button"
                   onClick={() => setSection(sub.id)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  className={`shrink-0 snap-start rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
                     section === sub.id
                       ? "bg-[#047857] text-white"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -1191,21 +1220,21 @@ export function EnterpriseAdminClient({
           )}
 
           {activePrimaryGroup === "customers" && (
-            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
-              <span className="px-2 text-xs font-bold text-slate-500">Sección Clientes:</span>
+            <div className="no-scrollbar mb-5 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xs sm:mb-6 sm:p-3">
+              <span className="shrink-0 px-1.5 text-xs font-bold text-slate-500">Clientes:</span>
               {[
                 { id: "customers" as const, label: `👥 Clientes (${data.customers.length})` },
                 { id: "reviews" as const, label: `★ Reseñas (${(data.reviews ?? []).length})` },
                 {
                   id: "abandoned_carts" as const,
-                  label: `🛒 Carritos por recuperar (${data.abandonedCarts.length})`,
+                  label: `🛒 Carritos (${data.abandonedCarts.length})`,
                 },
               ].map((sub) => (
                 <button
                   key={sub.id}
                   type="button"
                   onClick={() => setSection(sub.id)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  className={`shrink-0 snap-start rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
                     section === sub.id
                       ? "bg-[#047857] text-white"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -1218,15 +1247,15 @@ export function EnterpriseAdminClient({
           )}
 
           {activePrimaryGroup === "settings" && (
-            <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
-              <span className="px-2 text-xs font-bold text-slate-500">Configuración:</span>
+            <div className="no-scrollbar mb-5 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xs sm:mb-6 sm:p-3">
+              <span className="shrink-0 px-1.5 text-xs font-bold text-slate-500">Ajustes:</span>
               {[
-                { id: "settings" as const, label: "🔐 Equipo, permisos y actividad" },
-                { id: "payments" as const, label: "💳 Pagos Wompi y Contra Entrega" },
+                { id: "settings" as const, label: "🔐 Equipo y permisos" },
+                { id: "payments" as const, label: "💳 Pagos Wompi y COD" },
                 { id: "warehouses" as const, label: `🏢 Bodegas (${data.warehouses.length})` },
                 {
                   id: "purchasing" as const,
-                  label: `📦 Proveedores y compras (${data.suppliers.length})`,
+                  label: `📦 Proveedores (${data.suppliers.length})`,
                 },
                 { id: "discounts" as const, label: `🏷️ Descuentos (${data.discounts.length})` },
               ].map((sub) => (
@@ -1234,7 +1263,7 @@ export function EnterpriseAdminClient({
                   key={sub.id}
                   type="button"
                   onClick={() => setSection(sub.id)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  className={`shrink-0 snap-start rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
                     section === sub.id
                       ? "bg-[#047857] text-white"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -2016,8 +2045,77 @@ export function EnterpriseAdminClient({
                     </button>
                   </div>
 
-                  <div className="mt-4 overflow-x-auto">
-                    <table className="w-full text-left text-xs">
+                  {/* Vista en Tarjetas para Celular (< 768px) */}
+                  <div className="mt-4 space-y-2.5 md:hidden">
+                    {productInventoryOverview.map((item) => (
+                      <div
+                        key={`mob-ov-${item.product.id}`}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={
+                                item.product.images[0]?.url ||
+                                "/images/filtro-imagenes/producto-1.webp"
+                              }
+                              alt={item.product.title}
+                              className="size-11 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                            />
+                            <div className="min-w-0">
+                              <span className="font-mono text-[11px] font-bold text-[#047857]">
+                                {item.product.reference}
+                              </span>{" "}
+                              ·{" "}
+                              <span className="text-[11px] text-slate-500">
+                                {item.product.category}
+                              </span>
+                              <p className="line-clamp-2 font-semibold leading-snug text-slate-900">
+                                {item.product.title}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${item.statusInfo.badgeClass}`}
+                          >
+                            <span
+                              className={`size-1.5 rounded-full ${item.statusInfo.dotClass}`}
+                            />
+                            {item.statusInfo.label}
+                          </span>
+                        </div>
+                        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                          <div className="flex items-center gap-3 text-[11px]">
+                            <span>
+                              Exist.: <strong className="font-mono">{item.existencias}</strong>
+                            </span>
+                            <span>
+                              Res.: <strong className="font-mono text-blue-800">{item.reservadas}</strong>
+                            </span>
+                            <span className="rounded bg-[#ECFDF5] px-2 py-0.5 font-mono font-bold text-[#047857]">
+                              Disp: {item.disponibles} uds
+                            </span>
+                          </div>
+                          {canWriteInventory && item.product.variants[0] && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleShortcutRegisterEntry(item.product.variants[0]!.id)
+                              }
+                              className="shrink-0 rounded-lg bg-[#047857] px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              + Entrada
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Tabla para Tablet y Escritorio (>= 768px) */}
+                  <div className="mt-4 hidden overflow-x-auto md:block">
+                    <table className="min-w-[620px] w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500">
                           <th className="pb-2.5 font-bold">Producto</th>
@@ -3376,7 +3474,7 @@ export function EnterpriseAdminClient({
                   Registro de Eventos Webhook Wompi (Verificación de Firma Criptográfica e Idempotencia)
                 </h3>
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="min-w-[640px] w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
                         <th className="pb-2">Fecha</th>
@@ -3595,7 +3693,7 @@ export function EnterpriseAdminClient({
                   Listado de Carritos Persistidos y Estado de Recordatorios
                 </h3>
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="min-w-[640px] w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
                         <th className="pb-2">Cliente / Correo</th>
@@ -4538,7 +4636,7 @@ export function EnterpriseAdminClient({
               </div>
 
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="min-w-[680px] w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
                       <th className="pb-2.5">Cliente</th>
@@ -5337,7 +5435,7 @@ export function EnterpriseAdminClient({
                   Rendimiento por SKU y Clasificación ABC de Inventario
                 </h3>
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="min-w-[640px] w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
                         <th className="pb-2">Clase ABC</th>
@@ -5582,7 +5680,7 @@ export function EnterpriseAdminClient({
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                       />
                     </div>
-                    <div className="sm:col-span-4">
+                    <div className="sm:col-span-2 lg:col-span-4">
                       <label className="block text-[11px] font-semibold text-slate-600">
                         Texto de la Reseña *
                       </label>
@@ -5642,25 +5740,32 @@ export function EnterpriseAdminClient({
                           }
                         })
                       }
-                      className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065f46]"
+                      className="w-full rounded-lg bg-[#047857] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#065f46] sm:w-auto"
                     >
                       + Importar y Publicar Reseña
                     </button>
                   </div>
                 </div>
 
-                {/* Tabla de Moderación de Reseñas */}
+                {/* Tabla de Moderación de Reseñas (Paginada a las 25 más recientes para fluidez en móvil) */}
                 <div className="mt-6">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Reseñas Registradas ({(data.reviews ?? []).length})
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Reseñas Registradas ({(data.reviews ?? []).length} en total)
+                    </h4>
+                    {(data.reviews ?? []).length > 25 && (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        Mostrando las 25 más recientes
+                      </span>
+                    )}
+                  </div>
                   {(data.reviews ?? []).length === 0 ? (
                     <div className="mt-3 rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
                       No hay reseñas registradas aún. Las reseñas enviadas por clientes reales o importadas arriba aparecerán aquí para moderación.
                     </div>
                   ) : (
                     <div className="mt-3 space-y-3">
-                      {(data.reviews ?? []).map((rev) => (
+                      {(data.reviews ?? []).slice(0, 25).map((rev) => (
                         <div
                           key={rev.id}
                           className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-xs"
@@ -5993,7 +6098,7 @@ export function EnterpriseAdminClient({
                 </div>
 
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="min-w-[620px] w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500">
                         <th className="pb-2">Nombre</th>
