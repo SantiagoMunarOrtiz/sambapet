@@ -766,21 +766,28 @@ export function AdminProductsSection({
                 </div>
               </section>
 
-              {/* SECCIÓN 3: IMÁGENES */}
+              {/* SECCIÓN 3: IMÁGENES (Soporta 5 o más fotos por producto) */}
               <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5">
-                <h5 className="text-sm font-bold text-slate-900">
-                  3. Imágenes del producto
-                </h5>
-                <p className="text-xs text-slate-500">
-                  Sube una foto desde tu computador o pega un enlace. La primera imagen será la portada del producto.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h5 className="text-sm font-bold text-slate-900">
+                      3. Galería de Imágenes del Producto ({images.length} fotos configuradas)
+                    </h5>
+                    <p className="text-xs text-slate-500">
+                      Puedes subir 5 o más fotos a la vez desde tu computador o pegar enlaces. La primera imagen (#1) es la portada y las demás aparecen en el carrusel interactivo.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]">
+                    Carrusel de {images.length} {images.length === 1 ? "vista" : "vistas"}
+                  </span>
+                </div>
 
                 <div className="mt-3 flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={newImageUrl}
                     onChange={(e) => setNewImageUrl(e.target.value)}
-                    placeholder="Pegar ruta /images/products/... o enlace https://..."
+                    placeholder="Pegar ruta /images/filtro-imagenes/producto-1.webp o https://..."
                     className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
                   <button
@@ -796,25 +803,64 @@ export function AdminProductsSection({
                     + Agregar enlace
                   </button>
                   <label className="cursor-pointer rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#065F46]">
-                    📷 Subir imagen desde equipo
+                    📷 Subir 1 o varias fotos (5+)
                     <input
                       type="file"
                       accept="image/*"
+                      multiple
                       className="sr-only"
                       onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === "string") {
-                            setImages((prev) => [reader.result as string, ...prev]);
-                            setIsDirty(true);
-                          }
-                        };
-                        reader.readAsDataURL(file);
+                        const fileList = e.target.files ? Array.from(e.target.files) : [];
+                        if (fileList.length === 0) return;
+                        fileList.forEach((file) => {
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              setImages((prev) => [...prev, reader.result as string]);
+                              setIsDirty(true);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        });
                       }}
                     />
                   </label>
+                </div>
+
+                {/* Accesos rápidos a las galerías oficiales cargadas en el proyecto */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="font-semibold text-slate-600">Cargar galería rápida:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImages([
+                        "/images/filtro-imagenes/producto-1.webp",
+                        "/images/filtro-imagenes/producto-2.webp",
+                        "/images/filtro-imagenes/producto-3.webp",
+                        "/images/filtro-imagenes/producto-4.webp",
+                        "/images/filtro-imagenes/producto-5.webp",
+                      ]);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1 font-semibold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    💧 5 Fotos Purificador Grifo (producto-1 a 5)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImages([
+                        "/images/cartucho-filtro/cartucho.webp",
+                        "/images/cartucho-filtro/cartucho-2.webp",
+                        "/images/cartucho-filtro/cartucho-3.webp",
+                        "/images/cartucho-filtro/cartucho-4.webp",
+                      ]);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1 font-semibold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    🔄 4 Fotos Cartucho Aragon (cartucho 1 a 4)
+                  </button>
                 </div>
 
                 <ul className="mt-3 space-y-1.5">
@@ -931,42 +977,65 @@ export function AdminProductsSection({
                 </div>
               </section>
 
-              {/* SECCIÓN 4: PRECIO */}
-              <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5">
-                <h5 className="text-sm font-bold text-slate-900">
-                  4. Precio en pesos colombianos (COP)
-                </h5>
-                <p className="text-xs text-slate-500">
-                  Define el precio de venta al público y tu costo de compra para calcular automáticamente tu margen de ganancia.
-                </p>
+              {/* SECCIÓN 4: PRECIO Y OFERTA (ANTES Y DESPUÉS) */}
+              <section className="rounded-2xl border border-emerald-700/25 bg-[#ECFDF5]/40 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h5 className="text-sm font-bold text-slate-900">
+                      4. Precio y Oferta (Antes y Después) en COP
+                    </h5>
+                    <p className="text-xs text-slate-600">
+                      Configura el <strong>Precio Antes (tachado)</strong> y el <strong>Precio en Oferta (Después / Ahora)</strong> para mostrar el descuento automático en la tienda.
+                    </p>
+                  </div>
+                  {compareAtPrice > sellingPrice && sellingPrice > 0 && (
+                    <span className="rounded-full bg-[#047857] px-3 py-1 text-xs font-extrabold text-white shadow-2xs">
+                      🔥 Oferta activa: -
+                      {Math.round(((compareAtPrice - sellingPrice) / compareAtPrice) * 100)}% OFF
+                    </span>
+                  )}
+                </div>
+
+                {/* Botones rápidos de porcentaje de oferta */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Aplicar oferta rápida:
+                  </span>
+                  {[10, 15, 20, 25, 30].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        if (sellingPrice <= 0) return;
+                        const computedBefore =
+                          Math.round(sellingPrice / (1 - pct / 100) / 100) * 100;
+                        setCompareAtPrice(computedBefore);
+                        setIsDirty(true);
+                      }}
+                      className="rounded-lg border border-[#047857]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#047857] transition-colors hover:bg-[#047857] hover:text-white"
+                    >
+                      Oferta -{pct}%
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareAtPrice(0);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Sin oferta
+                  </button>
+                </div>
 
                 <div className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
                   <div>
                     <label
-                      htmlFor="prod-form-price"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Precio de venta al cliente (COP) *
-                    </label>
-                    <input
-                      id="prod-form-price"
-                      type="number"
-                      min={100}
-                      value={sellingPrice}
-                      onChange={(e) => {
-                        setSellingPrice(Number(e.target.value));
-                        setIsDirty(true);
-                      }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-bold text-slate-900 focus:border-[#047857] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label
                       htmlFor="prod-form-compare"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-bold text-slate-700"
                     >
-                      Precio anterior tachado (Opcional)
+                      1. Precio ANTES (Tachado en COP)
                     </label>
                     <input
                       id="prod-form-compare"
@@ -977,8 +1046,35 @@ export function AdminProductsSection({
                         setCompareAtPrice(Number(e.target.value));
                         setIsDirty(true);
                       }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      placeholder="Ej. 229000"
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-700 focus:border-[#047857] focus:outline-none"
                     />
+                    <span className="mt-0.5 block text-[10px] text-slate-500">
+                      Se muestra tachado (Antes: {compareAtPrice > 0 ? cop(compareAtPrice) : "$0"})
+                    </span>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prod-form-price"
+                      className="block text-xs font-bold text-[#047857]"
+                    >
+                      2. Precio AHORA / En Oferta (COP) *
+                    </label>
+                    <input
+                      id="prod-form-price"
+                      type="number"
+                      min={100}
+                      value={sellingPrice}
+                      onChange={(e) => {
+                        setSellingPrice(Number(e.target.value));
+                        setIsDirty(true);
+                      }}
+                      className="mt-1 w-full rounded-xl border-2 border-[#047857] bg-white px-3.5 py-2 font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
+                    />
+                    <span className="mt-0.5 block text-[10px] font-semibold text-[#047857]">
+                      Precio final que paga el cliente: {cop(sellingPrice)}
+                    </span>
                   </div>
 
                   <div>
@@ -986,7 +1082,7 @@ export function AdminProductsSection({
                       htmlFor="prod-form-cost"
                       className="block text-xs font-semibold text-slate-700"
                     >
-                      Costo unitario de compra (COP)
+                      3. Tu Costo Interno de Compra (COP)
                     </label>
                     <input
                       id="prod-form-cost"
@@ -999,19 +1095,46 @@ export function AdminProductsSection({
                       }}
                       className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
+                    <span className="mt-0.5 block text-[10px] text-slate-500">
+                      Solo visible en administración (para margen)
+                    </span>
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs">
-                  <span className="text-slate-600">
-                    Ganancia bruta estimada por unidad:{" "}
-                    <strong className="font-mono text-slate-900">
-                      {cop(estimatedProfit)}
-                    </strong>
-                  </span>
-                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono font-bold text-[#047857]">
-                    Margen: {estimatedMarginPercent}%
-                  </span>
+                {/* Vista previa en vivo del bloque de Oferta Antes / Después */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-white p-3.5 text-xs shadow-2xs">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                      Vista Previa de Oferta en Tienda
+                    </span>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                      {compareAtPrice > sellingPrice && (
+                        <span className="font-mono text-xs text-slate-400 line-through">
+                          Antes: {cop(compareAtPrice)}
+                        </span>
+                      )}
+                      <strong className="font-mono text-base font-extrabold text-slate-900">
+                        Ahora: {cop(sellingPrice)}
+                      </strong>
+                      {compareAtPrice > sellingPrice && (
+                        <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#047857]">
+                          Ahorra {cop(compareAtPrice - sellingPrice)} (-
+                          {Math.round(((compareAtPrice - sellingPrice) / compareAtPrice) * 100)}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-slate-600">
+                      Ganancia neta:{" "}
+                      <strong className="font-mono text-slate-900">
+                        {cop(estimatedProfit)}
+                      </strong>
+                    </span>
+                    <span className="inline-block rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono font-bold text-[#047857]">
+                      Margen: {estimatedMarginPercent}%
+                    </span>
+                  </div>
                 </div>
               </section>
 
@@ -1725,13 +1848,36 @@ export function AdminProductsSection({
                             </p>
                           </div>
                           <div className="text-right">
-                            <span className="block font-mono text-sm font-bold text-slate-900">
-                              {cop(v.sellingPrice)}
-                            </span>
-                            {v.compareAtPrice && (
-                              <span className="font-mono text-[11px] text-slate-400 line-through">
-                                {cop(v.compareAtPrice)}
+                            {v.compareAtPrice && v.compareAtPrice > v.sellingPrice && (
+                              <span className="mb-0.5 inline-block rounded-full bg-[#047857] px-2 py-0.2 font-mono text-[10px] font-extrabold text-white">
+                                🔥 -{Math.round(((v.compareAtPrice - v.sellingPrice) / v.compareAtPrice) * 100)}%
                               </span>
+                            )}
+                            {v.compareAtPrice && v.compareAtPrice > v.sellingPrice && (
+                              <span className="block font-mono text-[11px] text-slate-400 line-through">
+                                Antes: {cop(v.compareAtPrice)}
+                              </span>
+                            )}
+                            <span className="block font-mono text-sm font-extrabold text-slate-900">
+                              Ahora: {cop(v.sellingPrice)}
+                            </span>
+                            {canWriteProducts && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  startEditProduct(prod);
+                                  setSelectedVariantId(v.id);
+                                  setSku(v.sku);
+                                  setPresentationTitle(v.title);
+                                  setStockUnitLabel(v.stockUnitLabel ?? "unidad");
+                                  setSellingPrice(v.sellingPrice);
+                                  setCompareAtPrice(v.compareAtPrice ?? 0);
+                                  setPurchaseCost(v.purchaseCost);
+                                }}
+                                className="mt-1 inline-block text-[11px] font-bold text-[#047857] hover:underline"
+                              >
+                                ✏️ Editar oferta / precio
+                              </button>
                             )}
                           </div>
                         </div>

@@ -120,12 +120,20 @@ export const DEV_PRODUCTS: Product[] = [
       "Núcleo microporoso patentado de intercambio iónico + bloque de carbón activado de cáscara de coco e iones de plata bacteriostáticos. Estructura laberíntica con efecto Anti-Descarga y Auto-Indicación de cambio (reduce el caudal automáticamente al cumplir 3.000 litros, equivalente a 150 botellones de 20L).",
     images: [
       img(
-        "/images/products/aragon-cartridge-1.webp",
-        "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa VIDECOL",
+        "/images/cartucho-filtro/cartucho.webp",
+        "Cartucho original Geyser Aragon con su empaque oficial para purificador de grifo VIDECOL Geyser Euro",
       ),
       img(
-        "/images/products/aragon-cartridge-2.webp",
-        "Núcleo purificador Aragon con anillos O-ring de sellado hermético y carcasa de acero cromado",
+        "/images/cartucho-filtro/cartucho-2.webp",
+        "Núcleo purificador microporoso Geyser Aragon 5 Etapas junto a vaso de agua cristalina",
+      ),
+      img(
+        "/images/cartucho-filtro/cartucho-3.webp",
+        "Guía paso a paso (1 a 4) para reemplazar el cartucho Aragon en el purificador de grifo VIDECOL sin herramientas",
+      ),
+      img(
+        "/images/cartucho-filtro/cartucho-4.webp",
+        "Cilindro microporoso de polímero Aragon con intercambio iónico y plata activa (3.000 L)",
       ),
     ],
     sizes: [

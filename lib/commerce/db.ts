@@ -209,6 +209,26 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
           }
         }
       }
+      if (existingProd.id === "prod-car-001") {
+        existingProd.images = seedProd.images;
+        for (const v of existingProd.variants) {
+          if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
+            v.imageUrl = "/images/cartucho-filtro/cartucho-2.webp";
+          } else {
+            v.imageUrl = "/images/cartucho-filtro/cartucho.webp";
+          }
+        }
+      }
+      // Ensure every variant has a professional compareAtPrice ("Antes") offer if not already set
+      for (const v of existingProd.variants) {
+        const seedVar = seedProd.variants.find((sv) => sv.id === v.id || sv.sku === v.sku);
+        if (!v.compareAtPrice || v.compareAtPrice <= v.sellingPrice) {
+          v.compareAtPrice =
+            seedVar?.compareAtPrice && seedVar.compareAtPrice > v.sellingPrice
+              ? seedVar.compareAtPrice
+              : Math.round((v.sellingPrice * 1.18) / 100) * 100;
+        }
+      }
       if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {
         existingProd.mercadoLibreUrl = seedProd.mercadoLibreUrl;
         existingProd.mercadoLibreEnabled = seedProd.mercadoLibreEnabled ?? true;

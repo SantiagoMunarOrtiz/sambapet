@@ -386,29 +386,54 @@ export function ProductCard({
           </div>
         </div>
 
-        {/* 3. Footer Anclado al Fondo (mt-auto): Precio COP + Envío + Botones 50/50 */}
+        {/* 3. Footer Anclado al Fondo (mt-auto): Oferta Antes/Después en COP + Envío + Botones 50/50 */}
         <div className="mt-auto border-t border-line pt-3.5">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-end justify-between gap-2">
             <div className="min-w-0">
-              <span className="text-[11px] font-medium text-mute">Precio COP</span>
-              {activeVariant?.unitsPerPack && activeVariant.unitsPerPack > 1 && (
-                <span className="ml-1.5 inline-block rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-bold text-[#047857]">
-                  Pack x{activeVariant.unitsPerPack}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                  {hasValidDiscount ? "🔥 Oferta Hoy" : "Precio Oficial"}
                 </span>
+                {hasValidDiscount && discountPercent > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                    -{discountPercent}%
+                  </span>
+                )}
+                {activeVariant?.unitsPerPack && activeVariant.unitsPerPack > 1 && (
+                  <span className="inline-block rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-bold text-[#047857]">
+                    Pack x{activeVariant.unitsPerPack}
+                  </span>
+                )}
+              </div>
+              {hasValidDiscount && activeVariant?.compareAtPrice ? (
+                <p className="mt-0.5 text-[11px] text-mute">
+                  Antes:{" "}
+                  <span className="font-mono font-semibold line-through tabular-nums">
+                    {formatMoney(activeVariant.compareAtPrice)}
+                  </span>
+                </p>
+              ) : (
+                <p className="mt-0.5 text-[11px] text-mute">IVA incluido · Colombia</p>
               )}
             </div>
             <div className="shrink-0 text-right">
-              {hasValidDiscount && activeVariant?.compareAtPrice && (
-                <span className="mr-2 text-xs text-mute line-through tabular-nums">
-                  {formatMoney(activeVariant.compareAtPrice)}
-                </span>
-              )}
               <span
                 data-testid="product-card-price"
-                className="font-[family-name:var(--font-display)] text-lg font-bold tabular-nums text-ink"
+                className="block font-[family-name:var(--font-display)] text-lg font-extrabold tabular-nums text-ink sm:text-xl"
               >
                 {formatMoney(activeVariant?.price ?? product.priceRange.minVariantPrice)}
               </span>
+              {hasValidDiscount && compareAtPriceNum > currentPriceNum && (
+                <span className="block text-[10px] font-bold text-[#047857]">
+                  Ahorras{" "}
+                  {formatMoney({
+                    amount: String(compareAtPriceNum - currentPriceNum),
+                    currencyCode:
+                      activeVariant?.price.currencyCode ??
+                      product.priceRange.minVariantPrice.currencyCode,
+                  })}
+                </span>
+              )}
             </div>
           </div>
 

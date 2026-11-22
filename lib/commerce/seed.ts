@@ -667,14 +667,26 @@ export function createInitialSeedState(): CommerceDatabaseState {
       collections: ["replacement-cartridges", "family-packs"],
       images: [
         {
-          url: "/images/products/aragon-cartridge-1.webp",
-          altText: "Despiece 3D mostrando el cartucho microporoso Aragon 5 Etapas en el interior de la carcasa VIDECOL",
+          url: "/images/cartucho-filtro/cartucho.webp",
+          altText: "Cartucho original Geyser Aragon con su empaque oficial para purificador de grifo VIDECOL Geyser Euro",
           width: 860,
           height: 1075,
         },
         {
-          url: "/images/products/aragon-cartridge-2.webp",
-          altText: "Núcleo purificador Aragon con anillos O-ring de sellado hermético y carcasa de acero cromado",
+          url: "/images/cartucho-filtro/cartucho-2.webp",
+          altText: "Núcleo purificador microporoso Geyser Aragon 5 Etapas junto a vaso de agua cristalina",
+          width: 860,
+          height: 1075,
+        },
+        {
+          url: "/images/cartucho-filtro/cartucho-3.webp",
+          altText: "Guía paso a paso (1 a 4) para reemplazar el cartucho Aragon en el purificador de grifo VIDECOL sin herramientas",
+          width: 860,
+          height: 1075,
+        },
+        {
+          url: "/images/cartucho-filtro/cartucho-4.webp",
+          altText: "Cilindro microporoso de polímero Aragon con intercambio iónico y plata activa (3.000 L)",
           width: 860,
           height: 1075,
         },
@@ -705,7 +717,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           dimensionsCm: { length: 8, width: 8, height: 13 },
           requiresShipping: true,
           availableForSale: true,
-          imageUrl: "/images/products/aragon-cartridge-1.webp",
+          imageUrl: "/images/cartucho-filtro/cartucho.webp",
         },
         {
           id: "var-car-001-anu",
@@ -725,7 +737,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           dimensionsCm: { length: 24, width: 9, height: 14 },
           requiresShipping: true,
           availableForSale: true,
-          imageUrl: "/images/products/aragon-cartridge-2.webp",
+          imageUrl: "/images/cartucho-filtro/cartucho-2.webp",
         },
       ],
       bundleComponents: [

@@ -319,14 +319,31 @@ export function ProductDetailInteractive({
 
           {/* Formulario de Compra Sincronizado */}
           <form onSubmit={handleAddToCart} className="mt-5 space-y-5 border-t border-line pt-5">
-            {/* Bloque de Precio y Ahorro */}
-            <div className="rounded-2xl border border-emerald-950/10 bg-white p-4 shadow-2xs">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
+            {/* Bloque Profesional de Oferta (Antes y Después) y Ahorro */}
+            <div className="rounded-2xl border border-[#047857]/25 bg-white p-4 shadow-2xs">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div>
-                  <span className="block text-[11px] font-bold uppercase tracking-wider text-mute">
-                    Precio Oficial (IVA incluido)
-                  </span>
-                  <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
+                      {hasSavings ? "🔥 Precio en Oferta Oficial (IVA incluido)" : "Precio Oficial (IVA incluido)"}
+                    </span>
+                    {hasSavings && (
+                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                        -{savingsPercent}% OFF
+                      </span>
+                    )}
+                  </div>
+
+                  {hasSavings && selectedVariant?.compareAtPrice && (
+                    <p className="mt-1.5 text-xs font-medium text-mute">
+                      Precio Antes:{" "}
+                      <span className="font-mono font-semibold text-mute line-through tabular-nums">
+                        {formatMoney(selectedVariant.compareAtPrice)}
+                      </span>
+                    </p>
+                  )}
+
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
                     <p
                       data-testid="pdp-active-price"
                       className="display-m tabular-nums text-ink"
@@ -335,24 +352,24 @@ export function ProductDetailInteractive({
                         selectedVariant?.price ?? product.priceRange.minVariantPrice,
                       )}
                     </p>
-                    {hasSavings && selectedVariant?.compareAtPrice && (
-                      <p className="text-sm text-mute line-through tabular-nums">
-                        {formatMoney(selectedVariant.compareAtPrice)}
-                      </p>
-                    )}
                   </div>
                 </div>
 
                 {hasSavings && (
-                  <span className="rounded-full bg-[#047857] px-3 py-1 text-xs font-extrabold text-white">
-                    Ahorras {formatMoney({ amount: String(savingsCop), currencyCode })} (-
-                    {savingsPercent}%)
-                  </span>
+                  <div className="rounded-xl border border-[#047857]/25 bg-[#ECFDF5] px-3 py-2 text-right">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                      Tu ahorro directo
+                    </span>
+                    <span className="font-mono text-xs font-extrabold text-[#047857] sm:text-sm">
+                      {formatMoney({ amount: String(savingsCop), currencyCode })} (-
+                      {savingsPercent}%)
+                    </span>
+                  </div>
                 )}
               </div>
 
               {selectedVariant?.unitsPerPack && selectedVariant.unitsPerPack > 1 && (
-                <p className="mt-2 rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-semibold text-[#047857]">
+                <p className="mt-2.5 rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-semibold text-[#047857]">
                   📦 Presentación por paca/kit: equivale a {selectedVariant.unitsPerPack}{" "}
                   unidades base de inventario.
                 </p>
