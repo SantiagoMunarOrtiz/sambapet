@@ -43,12 +43,24 @@ function normalizeProduct(raw: RawProduct): Product {
 
 /* ---------------- Catalog reads (backed by Quavite Enterprise Commerce DB) ---------------- */
 
+const isDiscontinuedTitaniumProduct = (p: {
+  id?: string;
+  reference?: string;
+  handle?: string;
+  title?: string;
+}) =>
+  p.id === "prod-fil-002" ||
+  p.reference === "FIL-002" ||
+  (p.handle ?? "").toLowerCase().includes("titanium") ||
+  (p.handle ?? "").toLowerCase().includes("titanio") ||
+  (p.title ?? "").toLowerCase().includes("titanio");
+
 export async function getProducts(opts: { first?: number; query?: string } = {}): Promise<Product[]> {
   const first = opts.first ?? 24;
   if (!isShopifyConfigured) {
     return commerceDb.read((db) => {
       const activeProducts = db.products
-        .filter((p) => p.status === "ACTIVE")
+        .filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p))
         .map((p) => mapEnterpriseProductToStorefrontProduct(db, p));
       const q = opts.query?.toLowerCase().trim();
       const filtered = q
@@ -113,6 +125,7 @@ export async function getCollectionWithProducts(
         .filter(
           (p) =>
             p.status === "ACTIVE" &&
+            !isDiscontinuedTitaniumProduct(p) &&
             (p.collections.includes(handle) || p.category === collection.title),
         )
         .map((p) => mapEnterpriseProductToStorefrontProduct(db, p)),

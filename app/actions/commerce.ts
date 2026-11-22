@@ -221,10 +221,21 @@ function buildAdminDashboardSnapshotForSession(session: AdminSession) {
     analytics: computeEnterpriseAnalytics(db),
     warehouses: db.warehouses,
     suppliers: canReadPurchasing ? db.suppliers : [],
-    products: db.products,
-    inventoryLevels: whScope
+    products: db.products.filter(
+      (p) =>
+        p.id !== "prod-fil-002" &&
+        p.reference !== "FIL-002" &&
+        !p.title.toLowerCase().includes("titanio"),
+    ),
+    inventoryLevels: (whScope
       ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)
-      : db.inventoryLevels,
+      : db.inventoryLevels
+    ).filter(
+      (l) =>
+        l.productId !== "prod-fil-002" &&
+        !l.sku.includes("FIL-002") &&
+        !l.sku.includes("KIT-002"),
+    ),
     inventoryMovements: (whScope
       ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
       : db.inventoryMovements

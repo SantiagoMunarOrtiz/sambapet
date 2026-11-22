@@ -313,6 +313,13 @@ export function AdminProductsSection({
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      if (
+        p.id === "prod-fil-002" ||
+        p.reference === "FIL-002" ||
+        p.title.toLowerCase().includes("titanio")
+      ) {
+        return false;
+      }
       const pLine = p.businessLine ?? "WATER_FILTERS";
       if (lineFilter !== "ALL" && pLine !== lineFilter) return false;
       if (categoryFilter !== "ALL" && p.category !== categoryFilter) return false;

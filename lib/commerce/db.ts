@@ -152,12 +152,29 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       };
     }
   }
-  // Remove discontinued prod-fil-002 (Edición Titanio Mate) from products and inventoryLevels
-  parsed.products = (parsed.products ?? []).filter(
-    (p) => p.id !== "prod-fil-002" && p.handle !== "quavite-titanium-matte",
-  );
+  // Remove discontinued prod-fil-002 (Edición Titanio Mate / FIL-002-TIT) from products and inventoryLevels
+  const isTitaniumFilter = (p: {
+    id?: string;
+    reference?: string;
+    handle?: string;
+    title?: string;
+    variants?: Array<{ sku?: string }>;
+  }) =>
+    p.id === "prod-fil-002" ||
+    p.reference === "FIL-002" ||
+    (p.handle ?? "").toLowerCase().includes("titanium") ||
+    (p.handle ?? "").toLowerCase().includes("titanio") ||
+    (p.title ?? "").toLowerCase().includes("titanio") ||
+    (p.variants ?? []).some((v) => (v.sku ?? "").includes("FIL-002") || (v.sku ?? "").includes("KIT-002"));
+
+  parsed.products = (parsed.products ?? []).filter((p) => !isTitaniumFilter(p));
   parsed.inventoryLevels = (parsed.inventoryLevels ?? []).filter(
-    (l) => l.productId !== "prod-fil-002" && l.variantId !== "var-fil-002-tit" && l.variantId !== "var-fil-002-pck",
+    (l) =>
+      l.productId !== "prod-fil-002" &&
+      l.variantId !== "var-fil-002-tit" &&
+      l.variantId !== "var-fil-002-pck" &&
+      !(l.sku ?? "").includes("FIL-002") &&
+      !(l.sku ?? "").includes("KIT-002"),
   );
 
   for (const seedProd of seedRef.products) {
@@ -519,6 +536,16 @@ export class TransactionalCommerceDB {
         !forceDiskReload &&
         Date.now() - this.lastPgSyncAtMs < 2000;
       if (cacheFresh && this.state) {
+        if (
+          this.state.products.some(
+            (p) =>
+              p.id === "prod-fil-002" ||
+              p.reference === "FIL-002" ||
+              p.title.toLowerCase().includes("titanio"),
+          )
+        ) {
+          this.state = normalizeHydratedState(this.state);
+        }
         return this.state;
       }
 
@@ -547,6 +574,17 @@ export class TransactionalCommerceDB {
         // Ignore stat error
       }
       if (!diskChanged) {
+        if (
+          this.state.products.some(
+            (p) =>
+              p.id === "prod-fil-002" ||
+              p.reference === "FIL-002" ||
+              p.title.toLowerCase().includes("titanio"),
+          )
+        ) {
+          this.state = normalizeHydratedState(this.state);
+          this.persist(this.state);
+        }
         if (!this.historicalReviewsSynced) {
           this.historicalReviewsSynced = true;
           if (!Array.isArray(this.state.reviews) || this.state.reviews.length === 0) {

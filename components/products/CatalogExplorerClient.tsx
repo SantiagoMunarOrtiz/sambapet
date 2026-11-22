@@ -251,9 +251,9 @@ export function CatalogExplorerClient({
           </div>
         </div>
 
-        {/* Barra de Búsqueda, Rango de Precio, Stock y Ordenamiento */}
+        {/* Barra de Búsqueda, Stock y Ordenamiento (Sin selector de rangos de precio) */}
         <div className="mt-4 grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative sm:col-span-2 lg:col-span-5">
+          <div className="relative sm:col-span-2 lg:col-span-7">
             <label htmlFor="catalog-search-input" className="sr-only">
               Buscar por nombre, SKU o categoría
             </label>
@@ -270,23 +270,6 @@ export function CatalogExplorerClient({
             </span>
           </div>
 
-          <div className="lg:col-span-3">
-            <label htmlFor="catalog-price-select" className="sr-only">
-              Filtrar por precio en COP
-            </label>
-            <select
-              id="catalog-price-select"
-              value={priceBand}
-              onChange={(e) => setPriceBand(e.target.value as PriceBand)}
-              className="h-10 w-full rounded-xl border border-emerald-950/15 bg-white px-3 text-xs font-semibold text-ink focus:border-[#047857] focus:outline-none"
-            >
-              <option value="ALL">Precio: Todos los rangos (COP)</option>
-              <option value="UNDER_100K">Hasta $100.000 COP</option>
-              <option value="100K_TO_220K">$100.000 – $220.000 COP</option>
-              <option value="OVER_220K">Más de $220.000 COP</option>
-            </select>
-          </div>
-
           <div className="lg:col-span-2">
             <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-3 text-xs font-semibold text-ink">
               <input
@@ -299,7 +282,7 @@ export function CatalogExplorerClient({
             </label>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-3">
             <label htmlFor="catalog-sort-select" className="sr-only">
               Ordenar productos
             </label>
