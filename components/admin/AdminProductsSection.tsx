@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BUSINESS_LINE_LABELS,
   type BusinessLine,
@@ -62,6 +62,8 @@ export function AdminProductsSection({
   isPending,
   openFormRequested,
   onClearOpenFormRequest,
+  editProductRequestedId,
+  onClearEditProductRequest,
   onCreateProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -76,6 +78,8 @@ export function AdminProductsSection({
   isPending: boolean;
   openFormRequested?: boolean;
   onClearOpenFormRequest?: () => void;
+  editProductRequestedId?: string | null;
+  onClearEditProductRequest?: () => void;
   onCreateProduct: (input: {
     prefix: "FIL" | "CAR" | "KIT" | "ECO";
     businessLine: BusinessLine;
@@ -278,6 +282,18 @@ export function AdminProductsSection({
     setMercadoLibreUrl(prod.mercadoLibreUrl ?? "");
     setMercadoLibreEnabled(prod.mercadoLibreEnabled !== false);
   };
+
+  useEffect(() => {
+    if (!editProductRequestedId) return;
+    const target = products.find((p) => p.id === editProductRequestedId);
+    if (target) {
+      const id = window.requestAnimationFrame(() => {
+        startEditProduct(target);
+        onClearEditProductRequest?.();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [editProductRequestedId, products, onClearEditProductRequest]);
 
   const handleCloseForm = () => {
     if (

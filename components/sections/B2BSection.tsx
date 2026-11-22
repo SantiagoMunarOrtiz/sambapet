@@ -449,17 +449,29 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                         htmlFor="dist-phone"
                         className="block text-xs font-semibold uppercase tracking-wider text-mute"
                       >
-                        Teléfono / WhatsApp de Contacto *
+                        Teléfono / WhatsApp (🇨🇴 Colombia) *
                       </label>
-                      <input
-                        id="dist-phone"
-                        type="tel"
-                        autoComplete="tel"
-                        value={values.phone ?? ""}
-                        onChange={(e) => updateField("phone", e.target.value)}
-                        placeholder="Ej. +57 300 123 4567"
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      />
+                      <div className="mt-1.5 flex h-12 items-center overflow-hidden rounded-xl border border-line bg-bone/40 focus-within:border-[#047857] focus-within:bg-white">
+                        <span className="flex h-full shrink-0 items-center gap-1 border-r border-line bg-emerald-50/80 px-3 font-mono text-xs font-bold text-[#047857]">
+                          <span>🇨🇴</span>
+                          <span>+57</span>
+                        </span>
+                        <input
+                          id="dist-phone"
+                          type="tel"
+                          required
+                          autoComplete="tel"
+                          value={values.phone ?? ""}
+                          onChange={(e) => updateField("phone", e.target.value)}
+                          placeholder="300 123 4567"
+                          className="h-full w-full bg-transparent px-3.5 text-base text-ink focus:outline-none sm:text-sm"
+                        />
+                      </div>
+                      {result?.fieldErrors?.phone && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {result.fieldErrors.phone}
+                        </p>
+                      )}
                     </div>
 
                     <div className="sm:col-span-2">

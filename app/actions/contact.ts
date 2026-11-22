@@ -55,7 +55,11 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
   if (clean.name.length < 2) fieldErrors.name = "Por favor ingresa tu nombre completo.";
   if (clean.company.length < 2) fieldErrors.company = "Por favor ingresa el nombre de tu empresa o negocio.";
   if (!EMAIL_RE.test(clean.email)) fieldErrors.email = "Por favor ingresa un correo electrónico válido.";
-  if (clean.country.length < 2) fieldErrors.country = "Por favor indica tu ciudad o departamento.";
+  const phoneDigits = (clean.phone ?? "").replace(/\D/g, "");
+  if (phoneDigits.length < 7) {
+    fieldErrors.phone = "Por favor ingresa tu número de teléfono o WhatsApp de contacto (ej. 300 123 4567).";
+  }
+  if (clean.country.length < 2) fieldErrors.country = "Por favor indica tu ciudad o departamento en Colombia.";
   if (!clean.productType) fieldErrors.productType = "Por favor selecciona el tipo de producto.";
   if (!clean.volume) fieldErrors.volume = "Por favor selecciona el volumen aproximado.";
   if (clean.message.length < 10) {
@@ -72,7 +76,13 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
 
   const inquiryId = `B2B-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const nowIso = new Date().toISOString();
-  const effectivePhone = clean.phone || clean.country;
+  const formattedColombianPhone =
+    phoneDigits.length === 10 && phoneDigits.startsWith("3")
+      ? `+57 ${phoneDigits.slice(0, 3)} ${phoneDigits.slice(3, 6)} ${phoneDigits.slice(6)} (Colombia)`
+      : phoneDigits.length === 12 && phoneDigits.startsWith("57")
+        ? `+57 ${phoneDigits.slice(2, 5)} ${phoneDigits.slice(5, 8)} ${phoneDigits.slice(8)} (Colombia)`
+        : `${clean.phone} (Colombia)`;
+  const effectivePhone = formattedColombianPhone;
 
   // 1. Persist B2B / Supplier / Distributor lead in Commerce DB & PostgreSQL (CRM + Admin Notification + Audit Log)
   await commerceDb.withTransaction((db, outbox) => {

@@ -71,6 +71,7 @@ import {
   receiveStockTransfer,
   recordWebhookEventLog,
   registerShipmentTrackingEvent,
+  restoreCustomerRecord,
   restoreHistoricalCustomerReviews,
   setMerchantLivePaymentsAuthorization,
   submitAuthenticCustomerReview,
@@ -1608,6 +1609,17 @@ export async function adminDeleteCustomerAction(customerId: string) {
   });
   revalidatePath("/admin");
   return res;
+}
+
+export async function adminRestoreCustomerAction(customerId: string) {
+  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const cust = await restoreCustomerRecord({
+    customerId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return cust;
 }
 
 export async function adminDeleteOrderAction(orderId: string) {

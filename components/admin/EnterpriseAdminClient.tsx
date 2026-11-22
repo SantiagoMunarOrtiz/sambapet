@@ -31,6 +31,7 @@ import {
   adminReceivePurchaseOrderAction,
   adminReceiveTransferAction,
   adminReconcilePaymentAction,
+  adminRestoreCustomerAction,
   adminRestoreHistoricalReviewsAction,
   adminRunAutomationRulesAction,
   adminRunFullE2EAutomationAction,
@@ -463,9 +464,13 @@ export function EnterpriseAdminClient({
   const [custPhone, setCustPhone] = useState("+57 ");
   const [custDocType, setCustDocType] = useState<"CC" | "NIT" | "CE" | "Pasaporte">("CC");
   const [custDocNum, setCustDocNum] = useState("");
-  const custCompany = "";
+  const [custCompany, setCustCompany] = useState("");
   const [custCity, setCustCity] = useState("Bogotá D.C.");
   const custAddr = "";
+  const [showArchivedCustomers, setShowArchivedCustomers] = useState(false);
+  const [openEditProductRequestedId, setOpenEditProductRequestedId] = useState<string | null>(
+    null,
+  );
 
   // Authentic Review Import form state
   const [revProductHandle, setRevProductHandle] = useState(
@@ -3767,6 +3772,8 @@ export function EnterpriseAdminClient({
               isPending={isPending}
               openFormRequested={openCreateProductRequested}
               onClearOpenFormRequest={() => setOpenCreateProductRequested(false)}
+              editProductRequestedId={openEditProductRequestedId}
+              onClearEditProductRequest={() => setOpenEditProductRequestedId(null)}
               onCreateProduct={async (input) => {
                 try {
                   const created = await adminCreateProductAction(input);
@@ -3860,11 +3867,38 @@ export function EnterpriseAdminClient({
               inventoryLevels={data.inventoryLevels}
               inventoryMovements={data.inventoryMovements}
               canWriteInventory={canWriteInventory}
+              canWriteProducts={canWriteProducts}
               isPending={isPending}
               externalStatusFilter={inventoryExternalStatusFilter}
               onClearExternalFilter={() => setInventoryExternalStatusFilter(null)}
               externalModalTrigger={inventoryExternalModalTrigger}
               onClearExternalModalTrigger={() => setInventoryExternalModalTrigger(null)}
+              onCreateProductShortcut={handleShortcutCreateProduct}
+              onEditProductShortcut={(productId) => {
+                setOpenCreateProductRequested(false);
+                setOpenEditProductRequestedId(productId);
+                setSection("products");
+              }}
+              onDeleteProductShortcut={async (productId, productTitle) => {
+                if (
+                  typeof window !== "undefined" &&
+                  !window.confirm(
+                    `¿Deseas eliminar el producto "${productTitle}" del catálogo e inventario?`,
+                  )
+                ) {
+                  return;
+                }
+                try {
+                  await adminDeleteProductAction(productId);
+                  await refreshSnapshot();
+                  showToast("ok", `Producto "${productTitle}" eliminado correctamente.`);
+                } catch (e) {
+                  showToast(
+                    "err",
+                    e instanceof Error ? e.message : "Error al eliminar el producto.",
+                  );
+                }
+              }}
               onExecuteStockAction={async (input) => {
                 try {
                   const res = await adminAdjustInventoryAction(input);
@@ -4552,9 +4586,15 @@ export function EnterpriseAdminClient({
               };
             };
 
-            const proCount = data.customers.filter((c) => getCustTier(c) === "PRO").length;
-            const normalCount = data.customers.filter((c) => getCustTier(c) === "NORMAL").length;
-            const interestedCount = data.customers.filter((c) => getCustTier(c) === "INTERESADO").length;
+            const activeCustomers = data.customers.filter((c) => !c.archived);
+            const archivedCustomers = data.customers.filter((c) => Boolean(c.archived));
+            const displayedCustomers = showArchivedCustomers
+              ? archivedCustomers
+              : activeCustomers;
+
+            const proCount = activeCustomers.filter((c) => getCustTier(c) === "PRO").length;
+            const normalCount = activeCustomers.filter((c) => getCustTier(c) === "NORMAL").length;
+            const interestedCount = activeCustomers.filter((c) => getCustTier(c) === "INTERESADO").length;
 
             return (
               <div className="space-y-6">
@@ -4710,61 +4750,103 @@ export function EnterpriseAdminClient({
                         Directorio de Clientes Compradores e Interesados del Formulario
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Diferencia quién compró en la tienda vs. quién envió el formulario, consulta toda la información enviada y cambia su nivel entre <strong>PRO</strong>, <strong>Normal</strong> e <strong>Interesado</strong>.
+                        Los clientes <strong>nunca se eliminan de la base de datos PostgreSQL</strong>: si ocultas un contacto en el panel, puedes recuperarlo aquí mismo cuando lo necesites.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadCsv(
-                          "clientes-y-leads-videcol.csv",
-                          [
-                            "Nivel",
-                            "Origen",
-                            "Nombre",
-                            "Correo",
-                            "Teléfono",
-                            "Documento",
-                            "Empresa",
-                            "Pedidos",
-                            "Total Gastado COP",
-                            "Detalle Formulario",
-                          ],
-                          data.customers.map((c) => [
-                            getCustTier(c),
-                            getCustOrigin(c).label,
-                            `${c.firstName} ${c.lastName}`,
-                            c.email,
-                            c.phone,
-                            `${c.documentType} ${c.documentNumber}`,
-                            c.companyName ?? "",
-                            c.totalOrders,
-                            c.totalSpentCop,
-                            c.internalNotes ?? "",
-                          ]),
-                        )
-                      }
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      ↓ Exportar CRM CSV
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowArchivedCustomers((v) => !v)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                          showArchivedCustomers
+                            ? "border-amber-500 bg-amber-100 text-amber-950"
+                            : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {showArchivedCustomers
+                          ? `← Volver a Clientes Activos (${activeCustomers.length})`
+                          : `🗄️ Ver Ocultos / Recuperar de BD (${archivedCustomers.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadCsv(
+                            "clientes-y-leads-videcol.csv",
+                            [
+                              "Nivel",
+                              "Origen",
+                              "Estado Panel",
+                              "Nombre",
+                              "Correo",
+                              "Teléfono",
+                              "Documento",
+                              "Empresa",
+                              "Pedidos",
+                              "Total Gastado COP",
+                              "Detalle Formulario",
+                            ],
+                            data.customers.map((c) => [
+                              getCustTier(c),
+                              getCustOrigin(c).label,
+                              c.archived ? "OCULTO_EN_PANEL_CONSERVADO_EN_BD" : "ACTIVO",
+                              `${c.firstName} ${c.lastName}`,
+                              c.email,
+                              c.phone,
+                              `${c.documentType} ${c.documentNumber}`,
+                              c.companyName ?? "",
+                              c.totalOrders,
+                              c.totalSpentCop,
+                              c.internalNotes ?? "",
+                            ]),
+                          )
+                        }
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        ↓ Exportar CRM CSV
+                      </button>
+                    </div>
                   </div>
 
-                  {data.customers.length === 0 ? (
+                  {displayedCustomers.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
-                      Aún no hay clientes o formularios registrados. Cuando un usuario envíe el formulario de distribuidores/contacto o realice una compra, aparecerá aquí automáticamente.
+                      {showArchivedCustomers
+                        ? "No tienes clientes ocultos en este momento. Todos los clientes de la base de datos están visibles en la lista activa."
+                        : "Aún no hay clientes o formularios activos en esta vista. Si ocultaste alguno, pulsa 'Ver Ocultos / Recuperar de BD' arriba para restaurarlo."}
                     </div>
                   ) : (
                     <div className="mt-4 space-y-3.5">
-                      {data.customers.map((c) => {
+                      {displayedCustomers.map((c) => {
                         const tier = getCustTier(c);
                         const origin = getCustOrigin(c);
-                        const cleanDigits = (c.phone ?? "").replace(/\D/g, "");
-                        const waNumber = cleanDigits.startsWith("57")
-                          ? cleanDigits
-                          : cleanDigits.length === 10
-                            ? `57${cleanDigits}`
-                            : cleanDigits;
+                        const rawPhoneCandidate =
+                          c.leadFormDetails?.phone ||
+                          c.phone ||
+                          c.addresses[0]?.phone ||
+                          "";
+                        const notePhoneMatch = (
+                          `${c.internalNotes ?? ""} ${c.leadFormDetails?.message ?? ""}`
+                        ).match(/(?:\+?57[\s-]*)?(3\d{2}[\s-]?\d{3}[\s-]?\d{4})/);
+                        const candidateDigits = rawPhoneCandidate.replace(/\D/g, "");
+                        const resolvedDigits =
+                          candidateDigits.length >= 7
+                            ? candidateDigits
+                            : (notePhoneMatch?.[0] ?? "").replace(/\D/g, "");
+                        const hasValidPhone = resolvedDigits.length >= 7;
+                        const waNumber = resolvedDigits.startsWith("57")
+                          ? resolvedDigits
+                          : resolvedDigits.length === 10
+                            ? `57${resolvedDigits}`
+                            : resolvedDigits;
+                        const isColombiaPhone =
+                          waNumber.startsWith("57") ||
+                          resolvedDigits.startsWith("3") ||
+                          (c.addresses[0]?.country ?? "CO") === "CO" ||
+                          (c.addresses[0]?.country ?? "").toLowerCase().includes("colombia");
+                        const formattedPhoneDisplay = hasValidPhone
+                          ? waNumber.startsWith("57") && waNumber.length === 12
+                            ? `+57 ${waNumber.slice(2, 5)} ${waNumber.slice(5, 8)} ${waNumber.slice(8)}`
+                            : rawPhoneCandidate
+                          : "No registrado en envío anterior";
 
                         return (
                           <div
@@ -4772,7 +4854,7 @@ export function EnterpriseAdminClient({
                             className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 text-xs transition-colors hover:border-slate-300"
                           >
                             <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
-                              <div className="space-y-1.5">
+                              <div className="space-y-2">
                                 <div className="flex flex-wrap items-center gap-2">
                                   {/* Insignia de Nivel (PRO / NORMAL / INTERESADO) */}
                                   <span
@@ -4798,9 +4880,15 @@ export function EnterpriseAdminClient({
                                     {origin.label}
                                   </span>
 
+                                  {/* Indicador explícito de País Colombia */}
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-800">
+                                    <span>{isColombiaPhone ? "🇨🇴" : "🌎"}</span>
+                                    <span>{isColombiaPhone ? "Colombia (+57)" : "Internacional"}</span>
+                                  </span>
+
                                   {c.tierOverride && (
                                     <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                                      Nivel asignado manualmente
+                                      Nivel manual
                                     </span>
                                   )}
                                 </div>
@@ -4819,17 +4907,45 @@ export function EnterpriseAdminClient({
                                   </span>
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
-                                  <span>
+                                {/* Bloque destacado con Teléfono / WhatsApp, País Colombia y Correo */}
+                                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700">
+                                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#ECFDF5] px-2.5 py-1 font-mono text-xs font-extrabold text-[#047857]">
+                                    <span>📞 Teléfono / WhatsApp:</span>
+                                    {hasValidPhone ? (
+                                      <a href={`tel:+${waNumber}`} className="underline">
+                                        {formattedPhoneDisplay}
+                                      </a>
+                                    ) : (
+                                      <span className="text-amber-800">{formattedPhoneDisplay}</span>
+                                    )}
+                                    <span>· 🇨🇴 Colombia</span>
+                                  </span>
+
+                                  {!hasValidPhone && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustFirst(c.firstName);
+                                        setCustLast(c.lastName);
+                                        setCustEmail(c.email);
+                                        setCustCompany(c.companyName ?? "");
+                                        setCustCity(c.addresses[0]?.city ?? "Bogotá D.C.");
+                                        setCustDocNum(c.documentNumber);
+                                        window.scrollTo({ top: 0, behavior: "smooth" });
+                                      }}
+                                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                                    >
+                                      + Asignar teléfono arriba
+                                    </button>
+                                  )}
+
+                                  <span className="px-1">
                                     ✉ <strong>{c.email}</strong>
                                   </span>
-                                  <span>
-                                    📞 <strong>{c.phone}</strong>
+                                  <span className="px-1">
+                                    📍 <strong>{c.addresses[0]?.city ?? "Colombia"}</strong> (Colombia)
                                   </span>
-                                  <span>
-                                    📍 {c.addresses[0]?.city ?? "Colombia"}
-                                  </span>
-                                  <span>
+                                  <span className="px-1">
                                     🛍️ Pedidos: <strong className="font-mono text-slate-900">{c.totalOrders}</strong> · Total comprado:{" "}
                                     <strong className="font-mono text-[#047857]">{cop(c.totalSpentCop)}</strong>
                                   </span>
@@ -4912,23 +5028,49 @@ export function EnterpriseAdminClient({
                                   >
                                     ✉ Enviar Correo
                                   </a>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      startTransition(async () => {
-                                        try {
-                                          await adminDeleteCustomerAction(c.id);
-                                          await refreshSnapshot();
-                                          showToast("ok", `Contacto ${c.email} eliminado.`);
-                                        } catch (e) {
-                                          showToast("err", e instanceof Error ? e.message : "Error");
-                                        }
-                                      })
-                                    }
-                                    className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                                  >
-                                    🗑 Eliminar
-                                  </button>
+                                  {c.archived ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startTransition(async () => {
+                                          try {
+                                            await adminRestoreCustomerAction(c.id);
+                                            await refreshSnapshot();
+                                            showToast(
+                                              "ok",
+                                              `Cliente ${c.firstName} (${c.email}) recuperado desde la base de datos PostgreSQL.`,
+                                            );
+                                          } catch (e) {
+                                            showToast("err", e instanceof Error ? e.message : "Error");
+                                          }
+                                        })
+                                      }
+                                      className="rounded-lg bg-[#047857] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#065F46]"
+                                    >
+                                      ↻ Recuperar de la Base de Datos
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startTransition(async () => {
+                                          try {
+                                            await adminDeleteCustomerAction(c.id);
+                                            await refreshSnapshot();
+                                            showToast(
+                                              "ok",
+                                              `Contacto ${c.email} ocultado del panel (conservado en la base de datos PostgreSQL por si deseas recuperarlo).`,
+                                            );
+                                          } catch (e) {
+                                            showToast("err", e instanceof Error ? e.message : "Error");
+                                          }
+                                        })
+                                      }
+                                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                                    >
+                                      🙈 Ocultar en Panel (Conservar en BD)
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             </div>

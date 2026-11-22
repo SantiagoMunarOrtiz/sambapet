@@ -511,6 +511,8 @@ export interface Customer {
   customerTier?: CustomerTierLevel;
   tierOverride?: CustomerTierLevel | null;
   leadFormDetails?: CustomerLeadFormDetails | null;
+  archived?: boolean;
+  archivedAt?: string | null;
   addresses: CustomerAddress[];
   createdAt: string;
   updatedAt: string;

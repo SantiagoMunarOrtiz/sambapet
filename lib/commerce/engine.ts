@@ -5297,17 +5297,46 @@ export async function deleteCustomerRecord(input: {
   return commerceDb.withTransaction((db, outbox) => {
     const cust = db.customers.find((c) => c.id === input.customerId);
     if (!cust) throw new Error("Cliente no encontrado.");
-    db.customers = db.customers.filter((c) => c.id !== cust.id);
+    // Soft-delete only: keep customer record permanently in PostgreSQL DB so it can always be recovered
+    const nowIso = new Date().toISOString();
+    cust.archived = true;
+    cust.archivedAt = nowIso;
+    cust.updatedAt = nowIso;
 
     outbox.audit({
       actorEmail: input.actorEmail,
       actorRole: input.actorRole,
-      action: "CUSTOMER_DELETED",
+      action: "CUSTOMER_ARCHIVED_SOFT_DELETE",
       entityType: "Customer",
       entityId: cust.id,
-      summary: `Cliente ${cust.firstName} ${cust.lastName} (${cust.email}) eliminado del CRM.`,
+      summary: `Cliente ${cust.firstName} ${cust.lastName} (${cust.email}) ocultado en el panel administrativo (conservado en la base de datos PostgreSQL para recuperación).`,
     });
-    return { deletedId: cust.id };
+    return { deletedId: cust.id, archived: true };
+  });
+}
+
+export async function restoreCustomerRecord(input: {
+  customerId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cust = db.customers.find((c) => c.id === input.customerId);
+    if (!cust) throw new Error("Cliente no encontrado en la base de datos.");
+    const nowIso = new Date().toISOString();
+    cust.archived = false;
+    cust.archivedAt = null;
+    cust.updatedAt = nowIso;
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_RESTORED_FROM_DB",
+      entityType: "Customer",
+      entityId: cust.id,
+      summary: `Cliente ${cust.firstName} ${cust.lastName} (${cust.email}) recuperado desde la base de datos PostgreSQL.`,
+    });
+    return cust;
   });
 }
 

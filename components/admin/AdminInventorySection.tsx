@@ -84,6 +84,7 @@ export function AdminInventorySection({
   inventoryLevels,
   inventoryMovements,
   canWriteInventory,
+  canWriteProducts = true,
   isPending,
   externalStatusFilter,
   onClearExternalFilter,
@@ -92,12 +93,16 @@ export function AdminInventorySection({
   onExecuteStockAction,
   onUpdateMinimumStock,
   onDownloadInventoryCsv,
+  onCreateProductShortcut,
+  onEditProductShortcut,
+  onDeleteProductShortcut,
 }: {
   products: EnterpriseProduct[];
   warehouses: Warehouse[];
   inventoryLevels: InventoryLevel[];
   inventoryMovements: InventoryMovement[];
   canWriteInventory: boolean;
+  canWriteProducts?: boolean;
   isPending: boolean;
   externalStatusFilter?: InventoryStatusFilter | null;
   onClearExternalFilter?: () => void;
@@ -128,6 +133,9 @@ export function AdminInventorySection({
     reorderPoint: number;
   }) => Promise<boolean>;
   onDownloadInventoryCsv: () => void;
+  onCreateProductShortcut?: () => void;
+  onEditProductShortcut?: (productId: string) => void;
+  onDeleteProductShortcut?: (productId: string, productTitle: string) => Promise<void>;
 }) {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
@@ -477,36 +485,49 @@ export function AdminInventorySection({
             </p>
           </div>
 
-          {canWriteInventory && (
+          {(canWriteInventory || canWriteProducts) && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openGuidedModal("ENTRY")}
-                className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#065F46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
-              >
-                + Registrar entrada
-              </button>
-              <button
-                type="button"
-                onClick={() => openGuidedModal("MANUAL_EXIT")}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                − Registrar salida manual
-              </button>
-              <button
-                type="button"
-                onClick={() => openGuidedModal("ADJUSTMENT")}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                ⇄ Ajustar inventario
-              </button>
-              <button
-                type="button"
-                onClick={() => openGuidedModal("RETURN")}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                ↩ Registrar devolución
-              </button>
+              {canWriteProducts && onCreateProductShortcut && (
+                <button
+                  type="button"
+                  onClick={onCreateProductShortcut}
+                  className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800"
+                >
+                  + Crear nuevo producto
+                </button>
+              )}
+              {canWriteInventory && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openGuidedModal("ENTRY")}
+                    className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#065F46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+                  >
+                    + Registrar entrada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openGuidedModal("MANUAL_EXIT")}
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    − Registrar salida manual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openGuidedModal("ADJUSTMENT")}
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    ⇄ Ajustar inventario
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openGuidedModal("RETURN")}
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    ↩ Registrar devolución
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -1069,6 +1090,29 @@ export function AdminInventorySection({
                               </button>
                             </>
                           )}
+                          {canWriteProducts && onEditProductShortcut && (
+                            <button
+                              type="button"
+                              onClick={() => onEditProductShortcut(row.level.productId)}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                            >
+                              ✎ Editar
+                            </button>
+                          )}
+                          {canWriteProducts && onDeleteProductShortcut && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onDeleteProductShortcut(
+                                  row.level.productId,
+                                  row.productName,
+                                )
+                              }
+                              className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                            >
+                              🗑 Eliminar
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setDetailLevelId(row.level.id)}
@@ -1206,6 +1250,29 @@ export function AdminInventorySection({
                           ↩ Devolución
                         </button>
                       </>
+                    )}
+                    {canWriteProducts && onEditProductShortcut && (
+                      <button
+                        type="button"
+                        onClick={() => onEditProductShortcut(row.level.productId)}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800"
+                      >
+                        ✎ Editar producto
+                      </button>
+                    )}
+                    {canWriteProducts && onDeleteProductShortcut && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onDeleteProductShortcut(
+                            row.level.productId,
+                            row.productName,
+                          )
+                        }
+                        className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700"
+                      >
+                        🗑 Eliminar
+                      </button>
                     )}
                     <button
                       type="button"
