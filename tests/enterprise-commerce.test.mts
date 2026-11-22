@@ -3889,14 +3889,14 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "20261121000001_videcol_enterprise_postgres",
       );
       assert.ok((health.tableCounts.warehouses ?? 0) >= 3, "At least 3 warehouses in PostgreSQL");
-      assert.ok((health.tableCounts.products ?? 0) >= 7, "At least 7 products in PostgreSQL");
+      assert.ok((health.tableCounts.products ?? 0) >= 6, "At least 6 products in PostgreSQL");
       assert.ok(
-        (health.tableCounts.product_variants ?? 0) >= 11,
-        "At least 11 product_variants in PostgreSQL",
+        (health.tableCounts.product_variants ?? 0) >= 9,
+        "At least 9 product_variants in PostgreSQL",
       );
       assert.ok(
-        (health.tableCounts.inventory_levels ?? 0) >= 15,
-        "At least 15 inventory_levels in PostgreSQL",
+        (health.tableCounts.inventory_levels ?? 0) >= 12,
+        "At least 12 inventory_levels in PostgreSQL",
       );
       assert.ok(
         (health.tableCounts.staff_accounts ?? 0) >= 3,

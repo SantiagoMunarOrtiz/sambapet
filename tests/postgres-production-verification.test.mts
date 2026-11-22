@@ -507,7 +507,7 @@ test("VIDECOL · Filtros-Agua 12-Phase PostgreSQL Production Verification Suite"
       // Confirm production singleton row in Filtros-Agua remains untouched and healthy
       const finalHealth = await verifyPostgresDatabaseHealth();
       assert.equal(finalHealth.ok, true);
-      assert.equal(finalHealth.tableCounts.products, 7);
+      assert.equal(finalHealth.tableCounts.products, 6);
       assert.equal(finalHealth.tableCounts.warehouses, 3);
     } finally {
       await pool

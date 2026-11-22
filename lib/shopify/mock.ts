@@ -113,33 +113,6 @@ export const DEV_PRODUCTS: Product[] = [
       "Capacidad certificada: 3.000 litros por cartucho (equivalente a 150 botellones de 20L). Presión operativa probada hasta 7 atmósferas con sistema Anti-Descarga y Auto-Indicación de recambio.",
   }),
   product({
-    handle: "quavite-titanium-matte",
-    title: "Purificador de Grifo VIDECOL Edición Titanio Mate",
-    productType: "Sistemas de Grifo",
-    description:
-      "Acabado anodizado en titanio satinado antihuellas con selector rotativo de precisión (Original / Filtered). Diseñado para griferías modernas en negro mate, acero cepillado o gunmetal. Incluye kit universal de adaptadores de rosca interna y externa para instalación en menos de 3 minutos sin herramientas ni plomería.",
-    images: [
-      img(
-        "/images/products/quavite-titanium-1.webp",
-        "Purificador de grifo VIDECOL Edición Titanio Mate instalado en cocina moderna con selector Original y Filtered",
-      ),
-      img(
-        "/images/products/quavite-titanium-2.webp",
-        "Detalle del acabado en titanio satinado antihuellas y anillo cromado del purificador VIDECOL",
-      ),
-    ],
-    sizes: [
-      ["Edición Titanio Mate", "59.00"],
-      ["Pack Titanio + 2 Recambios Aragon", "85.00"],
-    ],
-    ingredients:
-      "Cuerpo en polímero técnico anodizado tono titanio mate antihuellas, anillo de acople en acero cromado y cartucho interno multietapa Aragon con carbón activado de coco.",
-    feedingGuide:
-      "Desenrosca el aireador actual de tu grifo, coloca el adaptador universal VIDECOL incluido y acopla el purificador con un giro manual firme. Alterna al instante entre modo Original (lavado) y Filtered (bebida y cocción).",
-    additionalInfo:
-      "Caudal nominal de 2,0 litros por minuto. Elimina el 99.9% de cloro, sedimentos, óxido de tuberías y compuestos orgánicos volátiles conservando el magnesio y calcio natural del agua.",
-  }),
-  product({
     handle: "cartucho-aragon-multietapa",
     title: "Cartucho Purificador Aragon 5 Etapas (Recambio Original)",
     productType: "Cartuchos y Recambios",
@@ -164,7 +137,7 @@ export const DEV_PRODUCTS: Product[] = [
     feedingGuide:
       "Para reemplazar el cartucho, desenrosca la cámara cilíndrica del purificador VIDECOL, retira el núcleo agotado e inserta el nuevo cartucho Aragon verificando la posición de los empaques O-ring. Deja correr el agua 2 minutos antes del primer consumo.",
     additionalInfo:
-      "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con todos los sistemas de grifo VIDECOL (Geyser Euro y Edición Titanio Mate).",
+      "Vida útil: 3.000 litros o de 4 a 6 meses de uso continuo familiar. Compatible con el Purificador de Grifo VIDECOL (Tecnología Geyser Euro).",
   }),
 ];
 

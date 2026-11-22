@@ -56,13 +56,6 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
     ],
   },
   {
-    handle: "quavite-titanium-matte",
-    title: "Purificador de Grifo VIDECOL Edición Titanio Mate",
-    businessLine: "WATER_FILTERS",
-    category: "Filtros de Agua",
-    variants: ["Edición Titanio Mate", "Pack Titanio + 2 Recambios Aragon"],
-  },
-  {
     handle: "cartucho-aragon-multietapa",
     title: "Cartucho Purificador Aragon 5 Etapas (Recambio Original)",
     businessLine: "WATER_FILTERS",
@@ -131,31 +124,19 @@ export const PRODUCT_METADATA_BADGES: Record<
   "quavite-chrome-pro": {
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 72,
+    defaultCount: 130,
     defaultRating: 4.9,
   },
   "videcol-chrome-pro": {
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 72,
+    defaultCount: 130,
     defaultRating: 4.9,
   },
   "purificador-grifo-videcol": {
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 72,
-    defaultRating: 4.9,
-  },
-  "quavite-titanium-matte": {
-    badge: "Edición Arquitectónica · Titanio Mate",
-    salesNote: "Selector dual Original / Filtered",
-    defaultCount: 58,
-    defaultRating: 4.9,
-  },
-  "videcol-titanium-matte": {
-    badge: "Edición Arquitectónica · Titanio Mate",
-    salesNote: "Selector dual Original / Filtered",
-    defaultCount: 58,
+    defaultCount: 130,
     defaultRating: 4.9,
   },
   "cartucho-aragon-multietapa": {

@@ -298,7 +298,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                     </span>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-bone/80">
-                    Purificadores de grifo VIDECOL (Tecnología Geyser Euro y Edición Titanio Mate) junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
+                    Purificador de grifo VIDECOL (Tecnología Geyser Euro) junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
                   </p>
                 </div>
               </div>

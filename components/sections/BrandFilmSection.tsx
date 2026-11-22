@@ -157,7 +157,7 @@ export function BrandFilmSection() {
           </span>
         </h2>
         <p className="lede mx-auto mt-3 text-bone/75 sm:mt-4">
-          Cromo espejo y titanio mate con agua purificada al instante, sin jarras lentas ni garrafones plásticos.
+          Acabado en cromo espejo quirúrgico con agua purificada al instante, sin jarras lentas ni garrafones plásticos.
         </p>
       </div>
 

@@ -118,9 +118,9 @@ const PRODUCT_SPECS: SimulatedProductSpec[] = [
       "Kit Individual (Filtro + Cartucho Aragon)",
       "Pack Familiar (Filtro + 3 Cartuchos)",
     ],
-    fiveStarCount: 59,
-    fourStarCount: 9,
-    threeStarCount: 3,
+    fiveStarCount: 108,
+    fourStarCount: 16,
+    threeStarCount: 5,
     twoStarCount: 1,
     oneStarCount: 0,
     fiveStarTemplates: [
@@ -197,66 +197,6 @@ const PRODUCT_SPECS: SimulatedProductSpec[] = [
           "El purificador llegó completo con su cartucho y adaptadores y filtra bien el agua, pero tuve mala experiencia con los tiempos de la empresa transportadora en mi ciudad.",
       },
     ],
-  },
-  {
-    productId: "prod-fil-002",
-    productHandle: "quavite-titanium-matte",
-    productTitle: "Purificador de Grifo VIDECOL Edición Titanio Mate",
-    businessLine: "WATER_FILTERS",
-    category: "Sistemas de Grifo",
-    variants: ["Edición Titanio Mate", "Pack Titanio + 2 Recambios Aragon"],
-    fiveStarCount: 49,
-    fourStarCount: 7,
-    threeStarCount: 2,
-    twoStarCount: 0,
-    oneStarCount: 0,
-    fiveStarTemplates: [
-      {
-        title: "Diseño arquitectónico impecable para grifería de cocina moderna",
-        comment:
-          "Combina perfecto con nuestra cocina en acero mate. No deja huellas y el selector Original / Filtered gira con mucha suavidad.",
-      },
-      {
-        title: "Agua pura para el café de especialidad y cero sarro en la tetera",
-        comment:
-          "La tetera eléctrica dejó de mancharse con cal desde la primera semana. El sabor del café preparado con agua filtrada mejoró muchísimo.",
-      },
-      {
-        title: "Empaque muy bien protegido y montaje en 2 minutos en el lavaplatos",
-        comment:
-          "Llegó con sus empaques de silicona y adaptadores universales listos. En menos de dos minutos ya teníamos agua purificada directo del grifo.",
-      },
-      {
-        title: "Se nota la calidad del acabado titanio mate y del cartucho Aragon",
-        comment:
-          "Buscábamos un purificador que no desentonara con la grifería oscura de la cocina y este modelo superó las expectativas tanto en estética como en sabor del agua.",
-      },
-    ],
-    fourStarTemplates: [
-      {
-        title: "Estética muy elegante y buen caudal de filtración",
-        comment:
-          "El acabado titanio mate vale la pena si quieres cuidar el diseño de la cocina. Cumple muy bien con la purificación prometida.",
-      },
-      {
-        title: "Muy buena calidad de agua, atención amable por WhatsApp",
-        comment:
-          "Teníamos dudas sobre cuál de los adaptadores incluidos usar en el grifo del lavaplatos y nos guiaron rápido con un video corto. Quedó perfecto.",
-      },
-    ],
-    threeStarTemplates: [
-      {
-        title: "Muy bonito acabado mate y filtra bien, aunque el precio es algo más alto",
-        comment:
-          "El purificador se ve muy elegante en la cocina y el agua sale con excelente sabor libre de cloro. Le doy 3 estrellas porque la edición titanio cuesta un poco más que la cromada, aunque cumple muy bien.",
-      },
-      {
-        title: "Buen funcionamiento y agua cristalina, llegó un día después de lo estimado",
-        comment:
-          "El sistema de doble flujo para lavar platos o sacar agua purificada es muy cómodo. Tardó un día adicional en el despacho regional pero llegó en perfecto estado.",
-      },
-    ],
-    lowStarTemplates: [],
   },
   {
     productId: "prod-car-001",
@@ -679,8 +619,6 @@ const FEATURED_PHOTO_OVERRIDES: Record<
       photoCaption: "Purificador Geyser Euro instalado en el grifo con sellado hermético",
       helpfulCount: 61,
     },
-  ],
-  "prod-fil-002": [
     {
       title: "El acabado metálico combina perfecto con nuestra cocina y el café sabe increíble",
       comment:

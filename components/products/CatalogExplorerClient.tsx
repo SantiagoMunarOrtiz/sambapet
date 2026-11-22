@@ -187,7 +187,7 @@ export function CatalogExplorerClient({
             </h1>
             <p className="mt-1 max-w-2xl text-xs text-mute sm:text-sm">
               {selectedLine === "WATER_FILTERS"
-                ? "Purificadores de grifo en cromo quirúrgico y titanio mate con cartuchos originales Geyser Aragon de 3.000 L."
+                ? "Purificador de grifo VIDECOL (Tecnología Geyser Euro) en cromo quirúrgico con cartuchos originales Geyser Aragon de 3.000 L."
                 : selectedLine === "ECOLOGICAL_PRODUCTS"
                   ? "Desechables ecológicos 100% biodegradables y compostables: vasos, contenedores en bagazo de caña, cubiertos CPLA y bolsas de fécula de maíz."
                   : "Explora nuestras dos líneas de negocio con precios en pesos colombianos (COP) y disponibilidad en tiempo real."}

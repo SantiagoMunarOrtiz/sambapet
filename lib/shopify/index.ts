@@ -73,8 +73,9 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
 const PRODUCT_HANDLE_ALIASES: Record<string, string> = {
   "videcol-chrome-pro": "quavite-chrome-pro",
   "purificador-grifo-videcol": "quavite-chrome-pro",
-  "videcol-titanium-matte": "quavite-titanium-matte",
-  "purificador-grifo-videcol-titanio-mate": "quavite-titanium-matte",
+  "quavite-titanium-matte": "quavite-chrome-pro",
+  "videcol-titanium-matte": "quavite-chrome-pro",
+  "purificador-grifo-videcol-titanio-mate": "quavite-chrome-pro",
 };
 
 export async function getProduct(handle: string): Promise<Product | null> {

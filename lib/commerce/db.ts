@@ -152,6 +152,14 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       };
     }
   }
+  // Remove discontinued prod-fil-002 (Edición Titanio Mate) from products and inventoryLevels
+  parsed.products = (parsed.products ?? []).filter(
+    (p) => p.id !== "prod-fil-002" && p.handle !== "quavite-titanium-matte",
+  );
+  parsed.inventoryLevels = (parsed.inventoryLevels ?? []).filter(
+    (l) => l.productId !== "prod-fil-002" && l.variantId !== "var-fil-002-tit" && l.variantId !== "var-fil-002-pck",
+  );
+
   for (const seedProd of seedRef.products) {
     const existingProd = parsed.products.find(
       (p) => p.id === seedProd.id || p.handle === seedProd.handle,
@@ -200,6 +208,11 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     }
   }
   for (const rev of parsed.reviews ?? []) {
+    if (rev.productId === "prod-fil-002" || rev.productHandle === "quavite-titanium-matte") {
+      rev.productId = "prod-fil-001";
+      rev.productHandle = "quavite-chrome-pro";
+      rev.productTitle = "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)";
+    }
     if (
       rev.productTitle &&
       (rev.productTitle.includes("Quavite") || rev.productTitle.includes("Chrome Pro"))
