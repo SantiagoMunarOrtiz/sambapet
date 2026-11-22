@@ -184,6 +184,15 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.warrantyInfo || seedProd.warrantyInfo;
       existingProd.sustainability =
         existingProd.sustainability ?? seedProd.sustainability;
+      if (
+        existingProd.id === "prod-fil-001" &&
+        existingProd.images.length < seedProd.images.length
+      ) {
+        existingProd.images = seedProd.images;
+        for (const v of existingProd.variants) {
+          v.imageUrl = seedProd.images[0]?.url ?? v.imageUrl;
+        }
+      }
       if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {
         existingProd.mercadoLibreUrl = seedProd.mercadoLibreUrl;
         existingProd.mercadoLibreEnabled = seedProd.mercadoLibreEnabled ?? true;

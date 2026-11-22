@@ -510,14 +510,32 @@ export function createInitialSeedState(): CommerceDatabaseState {
       collections: ["faucet-systems", "family-packs"],
       images: [
         {
-          url: "/images/products/quavite-chrome-1.webp",
-          altText: "Purificador de grifo VIDECOL tecnología Geyser Euro instalado en grifería cromada de alta precisión",
+          url: "/images/filtro-imagenes/producto-1.webp",
+          altText: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro) acoplado a la grifería con válvula desviadora metálica",
           width: 860,
           height: 1075,
         },
         {
-          url: "/images/products/quavite-chrome-2.webp",
-          altText: "Vista frontal del cuerpo cromado y válvula selectora de flujo dual del purificador de grifo VIDECOL",
+          url: "/images/filtro-imagenes/producto-2.webp",
+          altText: "Protección Confiable Geyser Aragon: retención de óxido, pesticidas, formaldehídos, agua dura, químicos, metales pesados, cloro y microorganismos",
+          width: 860,
+          height: 1075,
+        },
+        {
+          url: "/images/filtro-imagenes/producto-3.webp",
+          altText: "Cuerpo cilíndrico en aleación cromada Geyser Euro con selector rotativo de flujo dual",
+          width: 860,
+          height: 1075,
+        },
+        {
+          url: "/images/filtro-imagenes/producto-4.webp",
+          altText: "Esquema técnico del material microglobular Aragon: intercambio iónico, absorción, filtración mecánica y desinfección",
+          width: 860,
+          height: 1075,
+        },
+        {
+          url: "/images/filtro-imagenes/producto-5.webp",
+          altText: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro) en cocina entregando flujo continuo de agua purificada",
           width: 860,
           height: 1075,
         },
@@ -551,7 +569,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           dimensionsCm: { length: 14, width: 9, height: 16 },
           requiresShipping: true,
           availableForSale: true,
-          imageUrl: "/images/products/quavite-chrome-1.webp",
+          imageUrl: "/images/filtro-imagenes/producto-1.webp",
         },
         {
           id: "var-fil-001-fam",
@@ -571,7 +589,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           dimensionsCm: { length: 22, width: 16, height: 18 },
           requiresShipping: true,
           availableForSale: true,
-          imageUrl: "/images/products/quavite-chrome-1.webp",
+          imageUrl: "/images/filtro-imagenes/producto-1.webp",
         },
       ],
       bundleComponents: [

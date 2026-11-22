@@ -40,7 +40,8 @@ export function CartDrawer() {
   const isCheckoutOrAdmin =
     pathname?.startsWith("/checkout") ||
     pathname?.startsWith("/admin") ||
-    pathname?.startsWith("/cart");
+    pathname?.startsWith("/cart") ||
+    pathname?.startsWith("/products/");
 
   // Recordatorio en el título de la pestaña del navegador cuando el usuario cambia de pestaña con productos en el carrito
   useEffect(() => {

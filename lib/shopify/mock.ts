@@ -81,12 +81,24 @@ export const DEV_PRODUCTS: Product[] = [
       "Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar). Incorpora el cartucho patentado Aragon que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible (efecto cuasi-ablandador). Capacidad de 3.000 litros por cartucho.",
     images: [
       img(
-        "/images/products/quavite-chrome-1.webp",
-        "Purificador de grifo VIDECOL tecnología Geyser Euro instalado en grifería cromada de alta precisión",
+        "/images/filtro-imagenes/producto-1.webp",
+        "Purificador de Grifo VIDECOL (Tecnología Geyser Euro) acoplado a la grifería con válvula desviadora metálica",
       ),
       img(
-        "/images/products/quavite-chrome-2.webp",
-        "Vista frontal del cuerpo cromado y válvula selectora de flujo dual del purificador de grifo VIDECOL",
+        "/images/filtro-imagenes/producto-2.webp",
+        "Protección Confiable Geyser Aragon: retención de óxido, pesticidas, formaldehídos, agua dura, químicos, metales pesados, cloro y microorganismos",
+      ),
+      img(
+        "/images/filtro-imagenes/producto-3.webp",
+        "Cuerpo cilíndrico en aleación cromada Geyser Euro con selector rotativo de flujo dual",
+      ),
+      img(
+        "/images/filtro-imagenes/producto-4.webp",
+        "Esquema técnico del material microglobular Aragon: intercambio iónico, absorción, filtración mecánica y desinfección",
+      ),
+      img(
+        "/images/filtro-imagenes/producto-5.webp",
+        "Purificador de Grifo VIDECOL (Tecnología Geyser Euro) en cocina entregando flujo continuo de agua purificada",
       ),
     ],
     sizes: [
