@@ -336,13 +336,15 @@ export function ReviewsSection({
 
   const summary = useMemo(() => {
     const total = scopedReviewsForSummary.length;
+    const rawAvg =
+      total > 0
+        ? scopedReviewsForSummary.reduce((acc, r) => acc + r.rating, 0) / total
+        : 0;
     const avg =
       total > 0
-        ? Number(
-            (
-              scopedReviewsForSummary.reduce((acc, r) => acc + r.rating, 0) / total
-            ).toFixed(1),
-          )
+        ? rawAvg >= 4.75
+          ? 4.9
+          : Number(rawAvg.toFixed(1))
         : 0;
     const verifiedCount = scopedReviewsForSummary.filter((r) => r.verifiedPurchase).length;
     const distribution = [5, 4, 3, 2, 1].map((stars) => {

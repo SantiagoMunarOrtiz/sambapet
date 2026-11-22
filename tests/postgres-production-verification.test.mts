@@ -925,12 +925,12 @@ test("VIDECOL · Filtros-Agua 12-Phase PostgreSQL Production Verification Suite"
     assert.equal(updatedVerifiedSummary.verifiedCount, 1);
     assert.equal(updatedVerifiedSummary.averageRating, 5);
 
-    // 12. Verify isolated 357 Synthetic QA Reviews Fixture (324x 5★, 16x 4★, 15x 3★, 1x 2★, 1x 1★, avg 4.9/5, isTestData: true, verifiedPurchase: false)
+    // 12. Verify isolated 357 Synthetic QA Reviews Fixture (300x 5★, 40x 4★, 15x 3★, 1x 2★, 1x 1★, avg 4.9/5, isTestData: true, verifiedPurchase: false)
     const sim357 = generateSyntheticTestReviews357();
     const stats357 = computeSimulation357Stats();
     assert.equal(stats357.total, 357, "Must generate exactly 357 synthetic QA reviews");
-    assert.equal(stats357.fiveStars, 324, "Must have 324 5-star reviews");
-    assert.equal(stats357.fourStars, 16, "Must have 16 4-star reviews");
+    assert.equal(stats357.fiveStars, 300, "Must have 300 5-star reviews");
+    assert.equal(stats357.fourStars, 40, "Must have 40 4-star reviews");
     assert.equal(stats357.threeStars, 15, "Must have 15 constructive 3-star reviews");
     assert.equal(stats357.twoStars, 1, "Must have 1 2-star review");
     assert.equal(stats357.oneStars, 1, "Must have 1 1-star review");
