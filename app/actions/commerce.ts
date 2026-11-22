@@ -79,6 +79,7 @@ import {
   updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
   updateCodWorkflowSettings,
+  updateCustomerTierRecord,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
   upsertStaffAccount,
@@ -1576,6 +1577,21 @@ export async function adminUpsertCustomerAction(input: {
   const session = assertPermission(await getAdminSessionAction(), "customers:write");
   const cust = await createOrUpdateCustomerRecord({
     ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return cust;
+}
+
+export async function adminUpdateCustomerTierAction(input: {
+  customerId: string;
+  tier: "PRO" | "NORMAL" | "INTERESADO" | "AUTO";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const cust = await updateCustomerTierRecord({
+    customerId: input.customerId,
+    tier: input.tier,
     actorEmail: session.email,
     actorRole: session.role,
   });

@@ -631,6 +631,7 @@ export async function sendB2BInquiryNotificationEmail(input: {
   name: string;
   company: string;
   email: string;
+  phone?: string;
   country: string;
   productType: string;
   volume: string;
@@ -642,22 +643,23 @@ export async function sendB2BInquiryNotificationEmail(input: {
     "munarsantiago1@gmail.com"
   ).trim();
 
-  const subject = `[Quavite B2B / Proveedores] ${input.company} — ${input.name} (${input.volume})`;
+  const subject = `[VIDECOL · Formulario Interesado / Distribuidor] ${input.company} — ${input.name} (${input.volume})`;
   const submittedAt = new Date().toLocaleString("es-CO", { timeZone: "America/Bogota" });
+  const cleanPhone = (input.phone ?? "").trim() || "No especificado";
 
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
   <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#0284c7;">
-      QUAVITE COLOMBIA · NUEVA SOLICITUD B2B / PROVEEDORES · ${escapeHtml(input.inquiryId)}
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
+      VIDECOL COLOMBIA · NUEVO CONTACTO / FORMULARIO INTERESADO · ${escapeHtml(input.inquiryId)}
     </div>
     <h1 style="margin:10px 0 8px;font-size:21px;color:#0b1520;">
       ${escapeHtml(input.company)} — ${escapeHtml(input.name)}
     </h1>
     <p style="margin:0 0 20px;font-size:13px;color:#4e6375;">
-      Recibido el ${escapeHtml(submittedAt)} (Hora Colombia)
+      Recibido el ${escapeHtml(submittedAt)} (Hora Colombia) · Guardado en Base de Datos PostgreSQL (CRM Clientes)
     </p>
 
     <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:13px;">
@@ -667,17 +669,21 @@ export async function sendB2BInquiryNotificationEmail(input: {
           <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.name)}</td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Empresa / Proyecto:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Empresa / Negocio:</strong></td>
           <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;"><strong>${escapeHtml(input.company)}</strong></td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Correo Corporativo:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Teléfono / WhatsApp:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#047857;"><strong>${escapeHtml(cleanPhone)}</strong></td>
+        </tr>
+        <tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Correo Electrónico:</strong></td>
           <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0284c7;">
             <a href="mailto:${escapeHtml(input.email)}" style="color:#0284c7;text-decoration:underline;">${escapeHtml(input.email)}</a>
           </td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>País / Ciudad:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Ciudad / Departamento:</strong></td>
           <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.country)}</td>
         </tr>
         <tr>
@@ -691,15 +697,15 @@ export async function sendB2BInquiryNotificationEmail(input: {
       </tbody>
     </table>
 
-    <div style="padding:16px;background:#e6eff6;border-radius:12px;margin-bottom:24px;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#4e6375;margin-bottom:8px;">
-        Mensaje del Contacto:
+    <div style="padding:16px;background:#ecfdf5;border-radius:12px;margin-bottom:24px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#047857;margin-bottom:8px;">
+        Mensaje Completo del Formulario:
       </div>
       <div style="font-size:14px;line-height:1.6;color:#0b1520;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
     </div>
 
     <div style="text-align:center;">
-      <a href="mailto:${escapeHtml(input.email)}?subject=${encodeURIComponent(`Re: Solicitud Quavite B2B — ${input.company}`)}" style="display:inline-block;background:#0b1520;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:999px;">
+      <a href="mailto:${escapeHtml(input.email)}?subject=${encodeURIComponent(`Re: Solicitud VIDECOL — ${input.company}`)}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:999px;">
         Responder a ${escapeHtml(input.name)} →
       </a>
     </div>
@@ -707,7 +713,7 @@ export async function sendB2BInquiryNotificationEmail(input: {
 </body>
 </html>`;
 
-  const text = `NUEVA SOLICITUD B2B / PROVEEDORES QUAVITE (${input.inquiryId})\n\nContacto: ${input.name}\nEmpresa: ${input.company}\nCorreo: ${input.email}\nPaís/Ciudad: ${input.country}\nLínea de Interés: ${input.productType}\nVolumen Estimado: ${input.volume}\n\nMensaje:\n${input.message}\n`;
+  const text = `NUEVA SOLICITUD / FORMULARIO INTERESADO VIDECOL (${input.inquiryId})\n\nContacto: ${input.name}\nEmpresa: ${input.company}\nTeléfono/WhatsApp: ${cleanPhone}\nCorreo: ${input.email}\nCiudad/Departamento: ${input.country}\nLínea de Interés: ${input.productType}\nVolumen Estimado: ${input.volume}\n\nMensaje:\n${input.message}\n`;
 
   // 1. If Resend, Gmail SMTP, or SendGrid is configured, use primary transactional email engine
   if (

@@ -5220,6 +5220,75 @@ export async function createOrUpdateCustomerRecord(input: {
   });
 }
 
+export function computeEffectiveCustomerTier(c: {
+  tierOverride?: "PRO" | "NORMAL" | "INTERESADO" | null;
+  customerTier?: "PRO" | "NORMAL" | "INTERESADO";
+  totalOrders?: number;
+  totalSpentCop?: number;
+}): "PRO" | "NORMAL" | "INTERESADO" {
+  if (c.tierOverride === "PRO" || c.tierOverride === "NORMAL" || c.tierOverride === "INTERESADO") {
+    return c.tierOverride;
+  }
+  if ((c.totalOrders ?? 0) >= 2 || (c.totalSpentCop ?? 0) >= 300000) {
+    return "PRO";
+  }
+  if ((c.totalOrders ?? 0) >= 1) {
+    return "NORMAL";
+  }
+  return "INTERESADO";
+}
+
+export function computeEffectiveCustomerOrigin(c: {
+  customerOrigin?: "COMPRADOR_TIENDA" | "FORMULARIO_WEB" | "COMPRADOR_Y_FORMULARIO" | "MANUAL_ADMIN";
+  leadFormDetails?: unknown | null;
+  tags?: string[];
+  internalNotes?: string | null;
+  totalOrders?: number;
+}): "COMPRADOR_TIENDA" | "FORMULARIO_WEB" | "COMPRADOR_Y_FORMULARIO" | "MANUAL_ADMIN" {
+  const hasForm =
+    Boolean(c.leadFormDetails) ||
+    (c.tags ?? []).includes("FORMULARIO_WEB") ||
+    (c.tags ?? []).includes("B2B_PROVEEDOR") ||
+    (c.internalNotes ?? "").includes("[B2B-");
+  const hasPurchase = (c.totalOrders ?? 0) > 0;
+  if (hasPurchase && hasForm) return "COMPRADOR_Y_FORMULARIO";
+  if (hasPurchase) return "COMPRADOR_TIENDA";
+  if (hasForm) return "FORMULARIO_WEB";
+  return c.customerOrigin ?? "MANUAL_ADMIN";
+}
+
+export async function updateCustomerTierRecord(input: {
+  customerId: string;
+  tier: "PRO" | "NORMAL" | "INTERESADO" | "AUTO";
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cust = db.customers.find((c) => c.id === input.customerId);
+    if (!cust) throw new Error("Cliente no encontrado en el CRM.");
+
+    if (input.tier === "AUTO") {
+      cust.tierOverride = null;
+    } else {
+      cust.tierOverride = input.tier;
+    }
+    cust.customerTier = computeEffectiveCustomerTier(cust);
+    cust.customerOrigin = computeEffectiveCustomerOrigin(cust);
+    cust.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_TIER_UPDATED",
+      entityType: "Customer",
+      entityId: cust.id,
+      summary: `Nivel de cliente ${cust.firstName} ${cust.lastName} (${cust.email}) actualizado a ${cust.customerTier} (${input.tier === "AUTO" ? "Cálculo Automático" : "Asignación Manual"}).`,
+    });
+
+    return cust;
+  });
+}
+
 export async function deleteCustomerRecord(input: {
   customerId: string;
   actorEmail: string;

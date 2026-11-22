@@ -469,6 +469,27 @@ export interface CustomerAddress {
   isDefault: boolean;
 }
 
+export type CustomerTierLevel = "PRO" | "NORMAL" | "INTERESADO";
+
+export type CustomerOriginType =
+  | "COMPRADOR_TIENDA"
+  | "FORMULARIO_WEB"
+  | "COMPRADOR_Y_FORMULARIO"
+  | "MANUAL_ADMIN";
+
+export interface CustomerLeadFormDetails {
+  inquiryId: string;
+  submittedAt: string;
+  name: string;
+  company: string;
+  email: string;
+  phone: string;
+  city: string;
+  productType: string;
+  volume: string;
+  message: string;
+}
+
 export interface Customer {
   id: string;
   email: string;
@@ -486,6 +507,10 @@ export interface Customer {
   internalNotes: string | null;
   totalOrders: number;
   totalSpentCop: number;
+  customerOrigin?: CustomerOriginType;
+  customerTier?: CustomerTierLevel;
+  tierOverride?: CustomerTierLevel | null;
+  leadFormDetails?: CustomerLeadFormDetails | null;
   addresses: CustomerAddress[];
   createdAt: string;
   updatedAt: string;

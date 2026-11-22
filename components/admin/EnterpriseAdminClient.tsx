@@ -41,6 +41,7 @@ import {
   adminUpdateAbandonedCartConfigAction,
   adminUpdateCodDeliveryAndSettlementAction,
   adminUpdateCodSettingsAction,
+  adminUpdateCustomerTierAction,
   adminUpdateLowStockThresholdAction,
   adminUpdateOrderFulfillmentAction,
   adminUpdateOrderStatusAction,
@@ -4505,214 +4506,491 @@ export function EnterpriseAdminClient({
           )}
 
           {/* ================================================================
-              7. CLIENTES Y CRM (COLOMBIA CC / NIT)
+              7. CLIENTES, LEADS DEL FORMULARIO Y CLASIFICACIÓN POR NIVELES (PRO · NORMAL · INTERESADO)
              ================================================================ */}
-          {section === "customers" && (
-            <div className="space-y-6">
-              {/* Formulario CRUD para Crear o Actualizar Cliente */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Crear o Actualizar Ficha de Cliente en CRM (CRUD Auditado)
-                </h3>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <input
-                    value={custFirst}
-                    onChange={(e) => setCustFirst(e.target.value)}
-                    placeholder="Nombre *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  <input
-                    value={custLast}
-                    onChange={(e) => setCustLast(e.target.value)}
-                    placeholder="Apellidos *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  <input
-                    value={custEmail}
-                    onChange={(e) => setCustEmail(e.target.value)}
-                    placeholder="Correo electrónico *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  <input
-                    value={custPhone}
-                    onChange={(e) => setCustPhone(e.target.value)}
-                    placeholder="Teléfono / WhatsApp *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  <select
-                    value={custDocType}
-                    onChange={(e) =>
-                      setCustDocType(e.target.value as "CC" | "NIT" | "CE" | "Pasaporte")
-                    }
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    <option value="CC">Cédula (CC)</option>
-                    <option value="NIT">NIT Empresarial (B2B)</option>
-                    <option value="CE">Cédula Extranjería (CE)</option>
-                    <option value="Pasaporte">Pasaporte</option>
-                  </select>
-                  <input
-                    value={custDocNum}
-                    onChange={(e) => setCustDocNum(e.target.value)}
-                    placeholder="Número de Documento / NIT *"
-                    className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
-                  />
-                  <input
-                    value={custCity}
-                    onChange={(e) => setCustCity(e.target.value)}
-                    placeholder="Ciudad"
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() =>
-                      startTransition(async () => {
-                        try {
-                          const c = await adminUpsertCustomerAction({
-                            firstName: custFirst,
-                            lastName: custLast,
-                            email: custEmail,
-                            phone: custPhone,
-                            documentType: custDocType,
-                            documentNumber: custDocNum,
-                            companyName: custCompany || undefined,
-                            city: custCity,
-                            department: "Cundinamarca",
-                            addressLine1: custAddr || `Dirección en ${custCity}`,
-                          });
-                          setCustFirst("");
-                          setCustLast("");
-                          setCustEmail("");
-                          setCustDocNum("");
-                          await refreshSnapshot();
-                          showToast(
-                            "ok",
-                            `Cliente ${c.firstName} ${c.lastName} guardado en CRM y registrado en Auditoría.`,
-                          );
-                        } catch (e) {
-                          showToast("err", e instanceof Error ? e.message : "Error");
-                        }
-                      })
-                    }
-                    className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
-                  >
-                    + Guardar Cliente en CRM
-                  </button>
-                </div>
-              </div>
+          {section === "customers" && (() => {
+            const getCustTier = (c: (typeof data.customers)[number]): "PRO" | "NORMAL" | "INTERESADO" => {
+              if (c.tierOverride === "PRO" || c.tierOverride === "NORMAL" || c.tierOverride === "INTERESADO") {
+                return c.tierOverride;
+              }
+              if ((c.totalOrders ?? 0) >= 2 || (c.totalSpentCop ?? 0) >= 300000) return "PRO";
+              if ((c.totalOrders ?? 0) >= 1) return "NORMAL";
+              return "INTERESADO";
+            };
+            const getCustOrigin = (c: (typeof data.customers)[number]) => {
+              const hasForm =
+                Boolean(c.leadFormDetails) ||
+                c.tags.includes("FORMULARIO_WEB") ||
+                c.tags.includes("B2B_PROVEEDOR") ||
+                (c.internalNotes ?? "").includes("[B2B-");
+              const hasBuy = (c.totalOrders ?? 0) > 0;
+              if (hasBuy && hasForm) {
+                return {
+                  code: "COMPRADOR_Y_FORMULARIO" as const,
+                  label: "🛒+📩 Compró y Envió Formulario",
+                  badgeClass: "border-emerald-300 bg-emerald-100 text-emerald-950",
+                };
+              }
+              if (hasBuy) {
+                return {
+                  code: "COMPRADOR_TIENDA" as const,
+                  label: "🛒 Compró en Tienda",
+                  badgeClass: "border-emerald-200 bg-[#ECFDF5] text-[#047857]",
+                };
+              }
+              if (hasForm) {
+                return {
+                  code: "FORMULARIO_WEB" as const,
+                  label: "📩 Envió Formulario · Interesado",
+                  badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
+                };
+              }
+              return {
+                code: "MANUAL_ADMIN" as const,
+                label: "👤 Registrado en CRM",
+                badgeClass: "border-slate-200 bg-slate-100 text-slate-700",
+              };
+            };
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <div className="flex items-center justify-between">
-                <div>
+            const proCount = data.customers.filter((c) => getCustTier(c) === "PRO").length;
+            const normalCount = data.customers.filter((c) => getCustTier(c) === "NORMAL").length;
+            const interestedCount = data.customers.filter((c) => getCustTier(c) === "INTERESADO").length;
+
+            return (
+              <div className="space-y-6">
+                {/* Tarjetas de Clasificación Automática y Manual por Niveles (PRO · NORMAL · INTERESADO) */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                    <span className="text-xs font-bold text-slate-500">
+                      Total Contactos en Base de Datos
+                    </span>
+                    <p className="mt-1 font-mono text-2xl font-bold text-slate-900">
+                      {data.customers.length}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      Compradores de tienda + formularios recibidos
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-purple-300 bg-purple-50/60 p-4 shadow-xs">
+                    <span className="text-xs font-bold text-purple-950">
+                      👑 Nivel: Clientes PRO
+                    </span>
+                    <p className="mt-1 font-mono text-2xl font-bold text-purple-900">
+                      {proCount}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-purple-800">
+                      2+ compras, +$300.000 COP o promovidos a PRO
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-emerald-200 bg-[#ECFDF5]/70 p-4 shadow-xs">
+                    <span className="text-xs font-bold text-[#047857]">
+                      ✓ Nivel: Clientes Normales
+                    </span>
+                    <p className="mt-1 font-mono text-2xl font-bold text-[#047857]">
+                      {normalCount}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-900">
+                      Usuarios que ya compraron en la tienda
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 shadow-xs">
+                    <span className="text-xs font-bold text-amber-950">
+                      📩 Nivel: Interesados (Formulario)
+                    </span>
+                    <p className="mt-1 font-mono text-2xl font-bold text-amber-900">
+                      {interestedCount}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-800">
+                      Enviaron formulario web para ser contactados
+                    </p>
+                  </div>
+                </div>
+
+                {/* Formulario CRUD para Crear o Actualizar Cliente */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Directorio de Clientes y Segmentación CRM
+                    Crear o Actualizar Ficha de Cliente / Interesado en CRM
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Historial de compras, identificación de clientes recurrentes y cuentas B2B HORECA.
-                  </p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <input
+                      value={custFirst}
+                      onChange={(e) => setCustFirst(e.target.value)}
+                      placeholder="Nombre *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={custLast}
+                      onChange={(e) => setCustLast(e.target.value)}
+                      placeholder="Apellidos *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={custEmail}
+                      onChange={(e) => setCustEmail(e.target.value)}
+                      placeholder="Correo electrónico *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={custPhone}
+                      onChange={(e) => setCustPhone(e.target.value)}
+                      placeholder="Teléfono / WhatsApp *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={custDocType}
+                      onChange={(e) =>
+                        setCustDocType(e.target.value as "CC" | "NIT" | "CE" | "Pasaporte")
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    >
+                      <option value="CC">Cédula (CC)</option>
+                      <option value="NIT">NIT Empresarial (B2B)</option>
+                      <option value="CE">Cédula Extranjería (CE)</option>
+                      <option value="Pasaporte">Pasaporte</option>
+                    </select>
+                    <input
+                      value={custDocNum}
+                      onChange={(e) => setCustDocNum(e.target.value)}
+                      placeholder="Número de Documento / NIT *"
+                      className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                    <input
+                      value={custCity}
+                      onChange={(e) => setCustCity(e.target.value)}
+                      placeholder="Ciudad"
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            const c = await adminUpsertCustomerAction({
+                              firstName: custFirst,
+                              lastName: custLast,
+                              email: custEmail,
+                              phone: custPhone,
+                              documentType: custDocType,
+                              documentNumber: custDocNum,
+                              companyName: custCompany || undefined,
+                              city: custCity,
+                              department: "Cundinamarca",
+                              addressLine1: custAddr || `Dirección en ${custCity}`,
+                            });
+                            setCustFirst("");
+                            setCustLast("");
+                            setCustEmail("");
+                            setCustDocNum("");
+                            await refreshSnapshot();
+                            showToast(
+                              "ok",
+                              `Cliente ${c.firstName} ${c.lastName} guardado en CRM y PostgreSQL.`,
+                            );
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error");
+                          }
+                        })
+                      }
+                      className="rounded-lg bg-[#047857] px-4 py-2 text-xs font-semibold text-white hover:bg-[#065F46]"
+                    >
+                      + Guardar Cliente en CRM
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsv(
-                      "clientes-quavite.csv",
-                      ["Nombre", "Correo", "Teléfono", "Documento", "Empresa", "Pedidos", "Total Gastado COP"],
-                      data.customers.map((c) => [
-                        `${c.firstName} ${c.lastName}`,
-                        c.email,
-                        c.phone,
-                        `${c.documentType} ${c.documentNumber}`,
-                        c.companyName ?? "",
-                        c.totalOrders,
-                        c.totalSpentCop,
-                      ]),
-                    )
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  ↓ Exportar CRM CSV
-                </button>
-              </div>
 
-              <div className="mt-4 overflow-x-auto">
-                <table className="min-w-[680px] w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="pb-2.5">Cliente</th>
-                      <th className="pb-2.5">Documento / NIT</th>
-                      <th className="pb-2.5">Contacto</th>
-                      <th className="pb-2.5">Ciudad Principal</th>
-                      <th className="pb-2.5">Segmentos / Etiquetas</th>
-                      <th className="pb-2.5 text-right">Pedidos</th>
-                      <th className="pb-2.5 text-right">LTV (Total Comprado)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {data.customers.map((c) => (
-                      <tr key={c.id}>
-                        <td className="py-3 font-semibold text-slate-900">
-                          {c.firstName} {c.lastName}
-                          {c.companyName && (
-                            <span className="block text-[11px] font-normal text-[#047857]">
-                              {c.companyName}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 font-mono">
-                          {c.documentType} {c.documentNumber}
-                        </td>
-                        <td className="py-3">
-                          <div>{c.email}</div>
-                          <div className="text-slate-500">{c.phone}</div>
-                        </td>
-                        <td className="py-3">
-                          {c.addresses[0]?.city ?? "Bogotá D.C."} (
-                          {c.addresses[0]?.department ?? "Cundinamarca"})
-                        </td>
-                        <td className="py-3">
-                          <div className="flex flex-wrap gap-1">
-                            {c.tags.map((t) => (
-                              <span
-                                key={t}
-                                className="rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800"
-                              >
-                                {t}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="py-3 text-right font-mono font-bold">{c.totalOrders}</td>
-                        <td className="py-3 text-right font-mono font-bold text-slate-900">
-                          {cop(c.totalSpentCop)}
-                        </td>
-                        <td className="py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startTransition(async () => {
-                                try {
-                                  await adminDeleteCustomerAction(c.id);
-                                  await refreshSnapshot();
-                                  showToast("ok", `Cliente ${c.email} eliminado y auditado.`);
-                                } catch (e) {
-                                  showToast("err", e instanceof Error ? e.message : "Error");
-                                }
-                              })
-                            }
-                            className="rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                {/* Directorio de Clientes y Formularios Recibidos con Cambio de Nivel en 1 Clic */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Directorio de Clientes Compradores e Interesados del Formulario
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Diferencia quién compró en la tienda vs. quién envió el formulario, consulta toda la información enviada y cambia su nivel entre <strong>PRO</strong>, <strong>Normal</strong> e <strong>Interesado</strong>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          "clientes-y-leads-videcol.csv",
+                          [
+                            "Nivel",
+                            "Origen",
+                            "Nombre",
+                            "Correo",
+                            "Teléfono",
+                            "Documento",
+                            "Empresa",
+                            "Pedidos",
+                            "Total Gastado COP",
+                            "Detalle Formulario",
+                          ],
+                          data.customers.map((c) => [
+                            getCustTier(c),
+                            getCustOrigin(c).label,
+                            `${c.firstName} ${c.lastName}`,
+                            c.email,
+                            c.phone,
+                            `${c.documentType} ${c.documentNumber}`,
+                            c.companyName ?? "",
+                            c.totalOrders,
+                            c.totalSpentCop,
+                            c.internalNotes ?? "",
+                          ]),
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      ↓ Exportar CRM CSV
+                    </button>
+                  </div>
+
+                  {data.customers.length === 0 ? (
+                    <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
+                      Aún no hay clientes o formularios registrados. Cuando un usuario envíe el formulario de distribuidores/contacto o realice una compra, aparecerá aquí automáticamente.
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-3.5">
+                      {data.customers.map((c) => {
+                        const tier = getCustTier(c);
+                        const origin = getCustOrigin(c);
+                        const cleanDigits = (c.phone ?? "").replace(/\D/g, "");
+                        const waNumber = cleanDigits.startsWith("57")
+                          ? cleanDigits
+                          : cleanDigits.length === 10
+                            ? `57${cleanDigits}`
+                            : cleanDigits;
+
+                        return (
+                          <div
+                            key={c.id}
+                            className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 text-xs transition-colors hover:border-slate-300"
                           >
-                            🗑 Eliminar
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {/* Insignia de Nivel (PRO / NORMAL / INTERESADO) */}
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
+                                      tier === "PRO"
+                                        ? "border-purple-400 bg-purple-100 text-purple-950"
+                                        : tier === "NORMAL"
+                                          ? "border-emerald-300 bg-[#047857] text-white"
+                                          : "border-amber-300 bg-amber-100 text-amber-950"
+                                    }`}
+                                  >
+                                    {tier === "PRO"
+                                      ? "👑 CLIENTE PRO"
+                                      : tier === "NORMAL"
+                                        ? "✓ CLIENTE NORMAL"
+                                        : "📩 INTERESADO"}
+                                  </span>
+
+                                  {/* Insignia de Origen (Compró vs. Envió Formulario) */}
+                                  <span
+                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${origin.badgeClass}`}
+                                  >
+                                    {origin.label}
+                                  </span>
+
+                                  {c.tierOverride && (
+                                    <span className="rounded bg-slate-200 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                      Nivel asignado manualmente
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-baseline gap-2">
+                                  <h4 className="text-sm font-bold text-slate-900">
+                                    {c.firstName} {c.lastName}
+                                  </h4>
+                                  {c.companyName && (
+                                    <span className="rounded-lg bg-white px-2 py-0.5 font-semibold text-[#047857]">
+                                      🏢 {c.companyName}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[11px] text-slate-500">
+                                    ({c.documentType} {c.documentNumber})
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
+                                  <span>
+                                    ✉ <strong>{c.email}</strong>
+                                  </span>
+                                  <span>
+                                    📞 <strong>{c.phone}</strong>
+                                  </span>
+                                  <span>
+                                    📍 {c.addresses[0]?.city ?? "Colombia"}
+                                  </span>
+                                  <span>
+                                    🛍️ Pedidos: <strong className="font-mono text-slate-900">{c.totalOrders}</strong> · Total comprado:{" "}
+                                    <strong className="font-mono text-[#047857]">{cop(c.totalSpentCop)}</strong>
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Controles de Cambio de Nivel (PRO · NORMAL · INTERESADO · AUTO) y Contacto Directo */}
+                              <div className="flex flex-col items-start gap-2 lg:items-end">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-bold text-slate-500">
+                                    Cambiar nivel:
+                                  </span>
+                                  {(
+                                    [
+                                      { id: "PRO", label: "👑 PRO" },
+                                      { id: "NORMAL", label: "✓ Normal" },
+                                      { id: "INTERESADO", label: "📩 Interesado" },
+                                      { id: "AUTO", label: "⚡ Auto" },
+                                    ] as const
+                                  ).map((btn) => {
+                                    const isSelected =
+                                      btn.id === "AUTO"
+                                        ? !c.tierOverride
+                                        : tier === btn.id && c.tierOverride === btn.id;
+                                    return (
+                                      <button
+                                        key={btn.id}
+                                        type="button"
+                                        disabled={isPending}
+                                        onClick={() =>
+                                          startTransition(async () => {
+                                            try {
+                                              await adminUpdateCustomerTierAction({
+                                                customerId: c.id,
+                                                tier: btn.id,
+                                              });
+                                              await refreshSnapshot();
+                                              showToast(
+                                                "ok",
+                                                `Nivel de ${c.firstName} actualizado a ${btn.label}.`,
+                                              );
+                                            } catch (e) {
+                                              showToast(
+                                                "err",
+                                                e instanceof Error ? e.message : "Error",
+                                              );
+                                            }
+                                          })
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                                          isSelected
+                                            ? "border-[#047857] bg-[#047857] text-white"
+                                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {btn.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {waNumber.length >= 10 && (
+                                    <a
+                                      href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
+                                        `Hola ${c.firstName}, te escribimos del equipo oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS respecto a tu solicitud.`,
+                                      )}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="rounded-lg bg-[#047857] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#065F46]"
+                                    >
+                                      💬 Contactar WhatsApp
+                                    </a>
+                                  )}
+                                  <a
+                                    href={`mailto:${c.email}?subject=${encodeURIComponent(
+                                      `Contacto Oficial VIDECOL — ${c.companyName || c.firstName}`,
+                                    )}`}
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    ✉ Enviar Correo
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        try {
+                                          await adminDeleteCustomerAction(c.id);
+                                          await refreshSnapshot();
+                                          showToast("ok", `Contacto ${c.email} eliminado.`);
+                                        } catch (e) {
+                                          showToast("err", e instanceof Error ? e.message : "Error");
+                                        }
+                                      })
+                                    }
+                                    className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                  >
+                                    🗑 Eliminar
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Información Completa Enviada en el Formulario Web (si aplica) */}
+                            {(c.leadFormDetails || c.internalNotes) && (
+                              <div className="mt-3 rounded-xl border border-amber-300/80 bg-amber-50/70 p-3 text-xs text-slate-800">
+                                <p className="font-bold text-amber-950">
+                                  📋 Información Completa Recibida del Formulario Web:
+                                </p>
+                                {c.leadFormDetails ? (
+                                  <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Radicado y Fecha:</span>{" "}
+                                      <strong className="font-mono">{c.leadFormDetails.inquiryId}</strong> ·{" "}
+                                      {new Date(c.leadFormDetails.submittedAt).toLocaleString("es-CO")}
+                                    </div>
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Empresa / Negocio:</span>{" "}
+                                      <strong>{c.leadFormDetails.company}</strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Teléfono / WhatsApp:</span>{" "}
+                                      <strong>{c.leadFormDetails.phone}</strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Ciudad / Dpto:</span>{" "}
+                                      <strong>{c.leadFormDetails.city}</strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Línea de Interés:</span>{" "}
+                                      <strong>{c.leadFormDetails.productType}</strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-[11px] text-slate-500">Volumen Proyectado:</span>{" "}
+                                      <strong>{c.leadFormDetails.volume}</strong>
+                                    </div>
+                                    <div className="sm:col-span-2 lg:col-span-3 rounded-lg bg-white/90 p-2.5">
+                                      <span className="block text-[11px] font-bold text-slate-500">
+                                        Mensaje Enviado por el Interesado:
+                                      </span>
+                                      <p className="mt-0.5 whitespace-pre-wrap text-slate-900">
+                                        {c.leadFormDetails.message}
+                                      </p>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-slate-700">
+                                    {c.internalNotes}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* ================================================================
               8. ENVÍOS Y LOGÍSTICA PREMIUM (/admin/shipping · SHP-2026-XXXXXX)

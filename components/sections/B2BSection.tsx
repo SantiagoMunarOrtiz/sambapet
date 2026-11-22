@@ -21,6 +21,7 @@ const INITIAL_FORM: B2BFormPayload = {
   name: "",
   company: "",
   email: "",
+  phone: "",
   country: "",
   productType: "Distribución de Productos Ecológicos y Bolsas Compostables VIDECOL",
   volume: "100 – 500 Unidades o Paquetes / Mes",
@@ -142,6 +143,7 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                       Referencia: res.inquiryId ?? "DIST",
                       Nombre: values.name,
                       Empresa: values.company,
+                      Telefono_WhatsApp: values.phone ?? "",
                       Correo: values.email,
                       Ciudad_Departamento: values.country,
                       Linea_Distribucion: values.productType,
@@ -443,6 +445,24 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
                     </div>
 
                     <div>
+                      <label
+                        htmlFor="dist-phone"
+                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
+                      >
+                        Teléfono / WhatsApp de Contacto *
+                      </label>
+                      <input
+                        id="dist-phone"
+                        type="tel"
+                        autoComplete="tel"
+                        value={values.phone ?? ""}
+                        onChange={(e) => updateField("phone", e.target.value)}
+                        placeholder="Ej. +57 300 123 4567"
+                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
                       <label
                         htmlFor="dist-city"
                         className="block text-xs font-semibold uppercase tracking-wider text-mute"

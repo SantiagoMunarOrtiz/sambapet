@@ -11,6 +11,7 @@ export type B2BFormPayload = {
   name: string;
   company: string;
   email: string;
+  phone?: string;
   country: string;
   productType: string;
   volume: string;
@@ -42,6 +43,7 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     name: (payload.name ?? "").trim().slice(0, 150),
     company: (payload.company ?? "").trim().slice(0, 150),
     email: (payload.email ?? "").trim().slice(0, 200),
+    phone: (payload.phone ?? "").trim().slice(0, 60),
     country: (payload.country ?? "").trim().slice(0, 120),
     productType: (payload.productType ?? "").trim().slice(0, 120),
     volume: (payload.volume ?? "").trim().slice(0, 120),
@@ -51,9 +53,9 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
   const fieldErrors: Partial<Record<keyof B2BFormPayload, string>> = {};
 
   if (clean.name.length < 2) fieldErrors.name = "Por favor ingresa tu nombre completo.";
-  if (clean.company.length < 2) fieldErrors.company = "Por favor ingresa el nombre de tu empresa.";
-  if (!EMAIL_RE.test(clean.email)) fieldErrors.email = "Por favor ingresa un correo corporativo válido.";
-  if (clean.country.length < 2) fieldErrors.country = "Por favor indica tu país o ciudad.";
+  if (clean.company.length < 2) fieldErrors.company = "Por favor ingresa el nombre de tu empresa o negocio.";
+  if (!EMAIL_RE.test(clean.email)) fieldErrors.email = "Por favor ingresa un correo electrónico válido.";
+  if (clean.country.length < 2) fieldErrors.country = "Por favor indica tu ciudad o departamento.";
   if (!clean.productType) fieldErrors.productType = "Por favor selecciona el tipo de producto.";
   if (!clean.volume) fieldErrors.volume = "Por favor selecciona el volumen aproximado.";
   if (clean.message.length < 10) {
@@ -70,25 +72,49 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
 
   const inquiryId = `B2B-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const nowIso = new Date().toISOString();
+  const effectivePhone = clean.phone || clean.country;
 
-  // 1. Persist B2B / Supplier / Distributor lead in Commerce DB (CRM + Admin Notification + Audit Log)
+  // 1. Persist B2B / Supplier / Distributor lead in Commerce DB & PostgreSQL (CRM + Admin Notification + Audit Log)
   await commerceDb.withTransaction((db, outbox) => {
     const emailLower = clean.email.toLowerCase();
     const existingCustomer = db.customers.find((c) => c.email.toLowerCase() === emailLower);
     const nameParts = clean.name.split(/\s+/);
     const firstName = nameParts[0] || clean.name;
     const lastName = nameParts.slice(1).join(" ") || clean.company;
-    const inquirySummaryNote = `[${inquiryId} · ${nowIso.slice(0, 10)}] Empresa: ${clean.company} | Línea: ${clean.productType} | Volumen: ${clean.volume} | Ciudad/País: ${clean.country} | Mensaje: ${clean.message}`;
+    const inquirySummaryNote = `[${inquiryId} · ${nowIso.slice(0, 10)}] Empresa: ${clean.company} | Teléfono/WhatsApp: ${effectivePhone} | Línea: ${clean.productType} | Volumen: ${clean.volume} | Ciudad: ${clean.country} | Mensaje: ${clean.message}`;
+
+    const structuredLead = {
+      inquiryId,
+      submittedAt: nowIso,
+      name: clean.name,
+      company: clean.company,
+      email: clean.email,
+      phone: effectivePhone,
+      city: clean.country,
+      productType: clean.productType,
+      volume: clean.volume,
+      message: clean.message,
+    };
 
     if (existingCustomer) {
       existingCustomer.companyName = clean.company;
+      if (clean.phone) existingCustomer.phone = clean.phone;
       existingCustomer.isWholesale = true;
       existingCustomer.updatedAt = nowIso;
-      if (!existingCustomer.tags.includes("B2B_PROVEEDOR")) {
-        existingCustomer.tags.push("B2B_PROVEEDOR");
-      }
-      if (!existingCustomer.tags.includes("MAYORISTA")) {
-        existingCustomer.tags.push("MAYORISTA");
+      existingCustomer.leadFormDetails = structuredLead;
+      existingCustomer.customerOrigin =
+        existingCustomer.totalOrders > 0 ? "COMPRADOR_Y_FORMULARIO" : "FORMULARIO_WEB";
+      existingCustomer.customerTier =
+        existingCustomer.tierOverride ??
+        (existingCustomer.totalOrders >= 2 || existingCustomer.totalSpentCop >= 300000
+          ? "PRO"
+          : existingCustomer.totalOrders >= 1
+            ? "NORMAL"
+            : "INTERESADO");
+      for (const tag of ["FORMULARIO_WEB", "INTERESADO", "B2B_PROVEEDOR", "MAYORISTA"]) {
+        if (!existingCustomer.tags.includes(tag)) {
+          existingCustomer.tags.push(tag);
+        }
       }
       existingCustomer.internalNotes = existingCustomer.internalNotes
         ? `${inquirySummaryNote}\n${existingCustomer.internalNotes}`
@@ -99,26 +125,30 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
         firstName,
         lastName,
         email: clean.email,
-        phone: clean.country,
+        phone: effectivePhone,
         documentType: "NIT",
-        documentNumber: "PENDIENTE-B2B",
+        documentNumber: "FORMULARIO-WEB",
         companyName: clean.company,
         isWholesale: true,
         marketingConsent: true,
         whatsappConsent: true,
-        tags: ["B2B_PROVEEDOR", "MAYORISTA"],
-        segments: ["B2B_CORPORATE"],
+        tags: ["FORMULARIO_WEB", "INTERESADO", "B2B_PROVEEDOR", "MAYORISTA"],
+        segments: ["B2B_CORPORATE", clean.country],
         internalNotes: inquirySummaryNote,
         totalOrders: 0,
         totalSpentCop: 0,
+        customerOrigin: "FORMULARIO_WEB",
+        customerTier: "INTERESADO",
+        tierOverride: null,
+        leadFormDetails: structuredLead,
         createdAt: nowIso,
         updatedAt: nowIso,
         addresses: [
           {
             id: `addr-b2b-${crypto.randomUUID().slice(0, 6)}`,
-            label: "Sede Corporativa",
+            label: "Formulario Web",
             recipient: clean.name,
-            phone: clean.country,
+            phone: effectivePhone,
             addressLine1: clean.company,
             city: clean.country,
             department: clean.country,
