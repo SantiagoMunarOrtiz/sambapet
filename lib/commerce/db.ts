@@ -192,13 +192,21 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.warrantyInfo || seedProd.warrantyInfo;
       existingProd.sustainability =
         existingProd.sustainability ?? seedProd.sustainability;
-      if (
-        existingProd.id === "prod-fil-001" &&
-        existingProd.images.length < seedProd.images.length
-      ) {
-        existingProd.images = seedProd.images;
+      if (existingProd.id === "prod-fil-001") {
+        if (existingProd.images.length < seedProd.images.length) {
+          existingProd.images = seedProd.images;
+        }
+        existingProd.options = seedProd.options;
         for (const v of existingProd.variants) {
-          v.imageUrl = seedProd.images[0]?.url ?? v.imageUrl;
+          if (v.id === "var-fil-001-fam" || v.sku === "KIT-001-FAM") {
+            v.title = "Pack Familiar (Filtro + 2 Cartuchos)";
+            v.selectedOptions = [
+              { name: "Presentación", value: "Pack Familiar (Filtro + 2 Cartuchos)" },
+            ];
+            v.imageUrl = "/images/filtro-imagenes/producto-3.webp";
+          } else {
+            v.imageUrl = "/images/filtro-imagenes/producto-1.webp";
+          }
         }
       }
       if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {

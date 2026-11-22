@@ -333,7 +333,17 @@ export function ProductCard({
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setSelectedVariantIdx(idx)}
+                    onClick={() => {
+                      setSelectedVariantIdx(idx);
+                      if (v.image?.url) {
+                        const matchedImgIdx = galleryImages.findIndex(
+                          (img) => img.url === v.image?.url,
+                        );
+                        if (matchedImgIdx !== -1) {
+                          setActiveImageIdx(matchedImgIdx);
+                        }
+                      }
+                    }}
                     aria-pressed={selected}
                     title={v.title}
                     className={`flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#047857] ${

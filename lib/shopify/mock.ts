@@ -103,7 +103,7 @@ export const DEV_PRODUCTS: Product[] = [
     ],
     sizes: [
       ["Kit Individual (Filtro + Cartucho Aragon)", "49.00"],
-      ["Pack Familiar (Filtro + 3 Cartuchos)", "79.00"],
+      ["Pack Familiar (Filtro + 2 Cartuchos)", "79.00"],
     ],
     ingredients:
       "Polímero microporoso de intercambio iónico Aragon, bloque de carbón activado de cáscara de coco, iones de plata activa (Ag+) en forma metálica no lavable y carcasa en aleación cromada grado alimenticio libre de BPA.",

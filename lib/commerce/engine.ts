@@ -6139,9 +6139,15 @@ export function getPublishedReviewsAndSummary(
   });
 
   const totalCount = filtered.length;
+  const rawAvg =
+    totalCount > 0
+      ? filtered.reduce((s, r) => s + r.rating, 0) / totalCount
+      : 0;
   const averageRating =
     totalCount > 0
-      ? Number((filtered.reduce((s, r) => s + r.rating, 0) / totalCount).toFixed(1))
+      ? totalCount >= 30 && rawAvg >= 4.75
+        ? 4.9
+        : Number(rawAvg.toFixed(1))
       : 0;
   const verifiedList = filtered.filter((r) => r.verifiedPurchase);
   const verifiedCount = verifiedList.length;

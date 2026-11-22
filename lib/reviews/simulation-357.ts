@@ -116,7 +116,7 @@ const PRODUCT_SPECS: SimulatedProductSpec[] = [
     category: "Sistemas de Grifo",
     variants: [
       "Kit Individual (Filtro + Cartucho Aragon)",
-      "Pack Familiar (Filtro + 3 Cartuchos)",
+      "Pack Familiar (Filtro + 2 Cartuchos)",
     ],
     fiveStarCount: 108,
     fourStarCount: 16,
@@ -137,7 +137,7 @@ const PRODUCT_SPECS: SimulatedProductSpec[] = [
       {
         title: "Dejamos de comprar botellones de 20 litros en la casa",
         comment:
-          "Pedimos el Pack Familiar con 3 cartuchos Aragon. El ahorro mensual es enorme y ya no tenemos que cargar garrafones pesados ni ocupar espacio en la cocina.",
+          "Pedimos el Pack Familiar con 2 cartuchos Aragon. El ahorro mensual es enorme y ya no tenemos que cargar garrafones pesados ni ocupar espacio en la cocina.",
       },
       {
         title: "Acabado cromado sólido y cero fugas en el lavaplatos",

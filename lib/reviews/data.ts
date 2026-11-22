@@ -52,7 +52,7 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
     category: "Filtros de Agua",
     variants: [
       "Kit Individual (Filtro + Cartucho Aragon)",
-      "Pack Familiar (Filtro + 3 Cartuchos)",
+      "Pack Familiar (Filtro + 2 Cartuchos)",
     ],
   },
   {
