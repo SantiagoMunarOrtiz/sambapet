@@ -4857,6 +4857,9 @@ export async function updateCatalogProductAndVariant(input: {
         variant.selectedOptions = [{ name: "Presentación", value: variant.title }];
       }
       if (input.stockUnitLabel && input.stockUnitLabel.trim() !== variant.stockUnitLabel) {
+        changes.push(
+          `Unidad (${variant.sku}): "${variant.stockUnitLabel}" → "${input.stockUnitLabel.trim()}"`,
+        );
         variant.stockUnitLabel = escapeHtmlText(input.stockUnitLabel.trim());
       }
       if (input.sku && input.sku.trim().toUpperCase() !== variant.sku) {
@@ -4875,15 +4878,19 @@ export async function updateCatalogProductAndVariant(input: {
         }
       }
       if (input.sellingPrice !== undefined && input.sellingPrice > 0) {
-        changes.push(
-          `Precio (${variant.sku}): $${variant.sellingPrice.toLocaleString("es-CO")} → $${input.sellingPrice.toLocaleString("es-CO")} COP`,
-        );
+        if (input.sellingPrice !== variant.sellingPrice) {
+          changes.push(
+            `Precio (${variant.sku}): $${variant.sellingPrice.toLocaleString("es-CO")} → $${input.sellingPrice.toLocaleString("es-CO")} COP`,
+          );
+        }
         variant.sellingPrice = input.sellingPrice;
       }
       if (input.purchaseCost !== undefined && input.purchaseCost >= 0) {
-        changes.push(
-          `Costo (${variant.sku}): $${variant.purchaseCost.toLocaleString("es-CO")} → $${input.purchaseCost.toLocaleString("es-CO")} COP`,
-        );
+        if (input.purchaseCost !== variant.purchaseCost) {
+          changes.push(
+            `Costo (${variant.sku}): $${variant.purchaseCost.toLocaleString("es-CO")} → $${input.purchaseCost.toLocaleString("es-CO")} COP`,
+          );
+        }
         variant.purchaseCost = input.purchaseCost;
         variant.costIncomplete = input.purchaseCost === 0;
         for (const lvl of db.inventoryLevels) {
@@ -4893,6 +4900,13 @@ export async function updateCatalogProductAndVariant(input: {
         }
       }
       if (input.compareAtPrice !== undefined) {
+        const prevCompare = variant.compareAtPrice ?? null;
+        const nextCompare = input.compareAtPrice ?? null;
+        if (prevCompare !== nextCompare) {
+          const prevLabel = prevCompare ? `$${prevCompare.toLocaleString("es-CO")} COP` : "Sin oferta";
+          const nextLabel = nextCompare ? `$${nextCompare.toLocaleString("es-CO")} COP` : "Sin oferta";
+          changes.push(`Oferta Precio Antes (${variant.sku}): ${prevLabel} → ${nextLabel}`);
+        }
         variant.compareAtPrice = input.compareAtPrice;
       }
       variant.profitMarginPercent =
@@ -4941,6 +4955,13 @@ export async function deleteCatalogProduct(input: {
       );
     }
 
+    const deletedSkus = prod.variants
+      .map((v) => `${v.sku} ($${v.sellingPrice.toLocaleString("es-CO")} COP)`)
+      .join(", ");
+    const deletedStockTotal = db.inventoryLevels
+      .filter((l) => variantIds.includes(l.variantId))
+      .reduce((acc, l) => acc + l.available, 0);
+
     db.products.splice(idx, 1);
     db.inventoryLevels = db.inventoryLevels.filter((l) => !variantIds.includes(l.variantId));
 
@@ -4950,7 +4971,7 @@ export async function deleteCatalogProduct(input: {
       action: "PRODUCT_DELETED",
       entityType: "Product",
       entityId: prod.id,
-      summary: `Producto ${prod.reference} (${prod.title}) y sus niveles de stock fueron eliminados del catálogo.`,
+      summary: `Producto ${prod.reference} ("${prod.title}") eliminado del catálogo · Variantes: [${deletedSkus}] · Stock retirado: ${deletedStockTotal} uds.`,
     });
     outbox.emit("inventory.updated", { deletedProductId: prod.id });
 
@@ -6663,7 +6684,7 @@ export function filterAdminSnapshotForSession(
     inventoryMovements: (whScope
       ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
       : db.inventoryMovements
-    ).slice(0, 60),
+    ).slice(0, 200),
     stockTransfers: whScope
       ? db.stockTransfers.filter(
           (t) =>
@@ -6703,8 +6724,11 @@ export function filterAdminSnapshotForSession(
       : [],
     returns: canReadReturns ? db.returns : [],
     discounts: canReadDiscounts ? db.discounts : [],
-    notifications: db.notifications.slice(0, 30),
-    auditLogs: isEffectiveOwner ? db.auditLogs.slice(0, 40) : [],
+    notifications: db.notifications.slice(0, 60),
+    auditLogs:
+      isEffectiveOwner || isOwnerRole(role) || role === "ADMIN"
+        ? db.auditLogs.slice(0, 500)
+        : [],
   };
 }
 

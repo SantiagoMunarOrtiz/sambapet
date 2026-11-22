@@ -88,7 +88,8 @@ export type AdminSection =
   | "returns"
   | "discounts"
   | "analytics"
-  | "settings";
+  | "settings"
+  | "audit";
 
 type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 
@@ -185,7 +186,8 @@ type PrimarySectionId =
   | "orders"
   | "customers"
   | "analytics"
-  | "settings";
+  | "settings"
+  | "audit";
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: PrimarySectionId;
@@ -249,6 +251,13 @@ const PRIMARY_NAV_ITEMS: Array<{
     ],
     childSections: ["settings", "payments", "warehouses", "purchasing", "discounts"],
   },
+  {
+    id: "audit",
+    label: "Auditoría 100%",
+    description: "Historial de usuarios, qué eliminan, editan y cambian",
+    requiredPermissions: ["products:read", "settings:read"],
+    childSections: ["audit"],
+  },
 ];
 
 const SECTION_TITLES: Record<AdminSection, string> = {
@@ -267,6 +276,7 @@ const SECTION_TITLES: Record<AdminSection, string> = {
   warehouses: "Configuración · Bodegas y traslados",
   purchasing: "Configuración · Proveedores y órdenes de compra",
   discounts: "Configuración · Códigos de descuento",
+  audit: "🛡️ Auditoría 100% · Historial de Usuarios, Ediciones y Eliminaciones",
 };
 
 const SHIPMENT_STATUS_LABELS: Record<ShipmentStatus, string> = {
@@ -559,6 +569,16 @@ export function EnterpriseAdminClient({
     } | null>(null);
   const [ordersAttentionFilterOnly, setOrdersAttentionFilterOnly] =
     useState(false);
+
+  // 100% Audit & History Center Filter State
+  const [auditSearchQuery, setAuditSearchQuery] = useState("");
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState<
+    "ALL" | "DELETED" | "EDITED" | "CREATED" | "STOCK_MOVEMENTS" | "SECURITY"
+  >("ALL");
+  const [auditModuleFilter, setAuditModuleFilter] = useState<
+    "ALL" | "PRODUCTS" | "INVENTORY" | "CUSTOMERS" | "ORDERS" | "SHIPPING" | "REVIEWS_DISCOUNTS" | "SECURITY_ADMIN"
+  >("ALL");
+  const [auditActorFilter, setAuditActorFilter] = useState<string>("ALL");
 
   // Close mobile navigation drawer on Escape key
   useEffect(() => {
@@ -1257,6 +1277,7 @@ export function EnterpriseAdminClient({
               <span className="shrink-0 px-1.5 text-xs font-bold text-slate-500">Ajustes:</span>
               {[
                 { id: "settings" as const, label: "🔐 Equipo y permisos" },
+                { id: "audit" as const, label: `🛡️ Auditoría 100% (${data.auditLogs.length})` },
                 { id: "payments" as const, label: "💳 Pagos Wompi y COD" },
                 { id: "warehouses" as const, label: `🏢 Bodegas (${data.warehouses.length})` },
                 {
@@ -6648,11 +6669,25 @@ export function EnterpriseAdminClient({
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Registro Inmutable de Auditoría de Seguridad y Operaciones (Audit Log)
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      🛡️ Registro Inmutable de Auditoría de Seguridad y Operaciones (Vista Rápida)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Mostrando los últimos eventos registrados. Abre el Centro de Auditoría 100% para filtrar por usuario, eliminaciones, ediciones (Antes → Después) y módulos.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection("audit")}
+                    className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#065F46]"
+                  >
+                    🛡️ Abrir Auditoría 100% e Historial Completo ({data.auditLogs.length})
+                  </button>
+                </div>
                 <ul className="mt-4 divide-y divide-slate-100 text-xs">
-                  {data.auditLogs.map((log) => (
+                  {data.auditLogs.slice(0, 12).map((log) => (
                     <li key={log.id} className="flex flex-wrap justify-between gap-2 py-2.5">
                       <div>
                         <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold">
@@ -6670,6 +6705,807 @@ export function EnterpriseAdminClient({
               </div>
             </div>
           )}
+
+          {/* ================================================================
+              15. CENTRO DE AUDITORÍA 100% E HISTORIAL DE USUARIOS Y CAMBIOS
+             ================================================================ */}
+          {section === "audit" && (() => {
+            type AuditCategory = "DELETED" | "EDITED" | "CREATED" | "STOCK_MOVEMENTS" | "SECURITY";
+            type AuditModule =
+              | "PRODUCTS"
+              | "INVENTORY"
+              | "CUSTOMERS"
+              | "ORDERS"
+              | "SHIPPING"
+              | "REVIEWS_DISCOUNTS"
+              | "SECURITY_ADMIN";
+
+            interface UnifiedAuditRecord {
+              id: string;
+              createdAt: string;
+              actorEmail: string;
+              actorRole: string;
+              action: string;
+              actionLabel: string;
+              category: AuditCategory;
+              module: AuditModule;
+              moduleLabel: string;
+              entityType: string;
+              entityId: string;
+              summary: string;
+              changeChips: string[];
+            }
+
+            const classifyActionCategory = (action: string): AuditCategory => {
+              const upper = action.toUpperCase();
+              if (
+                upper.includes("DELETE") ||
+                upper.includes("ARCHIVED") ||
+                upper.includes("CLEARED") ||
+                upper.includes("REMOVED")
+              ) {
+                return "DELETED";
+              }
+              if (
+                upper.includes("LOGIN") ||
+                upper.includes("LOGOUT") ||
+                upper.includes("ROLE_SWITCH") ||
+                upper.includes("AUTH") ||
+                upper.includes("WOMPI_CREDENTIALS") ||
+                upper.includes("WOMPI_LIVE")
+              ) {
+                return "SECURITY";
+              }
+              if (
+                upper.includes("CREATED") ||
+                upper.includes("RESTORED") ||
+                upper.includes("RECEIVED") ||
+                upper.includes("SUBMITTED") ||
+                upper.includes("IMPORTED")
+              ) {
+                return "CREATED";
+              }
+              return "EDITED";
+            };
+
+            const classifyModule = (entityType: string, action: string): { module: AuditModule; label: string } => {
+              const et = entityType.toLowerCase();
+              const act = action.toUpperCase();
+              if (et.includes("product") || act.includes("PRODUCT_")) {
+                return { module: "PRODUCTS", label: "📦 Productos y Ofertas" };
+              }
+              if (
+                et.includes("inventory") ||
+                et.includes("warehouse") ||
+                et.includes("transfer") ||
+                et.includes("purchaseorder") ||
+                et.includes("supplier") ||
+                act.includes("INVENTORY_") ||
+                act.includes("WAREHOUSE_") ||
+                act.includes("TRANSFER_") ||
+                act.includes("SUPPLIER_") ||
+                act.includes("PURCHASE_ORDER")
+              ) {
+                return { module: "INVENTORY", label: "📊 Inventario, Bodegas y Proveedores" };
+              }
+              if (
+                et.includes("customer") ||
+                et.includes("b2binquiry") ||
+                et.includes("abandonedcart") ||
+                act.includes("CUSTOMER_") ||
+                act.includes("B2B_") ||
+                act.includes("ABANDONED_CART")
+              ) {
+                return { module: "CUSTOMERS", label: "👥 Clientes, Niveles y Formularios" };
+              }
+              if (
+                et.includes("order") ||
+                et.includes("payment") ||
+                et.includes("cod") ||
+                act.includes("ORDER_") ||
+                act.includes("PAYMENT_") ||
+                act.includes("COD_")
+              ) {
+                return { module: "ORDERS", label: "🛒 Pedidos, Pagos y Contra Entrega" };
+              }
+              if (
+                et.includes("shipment") ||
+                et.includes("return") ||
+                act.includes("SHIPMENT_") ||
+                act.includes("RETURN_")
+              ) {
+                return { module: "SHIPPING", label: "🚚 Envíos y Devoluciones" };
+              }
+              if (
+                et.includes("review") ||
+                et.includes("discount") ||
+                act.includes("REVIEW") ||
+                act.includes("DISCOUNT_")
+              ) {
+                return { module: "REVIEWS_DISCOUNTS", label: "★ Reseñas y Descuentos" };
+              }
+              return { module: "SECURITY_ADMIN", label: "🔐 Usuarios Admin y Seguridad" };
+            };
+
+            const humanizeActionCode = (action: string, category: AuditCategory): string => {
+              const map: Record<string, string> = {
+                PRODUCT_CREATED: "Creó Producto en Catálogo",
+                PRODUCT_UPDATED: "Editó Producto / Precio / Oferta",
+                PRODUCT_DELETED: "Eliminó Producto del Catálogo",
+                INVENTORY_ADJUSTED: "Ajustó Existencias de Inventario",
+                INVENTORY_LOW_STOCK_THRESHOLD_UPDATED: "Cambió Stock Mínimo de Alerta",
+                INVENTORY_KARDEX_MOVEMENT: "Movimiento Kardex de Stock",
+                CUSTOMER_CREATED: "Registró Nuevo Cliente",
+                CUSTOMER_UPDATED: "Editó Ficha de Cliente",
+                CUSTOMER_TIER_UPDATED: "Cambió Nivel de Cliente (PRO / Normal / Interesado)",
+                CUSTOMER_ARCHIVED_IN_ADMIN: "Ocultó Cliente en Panel (Conservado en DB)",
+                CUSTOMER_RESTORED_IN_ADMIN: "Restauró Cliente desde PostgreSQL",
+                B2B_SUPPLIER_INQUIRY_RECEIVED: "Recibió Formulario de Distribuidor / Interesado",
+                ORDER_CREATED: "Nuevo Pedido Creado",
+                ORDER_STATUS_CHANGED: "Cambió Estado de Pedido",
+                ORDER_FULFILLMENT_UPDATED: "Actualizó Alistamiento / Despacho de Pedido",
+                ORDER_CANCELLED: "Canceló Pedido y Liberó Stock",
+                ORDER_DELETED: "Eliminó Pedido del Sistema",
+                COD_ORDER_CONFIRMED: "Confirmó Pedido Contra Entrega (COD)",
+                COD_DELIVERY_UPDATED: "Actualizó Entrega / Recaudo Contra Entrega",
+                COD_SETTINGS_UPDATED: "Modificó Reglas de Contra Entrega",
+                PAYMENT_RECONCILED_MANUAL: "Concilió Pago Manualmente",
+                PAYMENT_DISBURSED_TO_BANK: "Marcó Pago Desembolsado en Banco",
+                SHIPMENT_CREATED: "Generó Guía de Envío",
+                SHIPMENT_TRACKING_UPDATED: "Registró Evento de Rastreo de Envío",
+                RETURN_CREATED: "Registró Solicitud de Devolución (RMA)",
+                RETURN_INSPECTED: "Inspeccionó Devolución y Reintegró Stock",
+                WAREHOUSE_CREATED: "Creó Nueva Bodega",
+                WAREHOUSE_DELETED: "Eliminó Bodega",
+                SUPPLIER_CREATED: "Registró Nuevo Proveedor",
+                SUPPLIER_DELETED: "Eliminó Proveedor",
+                TRANSFER_CREATED: "Creó Traslado entre Bodegas",
+                TRANSFER_RECEIVED: "Recibió Traslado en Bodega Destino",
+                PURCHASE_ORDER_CREATED: "Emitió Orden de Compra a Proveedor",
+                PURCHASE_ORDER_RECEIVED: "Recibió Mercancía de Orden de Compra",
+                DISCOUNT_CREATED: "Creó Código de Descuento",
+                DISCOUNT_DELETED: "Eliminó Código de Descuento",
+                CUSTOMER_REVIEW_SUBMITTED: "Nueva Reseña de Cliente Recibida",
+                REVIEW_MODERATED: "Moderó / Cambió Estado de Reseña",
+                CUSTOMER_REVIEWS_IMPORTED: "Importó Lote de Reseñas",
+                HISTORICAL_REVIEWS_RESTORED: "Restauró Reseñas Históricas",
+                STAFF_ACCOUNT_CREATED: "Creó Cuenta de Usuario Admin / Equipo",
+                STAFF_ACCOUNT_UPDATED: "Editó Permisos / Cuenta de Usuario Admin",
+                STAFF_ACCOUNT_STATUS_CHANGED: "Activó / Desactivó Usuario Admin",
+                STAFF_ACCOUNT_DELETED: "Eliminó Cuenta de Usuario Admin",
+                ADMIN_LOGIN_SUCCESS: "Inicio de Sesión Exitoso en Admin",
+                ADMIN_LOGIN_FAILED: "Intento Fallido de Inicio de Sesión",
+                ADMIN_LOGOUT: "Cerró Sesión en Admin",
+                ADMIN_ROLE_SWITCHED: "Cambió Rol Activo de Simulación",
+                OPERATIONAL_DATA_CLEARED: "Vació Tablas Operativas del Sistema",
+                ABANDONED_CART_CONFIG_UPDATED: "Editó Configuración de Carritos Abandonados",
+                WOMPI_CREDENTIALS_UPDATED: "Actualizó Credenciales de Pasarela Wompi",
+                WOMPI_LIVE_PAYMENTS_UPDATED: "Cambió Autorización de Pagos en Vivo Wompi",
+              };
+              if (map[action]) return map[action];
+              if (category === "DELETED") return `Eliminó / Ocultó (${action})`;
+              if (category === "CREATED") return `Creó / Registró (${action})`;
+              if (category === "SECURITY") return `Evento de Seguridad (${action})`;
+              return `Editó / Modificó (${action})`;
+            };
+
+            const extractChangeChips = (summary: string): string[] => {
+              const parts = summary
+                .split(" · ")
+                .map((s) => s.trim())
+                .filter((s) => s.includes("→") || s.toLowerCase().includes("actualizad") || s.toLowerCase().includes("eliminad") || s.toLowerCase().includes("stock"));
+              return parts;
+            };
+
+            const auditRecordsFromLogs: UnifiedAuditRecord[] = data.auditLogs.map((log) => {
+              const category = classifyActionCategory(log.action);
+              const modInfo = classifyModule(log.entityType, log.action);
+              return {
+                id: log.id,
+                createdAt: log.createdAt,
+                actorEmail: log.actorEmail || "sistema@videcol.co",
+                actorRole: log.actorRole || "ADMIN",
+                action: log.action,
+                actionLabel: humanizeActionCode(log.action, category),
+                category,
+                module: modInfo.module,
+                moduleLabel: modInfo.label,
+                entityType: log.entityType,
+                entityId: log.entityId,
+                summary: log.summary,
+                changeChips: extractChangeChips(log.summary),
+              };
+            });
+
+            const warehouseNameById = new Map(
+              data.warehouses.map((w) => [w.id, `${w.name} (${w.code})`]),
+            );
+
+            const auditRecordsFromMovements: UnifiedAuditRecord[] = data.inventoryMovements.map((mov) => {
+              const sign = mov.quantityDelta >= 0 ? `+${mov.quantityDelta}` : `${mov.quantityDelta}`;
+              const whLabel = warehouseNameById.get(mov.warehouseId) ?? mov.warehouseId;
+              const summaryText = `SKU ${mov.sku} (${mov.productTitle ?? mov.reference}) en ${whLabel} · Cantidad: ${sign} uds · Stock Antes → Después: ${mov.previousAvailable} → ${mov.newAvailable} uds · Motivo: ${mov.reason || mov.category}`;
+              return {
+                id: `kardex-${mov.id}`,
+                createdAt: mov.timestamp,
+                actorEmail: mov.userResponsible || "admin@quavite.co",
+                actorRole: "INVENTORY_KARDEX",
+                action: `KARDEX_${mov.category}`,
+                actionLabel: `Movimiento de Stock (${mov.category})`,
+                category: "STOCK_MOVEMENTS",
+                module: "INVENTORY",
+                moduleLabel: "📊 Inventario, Bodegas y Proveedores",
+                entityType: "InventoryMovement",
+                entityId: mov.sku,
+                summary: summaryText,
+                changeChips: [
+                  `Delta: ${sign} uds`,
+                  `Stock: ${mov.previousAvailable} → ${mov.newAvailable} uds`,
+                  `Bodega: ${whLabel}`,
+                ],
+              };
+            });
+
+            const allUnifiedRecords: UnifiedAuditRecord[] = [
+              ...auditRecordsFromLogs,
+              ...auditRecordsFromMovements,
+            ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+            const totalDeletedCount = allUnifiedRecords.filter((r) => r.category === "DELETED").length;
+            const totalEditedCount = allUnifiedRecords.filter((r) => r.category === "EDITED").length;
+            const totalCreatedCount = allUnifiedRecords.filter((r) => r.category === "CREATED").length;
+            const totalStockMovCount = allUnifiedRecords.filter((r) => r.category === "STOCK_MOVEMENTS").length;
+            const totalSecurityCount = allUnifiedRecords.filter((r) => r.category === "SECURITY").length;
+
+            // Distinct users summary
+            const userActivityMap = new Map<
+              string,
+              {
+                email: string;
+                role: string;
+                total: number;
+                deleted: number;
+                edited: number;
+                created: number;
+                security: number;
+                lastActiveAt: string;
+              }
+            >();
+            for (const rec of allUnifiedRecords) {
+              const key = rec.actorEmail.toLowerCase();
+              const existing = userActivityMap.get(key);
+              if (!existing) {
+                userActivityMap.set(key, {
+                  email: rec.actorEmail,
+                  role: rec.actorRole,
+                  total: 1,
+                  deleted: rec.category === "DELETED" ? 1 : 0,
+                  edited: rec.category === "EDITED" || rec.category === "STOCK_MOVEMENTS" ? 1 : 0,
+                  created: rec.category === "CREATED" ? 1 : 0,
+                  security: rec.category === "SECURITY" ? 1 : 0,
+                  lastActiveAt: rec.createdAt,
+                });
+              } else {
+                existing.total += 1;
+                if (rec.category === "DELETED") existing.deleted += 1;
+                if (rec.category === "EDITED" || rec.category === "STOCK_MOVEMENTS") existing.edited += 1;
+                if (rec.category === "CREATED") existing.created += 1;
+                if (rec.category === "SECURITY") existing.security += 1;
+                if (new Date(rec.createdAt).getTime() > new Date(existing.lastActiveAt).getTime()) {
+                  existing.lastActiveAt = rec.createdAt;
+                }
+              }
+            }
+            const userSummaries = Array.from(userActivityMap.values()).sort((a, b) => b.total - a.total);
+
+            const filteredAuditRecords = allUnifiedRecords.filter((rec) => {
+              if (auditCategoryFilter !== "ALL" && rec.category !== auditCategoryFilter) {
+                return false;
+              }
+              if (auditModuleFilter !== "ALL" && rec.module !== auditModuleFilter) {
+                return false;
+              }
+              if (
+                auditActorFilter !== "ALL" &&
+                rec.actorEmail.toLowerCase() !== auditActorFilter.toLowerCase()
+              ) {
+                return false;
+              }
+              if (auditSearchQuery.trim()) {
+                const q = auditSearchQuery.trim().toLowerCase();
+                const haystack = `${rec.actorEmail} ${rec.actorRole} ${rec.action} ${rec.actionLabel} ${rec.moduleLabel} ${rec.entityType} ${rec.entityId} ${rec.summary}`.toLowerCase();
+                if (!haystack.includes(q)) return false;
+              }
+              return true;
+            });
+
+            const getCategoryBadgeStyle = (cat: AuditCategory) => {
+              switch (cat) {
+                case "DELETED":
+                  return {
+                    badge: "border-red-300 bg-red-100 text-red-900",
+                    cardBorder: "border-red-200 bg-red-50/35",
+                    icon: "🗑️ ELIMINÓ / OCULTÓ",
+                  };
+                case "EDITED":
+                  return {
+                    badge: "border-amber-300 bg-amber-100 text-amber-900",
+                    cardBorder: "border-amber-200/80 bg-white",
+                    icon: "✏️ EDITÓ / CAMBIÓ",
+                  };
+                case "CREATED":
+                  return {
+                    badge: "border-emerald-300 bg-emerald-100 text-emerald-900",
+                    cardBorder: "border-emerald-200/80 bg-white",
+                    icon: "➕ CREÓ / RESTAURÓ",
+                  };
+                case "STOCK_MOVEMENTS":
+                  return {
+                    badge: "border-sky-300 bg-sky-100 text-sky-900",
+                    cardBorder: "border-sky-200/80 bg-white",
+                    icon: "📦 KARDEX STOCK",
+                  };
+                case "SECURITY":
+                  return {
+                    badge: "border-violet-300 bg-violet-100 text-violet-900",
+                    cardBorder: "border-violet-200/80 bg-white",
+                    icon: "🔐 ACCESO / SEGURIDAD",
+                  };
+              }
+            };
+
+            return (
+              <div className="space-y-6">
+                {/* Encabezado Principal de Auditoría 100% */}
+                <div className="rounded-2xl border border-emerald-800/20 bg-white p-5 shadow-xs sm:p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <div className="inline-flex items-center gap-2 rounded-full border border-emerald-700/20 bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-900">
+                        <span>🛡️ AUDITORÍA INMUTABLE 100% DE LA APP</span>
+                        <span>·</span>
+                        <span>POSTGRESQL SYNC</span>
+                      </div>
+                      <h3 className="mt-2 text-base font-extrabold text-slate-900 sm:text-lg">
+                        Historial Completo de Usuarios: Qué Eliminan, Qué Editan, Qué Cambian y Qué Crean
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-600">
+                        Cada acción realizada en Productos, Precios y Ofertas, Inventario, Clientes, Pedidos, Pagos, Envíos, Reseñas y Accesos queda grabada con usuario responsable, rol, fecha exacta en Colombia y detalle Antes → Después.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => refreshSnapshot()}
+                        className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        ↻ Actualizar Historial
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadCsv(
+                            `videcol-auditoria-100-app-${new Date().toISOString().slice(0, 10)}.csv`,
+                            [
+                              "ID Evento",
+                              "Fecha y Hora (CO)",
+                              "Usuario (Email)",
+                              "Rol",
+                              "Tipo de Operacion",
+                              "Modulo",
+                              "Accion Codigo",
+                              "Accion Descripcion",
+                              "Entidad",
+                              "ID Entidad",
+                              "Detalle Completo (Antes -> Despues)",
+                            ],
+                            filteredAuditRecords.map((r) => [
+                              r.id,
+                              new Date(r.createdAt).toLocaleString("es-CO"),
+                              r.actorEmail,
+                              r.actorRole,
+                              r.category,
+                              r.moduleLabel,
+                              r.action,
+                              r.actionLabel,
+                              r.entityType,
+                              r.entityId,
+                              r.summary,
+                            ]),
+                          )
+                        }
+                        className="rounded-xl bg-[#047857] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#065F46]"
+                      >
+                        ⬇ Descargar Auditoría CSV ({filteredAuditRecords.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tarjetas KPI Interactivas para Filtrar en 1 Clic */}
+                  <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                    <button
+                      type="button"
+                      onClick={() => setAuditCategoryFilter("ALL")}
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "ALL"
+                          ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                          : "border-slate-200 bg-slate-50/70 text-slate-900 hover:bg-slate-100"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "ALL" ? "text-slate-300" : "text-slate-500"}`}>
+                        📊 Todo el Historial
+                      </p>
+                      <p className="mt-1 text-xl font-black">{allUnifiedRecords.length}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "ALL" ? "text-slate-300" : "text-slate-500"}`}>
+                        100% eventos de la app
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditCategoryFilter(auditCategoryFilter === "DELETED" ? "ALL" : "DELETED")
+                      }
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "DELETED"
+                          ? "border-red-700 bg-red-700 text-white shadow-sm"
+                          : "border-red-200 bg-red-50/70 text-red-950 hover:bg-red-100/70"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "DELETED" ? "text-red-100" : "text-red-700"}`}>
+                        🗑️ Qué Eliminaron
+                      </p>
+                      <p className="mt-1 text-xl font-black">{totalDeletedCount}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "DELETED" ? "text-red-100" : "text-red-700"}`}>
+                        Borrados u ocultados
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditCategoryFilter(auditCategoryFilter === "EDITED" ? "ALL" : "EDITED")
+                      }
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "EDITED"
+                          ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                          : "border-amber-200 bg-amber-50/70 text-amber-950 hover:bg-amber-100/70"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "EDITED" ? "text-amber-100" : "text-amber-800"}`}>
+                        ✏️ Qué Editaron
+                      </p>
+                      <p className="mt-1 text-xl font-black">{totalEditedCount}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "EDITED" ? "text-amber-100" : "text-amber-800"}`}>
+                        Cambios Antes → Después
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditCategoryFilter(auditCategoryFilter === "CREATED" ? "ALL" : "CREATED")
+                      }
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "CREATED"
+                          ? "border-emerald-700 bg-emerald-700 text-white shadow-sm"
+                          : "border-emerald-200 bg-emerald-50/70 text-emerald-950 hover:bg-emerald-100/70"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "CREATED" ? "text-emerald-100" : "text-emerald-800"}`}>
+                        ➕ Qué Crearon
+                      </p>
+                      <p className="mt-1 text-xl font-black">{totalCreatedCount}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "CREATED" ? "text-emerald-100" : "text-emerald-800"}`}>
+                        Nuevos y restaurados
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditCategoryFilter(
+                          auditCategoryFilter === "STOCK_MOVEMENTS" ? "ALL" : "STOCK_MOVEMENTS",
+                        )
+                      }
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "STOCK_MOVEMENTS"
+                          ? "border-sky-700 bg-sky-700 text-white shadow-sm"
+                          : "border-sky-200 bg-sky-50/70 text-sky-950 hover:bg-sky-100/70"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "STOCK_MOVEMENTS" ? "text-sky-100" : "text-sky-800"}`}>
+                        📦 Kardex Stock
+                      </p>
+                      <p className="mt-1 text-xl font-black">{totalStockMovCount}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "STOCK_MOVEMENTS" ? "text-sky-100" : "text-sky-800"}`}>
+                        Entradas, salidas y ajustes
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAuditCategoryFilter(auditCategoryFilter === "SECURITY" ? "ALL" : "SECURITY")
+                      }
+                      className={`rounded-2xl border p-3.5 text-left transition-all ${
+                        auditCategoryFilter === "SECURITY"
+                          ? "border-violet-700 bg-violet-700 text-white shadow-sm"
+                          : "border-violet-200 bg-violet-50/70 text-violet-950 hover:bg-violet-100/70"
+                      }`}
+                    >
+                      <p className={`text-[10px] font-bold uppercase ${auditCategoryFilter === "SECURITY" ? "text-violet-100" : "text-violet-800"}`}>
+                        🔐 Accesos Users
+                      </p>
+                      <p className="mt-1 text-xl font-black">{totalSecurityCount}</p>
+                      <p className={`mt-0.5 text-[10px] ${auditCategoryFilter === "SECURITY" ? "text-violet-100" : "text-violet-800"}`}>
+                        Logins y permisos
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Resumen por Usuario / Quién hizo cambios o eliminó */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                        👤 Actividad Consolidada por Usuario (Toca un usuario para ver solo su historial)
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Supervisa cuántas eliminaciones, ediciones, creaciones e inicios de sesión ha ejecutado cada cuenta.
+                      </p>
+                    </div>
+                    {auditActorFilter !== "ALL" && (
+                      <button
+                        type="button"
+                        onClick={() => setAuditActorFilter("ALL")}
+                        className="rounded-lg border border-slate-300 bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                      >
+                        ✕ Ver todos los usuarios
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {userSummaries.map((u) => {
+                      const isSelected =
+                        auditActorFilter.toLowerCase() === u.email.toLowerCase();
+                      return (
+                        <button
+                          key={u.email}
+                          type="button"
+                          onClick={() =>
+                            setAuditActorFilter(isSelected ? "ALL" : u.email)
+                          }
+                          className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all ${
+                            isSelected
+                              ? "border-[#047857] bg-[#ECFDF5] ring-2 ring-[#047857]/20"
+                              : "border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-white"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-extrabold text-slate-900">
+                                👤 {u.email}
+                              </p>
+                              <span className="mt-0.5 inline-block rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                {u.role}
+                              </span>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-slate-900 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                              {u.total} acciones
+                            </span>
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                            <span className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-red-800">
+                              🗑️ Eliminó: {u.deleted}
+                            </span>
+                            <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">
+                              ✏️ Editó: {u.edited}
+                            </span>
+                            <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-800">
+                              ➕ Creó: {u.created}
+                            </span>
+                            {u.security > 0 && (
+                              <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-violet-800">
+                                🔐 Accesos: {u.security}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="mt-2 text-[10px] text-slate-500">
+                            Última actividad: {new Date(u.lastActiveAt).toLocaleString("es-CO")}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Barra de Búsqueda y Filtros Detallados */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="sm:col-span-2 lg:col-span-1">
+                      <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                        🔎 Buscar cambio, SKU, producto, cliente o precio
+                      </label>
+                      <input
+                        type="search"
+                        value={auditSearchQuery}
+                        onChange={(e) => setAuditSearchQuery(e.target.value)}
+                        placeholder="Ej. FIL-001, $130.000, eliminó, cliente..."
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                        ⚡ Qué hizo el usuario (Tipo de Acción)
+                      </label>
+                      <select
+                        value={auditCategoryFilter}
+                        onChange={(e) =>
+                          setAuditCategoryFilter(
+                            e.target.value as typeof auditCategoryFilter,
+                          )
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      >
+                        <option value="ALL">📊 Todas las acciones ({allUnifiedRecords.length})</option>
+                        <option value="DELETED">🗑️ Solo Eliminaciones / Ocultados ({totalDeletedCount})</option>
+                        <option value="EDITED">✏️ Solo Ediciones y Cambios ({totalEditedCount})</option>
+                        <option value="CREATED">➕ Solo Creaciones y Restauraciones ({totalCreatedCount})</option>
+                        <option value="STOCK_MOVEMENTS">📦 Solo Movimientos de Stock Kardex ({totalStockMovCount})</option>
+                        <option value="SECURITY">🔐 Solo Inicios de Sesión y Seguridad ({totalSecurityCount})</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                        🗂️ Módulo de la Aplicación
+                      </label>
+                      <select
+                        value={auditModuleFilter}
+                        onChange={(e) =>
+                          setAuditModuleFilter(
+                            e.target.value as typeof auditModuleFilter,
+                          )
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      >
+                        <option value="ALL">🌐 Todos los módulos (100% App)</option>
+                        <option value="PRODUCTS">📦 Productos, Precios y Ofertas</option>
+                        <option value="INVENTORY">📊 Inventario, Bodegas y Proveedores</option>
+                        <option value="CUSTOMERS">👥 Clientes, Niveles y Formularios</option>
+                        <option value="ORDERS">🛒 Pedidos, Pagos y Contra Entrega</option>
+                        <option value="SHIPPING">🚚 Envíos y Devoluciones</option>
+                        <option value="REVIEWS_DISCOUNTS">★ Reseñas y Descuentos</option>
+                        <option value="SECURITY_ADMIN">🔐 Usuarios Admin y Seguridad</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                        👤 Filtrar por Usuario / Responsable
+                      </label>
+                      <select
+                        value={auditActorFilter}
+                        onChange={(e) => setAuditActorFilter(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      >
+                        <option value="ALL">👥 Todos los usuarios ({userSummaries.length})</option>
+                        {userSummaries.map((u) => (
+                          <option key={u.email} value={u.email}>
+                            {u.email} ({u.total} eventos)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {(auditCategoryFilter !== "ALL" ||
+                    auditModuleFilter !== "ALL" ||
+                    auditActorFilter !== "ALL" ||
+                    auditSearchQuery.trim() !== "") && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <p className="text-xs font-semibold text-slate-600">
+                        Mostrando <span className="font-extrabold text-slate-900">{filteredAuditRecords.length}</span> de{" "}
+                        <span className="font-extrabold text-slate-900">{allUnifiedRecords.length}</span> eventos auditados
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuditCategoryFilter("ALL");
+                          setAuditModuleFilter("ALL");
+                          setAuditActorFilter("ALL");
+                          setAuditSearchQuery("");
+                        }}
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        ✕ Limpiar todos los filtros
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Línea de Tiempo Detallada de Auditoría */}
+                  <div className="mt-5 space-y-3">
+                    {filteredAuditRecords.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+                        <p className="text-sm font-bold text-slate-700">
+                          No se encontraron eventos de auditoría con los filtros seleccionados.
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Prueba limpiando los filtros o seleccionando &quot;Todas las acciones&quot;.
+                        </p>
+                      </div>
+                    ) : (
+                      filteredAuditRecords.map((rec) => {
+                        const style = getCategoryBadgeStyle(rec.category);
+                        return (
+                          <div
+                            key={rec.id}
+                            className={`rounded-2xl border p-4 shadow-2xs transition-colors ${style.cardBorder}`}
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-[11px] font-extrabold ${style.badge}`}
+                                >
+                                  {style.icon}
+                                </span>
+                                <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                                  {rec.moduleLabel}
+                                </span>
+                                <span className="font-mono text-[11px] font-bold text-slate-900">
+                                  {rec.actionLabel}
+                                </span>
+                                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                                  {rec.action}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="rounded-lg border border-slate-300 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-800">
+                                  👤 {rec.actorEmail}
+                                </span>
+                                <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  {rec.actorRole}
+                                </span>
+                                <span className="font-mono text-[11px] font-semibold text-slate-500">
+                                  🕒 {new Date(rec.createdAt).toLocaleString("es-CO")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Detalle Exacto de Qué Eliminó / Qué Editó / Qué Cambió */}
+                            <p className="mt-2.5 text-xs font-medium leading-relaxed text-slate-900 sm:text-sm">
+                              {rec.summary}
+                            </p>
+
+                            {/* Chips Visuales de Cambios Antes -> Después */}
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                                Entidad: {rec.entityType} · ID: {rec.entityId}
+                              </span>
+                              {rec.changeChips.map((chip, cIdx) => (
+                                <span
+                                  key={`${rec.id}-chip-${cIdx}`}
+                                  className="rounded-md border border-emerald-700/25 bg-emerald-50/90 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-950"
+                                >
+                                  {chip}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

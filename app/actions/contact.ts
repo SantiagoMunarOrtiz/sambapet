@@ -184,7 +184,7 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
       action: "B2B_SUPPLIER_INQUIRY_RECEIVED",
       entityType: "B2BInquiry",
       entityId: inquiryId,
-      summary: `Solicitud B2B/Proveedor recibida de ${clean.company} (${clean.name}, ${clean.email}) — ${clean.productType} [${clean.volume}].`,
+      summary: `Solicitud B2B/Proveedor recibida de ${clean.company} (${clean.name} · ${clean.email} · Tel: ${effectivePhone}) — ${clean.productType} [${clean.volume}].`,
     });
   });
 

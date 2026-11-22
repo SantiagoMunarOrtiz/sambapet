@@ -241,7 +241,7 @@ function buildAdminDashboardSnapshotForSession(session: AdminSession) {
     inventoryMovements: (whScope
       ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
       : db.inventoryMovements
-    ).slice(0, 60),
+    ).slice(0, 200),
     stockTransfers: whScope
       ? db.stockTransfers.filter(
           (t) =>
@@ -281,8 +281,11 @@ function buildAdminDashboardSnapshotForSession(session: AdminSession) {
       : [],
     returns: canReadReturns ? db.returns : [],
     discounts: canReadDiscounts ? db.discounts : [],
-    notifications: db.notifications.slice(0, 30),
-    auditLogs: isEffectiveOwner ? db.auditLogs.slice(0, 40) : [],
+    notifications: db.notifications.slice(0, 60),
+    auditLogs:
+      isEffectiveOwner || isOwnerRole(role) || role === "ADMIN"
+        ? db.auditLogs.slice(0, 500)
+        : [],
     automationRules: DEFAULT_AUTOMATION_RULES,
   }));
 }
