@@ -4,18 +4,32 @@ import { useEffect, useRef, useState } from "react";
 import { PauseIcon, PlayIcon, SoundOffIcon, SoundOnIcon } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 
+const MAN_FILTERING_VIDEO_SRC =
+  "/video/Man_filtering_tap_water_1080p_20261027212155.mp4";
+const MAN_FILTERING_VIDEO_ALIAS = "/video/man-filtering-tap-water.mp4";
+
+function shouldSaveData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return Boolean(conn?.saveData);
+}
+
 /**
- * Sección 03 — Video de Marca (`/video/brand-film-1080.mp4`).
+ * Sección 03 — Video de Marca (`/video/Man_filtering_tap_water_1080p_20261027212155.mp4`).
  * Conecta el diseño arquitectónico en cocina con la pureza instantánea de Quavite.
  */
 export function BrandFilmSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoProgressRef = useRef<HTMLSpanElement>(null);
 
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  const [isVideoReady, setIsVideoReady] = useState(false);
   const userPausedRef = useRef(false);
+  const inViewRef = useRef(false);
+  const preloadedRef = useRef(false);
 
   useGSAP(
     () => {
@@ -91,26 +105,126 @@ export function BrandFilmSection() {
     const video = videoRef.current;
     if (!video) return;
 
-    const reduce = prefersReducedMotion();
+    // Garantiza autoplay 100% compatible con iOS Safari, iPadOS y Android Chrome
+    video.defaultMuted = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
 
-    const io = new IntersectionObserver(
+    const reduce = prefersReducedMotion() || shouldSaveData();
+    let rafId = 0;
+
+    const updateProgress = () => {
+      if (video && video.currentTime > 0) {
+        setIsVideoReady(true);
+      }
+      if (video && videoProgressRef.current && video.duration > 0) {
+        const ratio = Math.min(1, Math.max(0, video.currentTime / video.duration));
+        videoProgressRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+      if (video && !video.paused) {
+        rafId = window.requestAnimationFrame(updateProgress);
+      }
+    };
+
+    const markReady = () => setIsVideoReady(true);
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      setIsVideoReady(true);
+      rafId = window.requestAnimationFrame(updateProgress);
+    };
+    const onPause = () => {
+      setIsPlaying(false);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+    const onEnded = () => {
+      video.currentTime = 0;
+      void video.play().catch(() => undefined);
+    };
+
+    if (video.readyState >= 1) {
+      setIsVideoReady(true);
+    }
+
+    video.addEventListener("loadedmetadata", markReady);
+    video.addEventListener("loadeddata", markReady);
+    video.addEventListener("canplay", markReady);
+    video.addEventListener("playing", markReady);
+    video.addEventListener("play", onPlay);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("timeupdate", updateProgress);
+    video.addEventListener("ended", onEnded);
+
+    // 1. Pre-warm observer: inicia carga 450px antes de entrar en viewport
+    const prewarmIo = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry?.isIntersecting || preloadedRef.current) return;
+        preloadedRef.current = true;
+        if (video.preload === "none") {
+          video.preload = reduce ? "metadata" : "auto";
+          if (video.readyState === 0) {
+            video.load();
+          }
+        }
+        prewarmIo.disconnect();
+      },
+      { rootMargin: "450px 0px" },
+    );
+
+    // 2. Playback observer: reproduce en viewport y pausa fuera de vista
+    const playbackIo = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
+        const visible = entry.isIntersecting && entry.intersectionRatio >= 0.15;
+        inViewRef.current = visible;
 
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.25) {
-          if (!reduce && !userPausedRef.current) {
-            video.play().catch(() => undefined);
+        if (visible) {
+          if (!preloadedRef.current) {
+            preloadedRef.current = true;
+            video.preload = "auto";
+          }
+          if (!reduce && !userPausedRef.current && !document.hidden) {
+            video.play().catch(() => {
+              setIsPlaying(false);
+            });
           }
         } else if (!video.paused) {
           video.pause();
         }
       },
-      { threshold: [0, 0.25, 0.6] },
+      { threshold: [0, 0.15, 0.5] },
     );
 
-    io.observe(video);
-    return () => io.disconnect();
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (!video.paused) video.pause();
+      } else if (inViewRef.current && !reduce && !userPausedRef.current) {
+        video.play().catch(() => undefined);
+      }
+    };
+
+    prewarmIo.observe(video);
+    playbackIo.observe(video);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      video.removeEventListener("loadedmetadata", markReady);
+      video.removeEventListener("loadeddata", markReady);
+      video.removeEventListener("canplay", markReady);
+      video.removeEventListener("playing", markReady);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("timeupdate", updateProgress);
+      video.removeEventListener("ended", onEnded);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      prewarmIo.disconnect();
+      playbackIo.disconnect();
+    };
   }, []);
 
   const togglePlay = () => {
@@ -118,7 +232,10 @@ export function BrandFilmSection() {
     if (!video) return;
     if (video.paused) {
       userPausedRef.current = false;
-      void video.play();
+      if (video.preload === "none") {
+        video.preload = "auto";
+      }
+      void video.play().catch(() => undefined);
     } else {
       userPausedRef.current = true;
       video.pause();
@@ -128,8 +245,10 @@ export function BrandFilmSection() {
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = !video.muted;
-    setIsMuted(video.muted);
+    const nextMuted = !video.muted;
+    video.defaultMuted = nextMuted;
+    video.muted = nextMuted;
+    setIsMuted(nextMuted);
   };
 
   return (
@@ -161,58 +280,89 @@ export function BrandFilmSection() {
         </p>
       </div>
 
-      {/* Escenario de Video GPU-Only: 100% ancho dentro de container-x, poster ligero anti-CLS y preload="metadata" */}
+      {/* Escenario de Video GPU-Only: 100% ancho dentro de container-x, poster ligero anti-CLS y lazy preload */}
       <div className="container-x mt-8 flex justify-center md:mt-12">
         <div
           ref={frameRef}
-          className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-2xl border border-white/15 bg-char-2 bg-[url('/images/brand-film-poster.webp')] bg-cover bg-center shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[transform,opacity] sm:aspect-video"
+          className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-2xl border border-white/15 bg-char-2 bg-[url('/images/brand-film-poster.webp')] bg-cover bg-center shadow-[0_0_80px_-20px_rgba(14,165,233,0.28)] will-change-[transform,opacity] sm:aspect-[16/10] sm:rounded-[24px] lg:aspect-video"
         >
           <video
             ref={videoRef}
-            src="/video/brand-film-1080.mp4?v=quavite-original"
-            poster="/images/brand-film-poster.webp?v=quavite-original"
-            preload="metadata"
+            poster="/images/brand-film-poster.webp"
+            preload="none"
             autoPlay
             loop
-            muted={isMuted}
+            muted
             playsInline
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
+            disablePictureInPicture
+            disableRemotePlayback
+            onClick={togglePlay}
             aria-label="Video de uso real filtrando agua del grifo con el purificador Quavite"
-            className="h-full w-full object-cover"
-          />
+            className={`h-full w-full cursor-pointer object-cover transition-opacity duration-500 ${
+              isVideoReady ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            <source src={MAN_FILTERING_VIDEO_SRC} type="video/mp4" />
+            <source src={MAN_FILTERING_VIDEO_ALIAS} type="video/mp4" />
+          </video>
 
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-char/85 via-char/30 to-transparent"
+            className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-char/75 via-char/20 to-transparent"
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-char/90 via-char/35 to-transparent"
           />
 
-          {/* Controles personalizados */}
-          <div className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-3 p-3.5 sm:p-6">
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <button
-                type="button"
-                onClick={togglePlay}
-                aria-label={isPlaying ? "Pausar video" : "Reproducir video"}
-                className="inline-flex h-10 items-center gap-2 rounded-full border border-bone/25 bg-char/75 px-3.5 text-xs font-medium tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char sm:h-11 sm:px-4"
-              >
-                {isPlaying ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
-                <span>{isPlaying ? "Pausar" : "Ver Video"}</span>
-              </button>
+          {/* HUD Superior */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 p-3 sm:p-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-char/75 px-3 py-1 backdrop-blur-md sm:px-3.5 sm:py-1.5">
+              <span className="size-2 animate-pulse rounded-full bg-sand" aria-hidden />
+              <span className="eyebrow text-[10px] text-bone/90 sm:text-[11px]">
+                Agua Purificada al Instante · 1080p HD
+              </span>
+            </div>
+            <span className="hidden font-mono text-[11px] tracking-widest text-bone/80 md:inline">
+              EXPERIENCIA REAL EN COCINA
+            </span>
+          </div>
 
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={isMuted ? "Activar audio del video" : "Silenciar audio del video"}
-                className="grid size-10 place-items-center rounded-full border border-bone/25 bg-char/75 text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char sm:size-11"
-              >
-                {isMuted ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
-              </button>
+          {/* Controles personalizados + Barra de progreso */}
+          <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-2.5 p-3 sm:gap-3.5 sm:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label={isPlaying ? "Pausar video" : "Reproducir video"}
+                  className="inline-flex h-11 items-center gap-2 rounded-full border border-bone/25 bg-char/80 px-4 text-xs font-medium tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
+                >
+                  {isPlaying ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
+                  <span>{isPlaying ? "Pausar" : "Ver Video"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={isMuted ? "Activar audio del video" : "Silenciar audio del video"}
+                  className="grid size-11 place-items-center rounded-full border border-bone/25 bg-char/80 text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
+                >
+                  {isMuted ? <SoundOffIcon size={17} /> : <SoundOnIcon size={17} />}
+                </button>
+              </div>
+
+              <p className="eyebrow hidden text-bone/80 sm:block">
+                Quavite · Purificación Hidráulica Doméstica
+              </p>
             </div>
 
-            <p className="eyebrow hidden text-bone/75 sm:block">
-              Quavite · Purificación Hidráulica Doméstica
-            </p>
+            <div className="relative h-1 w-full overflow-hidden rounded-full bg-bone/20">
+              <span
+                ref={videoProgressRef}
+                className="block h-full w-full origin-left scale-x-0 bg-sand transition-none will-change-transform"
+              />
+            </div>
           </div>
         </div>
       </div>

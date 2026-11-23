@@ -59,8 +59,19 @@ const VIDEO_HIGHLIGHTS = [
   { code: "04", label: "Instalación 3 Min", detail: "Kit de adaptadores universales incluido" },
 ];
 
+const GEYSER_EURO_VIDEO_SRC =
+  "/video/All-Filters.Cl%20__%20Sistema%20de%20agua%20filtrada%20Geyser%20Euro.mp4";
+const GEYSER_EURO_VIDEO_ALIAS = "/video/geyser-euro.mp4";
+
+function shouldSaveData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return Boolean(conn?.saveData);
+}
+
 /**
- * Sección 02 — Arquitectura de Filtración Multietapa con `video2.mp4` (`/video/video2.mp4`),
+ * Sección 02 — Arquitectura de Filtración Multietapa con el video oficial Geyser Euro
+ * (`public/video/All-Filters.Cl __ Sistema de agua filtrada Geyser Euro.mp4`),
  * despiece ingenieril (`/images/imagen.jpeg`) y Línea de Tiempo de 6 Etapas Quavite Aragon.
  */
 export function ManufacturingSection() {
@@ -72,18 +83,31 @@ export function ManufacturingSection() {
   const timelineRef = useRef<HTMLDivElement>(null);
   const progressLineRef = useRef<HTMLDivElement>(null);
 
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  const [isVideoReady, setIsVideoReady] = useState(false);
   const userPausedRef = useRef(false);
+  const inViewRef = useRef(false);
+  const preloadedRef = useRef(false);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    const reduce = prefersReducedMotion();
+    // Garantiza autoplay 100% compatible con iOS Safari, iPadOS y Android Chrome
+    video.defaultMuted = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+
+    const reduce = prefersReducedMotion() || shouldSaveData();
     let rafId = 0;
 
     const updateProgress = () => {
+      if (video && video.currentTime > 0) {
+        setIsVideoReady(true);
+      }
       if (video && videoProgressRef.current && video.duration > 0) {
         const ratio = Math.min(1, Math.max(0, video.currentTime / video.duration));
         videoProgressRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
@@ -93,42 +117,102 @@ export function ManufacturingSection() {
       }
     };
 
+    const markReady = () => setIsVideoReady(true);
+
     const onPlay = () => {
       setIsPlaying(true);
+      setIsVideoReady(true);
       rafId = window.requestAnimationFrame(updateProgress);
     };
     const onPause = () => {
       setIsPlaying(false);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
+    const onEnded = () => {
+      video.currentTime = 0;
+      void video.play().catch(() => undefined);
+    };
 
+    if (video.readyState >= 1) {
+      setIsVideoReady(true);
+    }
+
+    video.addEventListener("loadedmetadata", markReady);
+    video.addEventListener("loadeddata", markReady);
+    video.addEventListener("canplay", markReady);
+    video.addEventListener("playing", markReady);
     video.addEventListener("play", onPlay);
     video.addEventListener("pause", onPause);
     video.addEventListener("timeupdate", updateProgress);
+    video.addEventListener("ended", onEnded);
 
-    const io = new IntersectionObserver(
+    // 1. Pre-warm observer: inicia descarga de metadata/primer fragmento 450px antes de entrar en pantalla
+    const prewarmIo = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry?.isIntersecting || preloadedRef.current) return;
+        preloadedRef.current = true;
+        if (video.preload === "none") {
+          video.preload = reduce ? "metadata" : "auto";
+          if (video.readyState === 0) {
+            video.load();
+          }
+        }
+        prewarmIo.disconnect();
+      },
+      { rootMargin: "450px 0px" },
+    );
+
+    // 2. Playback observer: reproduce automáticamente al estar en vista y pausa fuera de pantalla
+    const playbackIo = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.2) {
-          if (!reduce && !userPausedRef.current) {
-            video.play().catch(() => undefined);
+        const visible = entry.isIntersecting && entry.intersectionRatio >= 0.15;
+        inViewRef.current = visible;
+
+        if (visible) {
+          if (!preloadedRef.current) {
+            preloadedRef.current = true;
+            video.preload = "auto";
+          }
+          if (!reduce && !userPausedRef.current && !document.hidden) {
+            video.play().catch(() => {
+              setIsPlaying(false);
+            });
           }
         } else if (!video.paused) {
           video.pause();
         }
       },
-      { threshold: [0, 0.2, 0.6] },
+      { threshold: [0, 0.15, 0.5] },
     );
 
-    io.observe(video);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (!video.paused) video.pause();
+      } else if (inViewRef.current && !reduce && !userPausedRef.current) {
+        video.play().catch(() => undefined);
+      }
+    };
+
+    prewarmIo.observe(video);
+    playbackIo.observe(video);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      video.removeEventListener("loadedmetadata", markReady);
+      video.removeEventListener("loadeddata", markReady);
+      video.removeEventListener("canplay", markReady);
+      video.removeEventListener("playing", markReady);
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
       video.removeEventListener("timeupdate", updateProgress);
-      io.disconnect();
+      video.removeEventListener("ended", onEnded);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      prewarmIo.disconnect();
+      playbackIo.disconnect();
     };
   }, []);
 
@@ -295,7 +379,10 @@ export function ManufacturingSection() {
     if (!video) return;
     if (video.paused) {
       userPausedRef.current = false;
-      void video.play();
+      if (video.preload === "none") {
+        video.preload = "auto";
+      }
+      void video.play().catch(() => undefined);
     } else {
       userPausedRef.current = true;
       video.pause();
@@ -305,8 +392,10 @@ export function ManufacturingSection() {
   const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = !video.muted;
-    setIsMuted(video.muted);
+    const nextMuted = !video.muted;
+    video.defaultMuted = nextMuted;
+    video.muted = nextMuted;
+    setIsMuted(nextMuted);
   };
 
   return (
@@ -351,19 +440,26 @@ export function ManufacturingSection() {
             ref={videoCardRef}
             className="group relative overflow-hidden rounded-2xl border border-white/15 bg-char text-bone shadow-[0_0_80px_-20px_rgba(14,165,233,0.25)] will-change-[transform,opacity] sm:rounded-[24px]"
           >
-            <div className="relative aspect-[4/3] w-full overflow-hidden bg-char-2 bg-[url('/images/facility.webp')] bg-cover bg-center sm:aspect-video">
+            <div className="relative aspect-[4/3] w-full overflow-hidden bg-char-2 bg-[url('/images/facility.webp')] bg-cover bg-center sm:aspect-[16/10] lg:aspect-video">
               <video
                 ref={videoRef}
-                src="/video/video2.mp4?v=quavite-2"
-                poster="/images/facility.webp?v=quavite-2"
-                preload="metadata"
+                poster="/images/facility.webp"
+                preload="none"
                 autoPlay
                 loop
-                muted={isMuted}
+                muted
                 playsInline
-                aria-label="Video de instalación del purificador de grifo Quavite en cocina moderna"
-                className="h-full w-full object-cover"
-              />
+                disablePictureInPicture
+                disableRemotePlayback
+                onClick={togglePlay}
+                aria-label="Sistema de agua filtrada Geyser Euro — Demostración e instalación en grifo de cocina"
+                className={`h-full w-full cursor-pointer object-cover transition-opacity duration-500 ${
+                  isVideoReady ? "opacity-100" : "opacity-0"
+                }`}
+              >
+                <source src={GEYSER_EURO_VIDEO_SRC} type="video/mp4" />
+                <source src={GEYSER_EURO_VIDEO_ALIAS} type="video/mp4" />
+              </video>
 
               <div
                 aria-hidden
@@ -375,30 +471,30 @@ export function ManufacturingSection() {
               />
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-char/90 via-char/45 to-transparent"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-char/90 via-char/45 to-transparent"
               />
 
               {/* Barra superior del video (HUD Telemetría) */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 p-3.5 sm:p-7">
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-char/70 px-3 py-1 backdrop-blur-md sm:px-3.5 sm:py-1.5">
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 p-3 sm:p-6 lg:p-7">
+                <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-char/75 px-3 py-1 backdrop-blur-md sm:px-3.5 sm:py-1.5">
                   <span className="size-2 animate-pulse rounded-full bg-sage" aria-hidden />
                   <span className="eyebrow text-[10px] text-bone/90 sm:text-[11px]">
-                    Flujo Dual: Original y Purificado en Tiempo Real
+                    Sistema de Agua Filtrada Geyser Euro
                   </span>
                 </div>
-                <span className="hidden font-mono text-[11px] tracking-widest text-bone/80 sm:inline">
+                <span className="hidden font-mono text-[11px] tracking-widest text-bone/80 md:inline">
                   QUAVITE · LABORATORIO HIDRÁULICO
                 </span>
               </div>
 
-              {/* Controles inferiores + Barra de progreso */}
-              <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 p-3.5 sm:gap-4 sm:p-7">
+              {/* Controles inferiores + Barra de progreso (Hit-targets >= 44px en Mobile, Tablet y Desktop) */}
+              <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-2.5 p-3 sm:gap-4 sm:p-6 lg:p-7">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="max-w-lg">
                     <p className="eyebrow text-[10px] text-sand sm:text-[11px]">
                       Tecnología Geyser Euro & Núcleo Aragon
                     </p>
-                    <p className="mt-0.5 text-sm font-semibold text-bone sm:display-s sm:mt-1">
+                    <p className="mt-0.5 text-xs font-semibold text-bone sm:display-s sm:mt-1 sm:text-base">
                       Microfiltración, intercambio iónico y sorción activa a 2 L/min.
                     </p>
                   </div>
@@ -408,7 +504,7 @@ export function ManufacturingSection() {
                       type="button"
                       onClick={togglePlay}
                       aria-label={isPlaying ? "Pausar video de demostración" : "Reproducir video de demostración"}
-                      className="inline-flex h-10 items-center gap-2 rounded-full border border-bone/25 bg-char/75 px-3.5 text-xs font-medium tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char sm:h-11 sm:px-4"
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-bone/25 bg-char/80 px-4 text-xs font-medium tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
                     >
                       {isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
                       <span>{isPlaying ? "Pausar" : "Reproducir"}</span>
@@ -418,7 +514,7 @@ export function ManufacturingSection() {
                       type="button"
                       onClick={toggleMute}
                       aria-label={isMuted ? "Activar sonido" : "Silenciar video"}
-                      className="grid size-10 place-items-center rounded-full border border-bone/25 bg-char/75 text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char sm:size-11"
+                      className="grid size-11 place-items-center rounded-full border border-bone/25 bg-char/80 text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
                     >
                       {isMuted ? <SoundOffIcon size={16} /> : <SoundOnIcon size={16} />}
                     </button>

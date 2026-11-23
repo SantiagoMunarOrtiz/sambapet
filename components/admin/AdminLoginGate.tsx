@@ -381,9 +381,10 @@ export function AdminLoginGate({
             <input
               type="email"
               required
+              autoComplete="off"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="munarsantiago1@gmail.com"
+              placeholder="Ingresa tu correo autorizado"
               className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#10B981] focus:outline-none"
             />
           </div>

@@ -14,8 +14,7 @@ import { site } from "@/lib/utils/site";
 const SUPPLIER_WEB3FORMS_KEY = process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ?? "";
 const SUPPLIER_FORMSPREE_URL = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ?? "";
 const SUPPLIER_CUSTOM_ENDPOINT =
-  process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ??
-  "https://formsubmit.co/ajax/munarsantiago1@gmail.com";
+  process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ?? "";
 
 const INITIAL_FORM: B2BFormPayload = {
   name: "",

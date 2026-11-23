@@ -10,7 +10,19 @@ import path from "node:path";
 try {
   const out = execFileSync(
     "find",
-    ["app", "components", "lib", "prisma", "tests", "public/images", "-type", "f", "-flags", "+dataless"],
+    [
+      "app",
+      "components",
+      "lib",
+      "prisma",
+      "tests",
+      "public/images",
+      "public/video",
+      "-type",
+      "f",
+      "-flags",
+      "+dataless",
+    ],
     { encoding: "utf8" },
   );
   const files = out

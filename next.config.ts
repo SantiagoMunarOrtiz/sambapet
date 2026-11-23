@@ -23,6 +23,28 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "cdn.shopify.com", pathname: "/**" },
     ],
   },
+  async rewrites() {
+    return [
+      {
+        source: "/video/geyser-euro.mp4",
+        destination:
+          "/video/All-Filters.Cl%20__%20Sistema%20de%20agua%20filtrada%20Geyser%20Euro.mp4",
+      },
+      {
+        source: "/video/video2.mp4",
+        destination:
+          "/video/All-Filters.Cl%20__%20Sistema%20de%20agua%20filtrada%20Geyser%20Euro.mp4",
+      },
+      {
+        source: "/video/man-filtering-tap-water.mp4",
+        destination: "/video/Man_filtering_tap_water_1080p_20261027212155.mp4",
+      },
+      {
+        source: "/video/brand-film-1080.mp4",
+        destination: "/video/Man_filtering_tap_water_1080p_20261027212155.mp4",
+      },
+    ];
+  },
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const securityHeaders = [

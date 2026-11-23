@@ -6982,7 +6982,7 @@ export function EnterpriseAdminClient({
                       SUPER ADMIN · OWNER ÚNICO
                     </span>
                     <p className="mt-1.5 font-extrabold text-slate-900">
-                      Santi · munarsantiago1@gmail.com
+                      Propietario Principal · Cuenta Protegida
                     </p>
                     <p className="mt-1 text-[11px] text-slate-600">
                       Titular único y protegido en el servidor (<code className="font-mono">usr-super-admin</code>). Nadie puede revocarlo, suspenderlo, degradarlo ni crear otro OWNER.
@@ -6993,7 +6993,7 @@ export function EnterpriseAdminClient({
                       ADMIN PRO · ADMIN_PRO
                     </span>
                     <p className="mt-1.5 font-extrabold text-slate-900">
-                      Cristian · cristian@gmail.com
+                      Cristian · Cuenta Ejecutiva Autorizada
                     </p>
                     <p className="mt-1 text-[11px] text-slate-600">
                       Acceso completo a todas las bodegas, ganancias brutas/netas, costos por SKU, márgenes, pasarelas, reembolsos y gestión de equipo/roles.
@@ -7004,7 +7004,7 @@ export function EnterpriseAdminClient({
                       ADMIN PRO · ADMIN_PRO
                     </span>
                     <p className="mt-1.5 font-extrabold text-slate-900">
-                      Jennifer · jennifer@gmail.com
+                      Jennifer · Cuenta Ejecutiva Autorizada
                     </p>
                     <p className="mt-1 text-[11px] text-slate-600">
                       La misma autoridad ejecutiva y financiera que Cristian, con cuenta propia, autenticador TOTP individual y auditoría independiente.
