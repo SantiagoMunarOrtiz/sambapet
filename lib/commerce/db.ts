@@ -340,11 +340,11 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
               { name: "Presentación", value: "Pack Familiar (Filtro + 2 Cartuchos)" },
             ];
             v.imageUrl = "/images/filtro-imagenes/producto-3.webp";
-            if (v.sellingPrice === 299000) {
-              v.sellingPrice = 340000;
-              v.compareAtPrice = 380000;
-              v.purchaseCost = 136000;
-              v.profitMarginPercent = 60;
+            if (v.sellingPrice === 299000 || v.sellingPrice === 340000) {
+              v.sellingPrice = 370000;
+              v.compareAtPrice = 429000;
+              v.purchaseCost = 152000;
+              v.profitMarginPercent = 58.92;
             }
           } else {
             v.imageUrl = "/images/filtro-imagenes/producto-1.webp";
@@ -362,11 +362,11 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         for (const v of existingProd.variants) {
           if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
             v.imageUrl = "/images/cartucho-filtro/cartucho-2.webp";
-            if (v.sellingPrice === 185000) {
-              v.sellingPrice = 108000;
-              v.compareAtPrice = 120000;
+            if (v.sellingPrice === 185000 || v.sellingPrice === 108000) {
+              v.sellingPrice = 130000;
+              v.compareAtPrice = 156000;
               v.purchaseCost = 48000;
-              v.profitMarginPercent = 55.56;
+              v.profitMarginPercent = 63.08;
             }
           } else {
             v.imageUrl = "/images/cartucho-filtro/cartucho.webp";

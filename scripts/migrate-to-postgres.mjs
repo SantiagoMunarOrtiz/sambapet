@@ -37,10 +37,10 @@ async function main() {
           v.purchaseCost = 120000;
           v.profitMarginPercent = 60;
         } else if (v.id === "var-fil-001-fam" || v.sku === "KIT-001-FAM") {
-          v.sellingPrice = 340000;
-          v.compareAtPrice = 380000;
-          v.purchaseCost = 136000;
-          v.profitMarginPercent = 60;
+          v.sellingPrice = 370000;
+          v.compareAtPrice = 429000;
+          v.purchaseCost = 152000;
+          v.profitMarginPercent = 58.92;
         }
       }
     }
@@ -54,10 +54,10 @@ async function main() {
           v.purchaseCost = 16000;
           v.profitMarginPercent = 60;
         } else if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
-          v.sellingPrice = 108000;
-          v.compareAtPrice = 120000;
+          v.sellingPrice = 130000;
+          v.compareAtPrice = 156000;
           v.purchaseCost = 48000;
-          v.profitMarginPercent = 55.56;
+          v.profitMarginPercent = 63.08;
         }
       }
     }
