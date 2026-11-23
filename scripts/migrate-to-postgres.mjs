@@ -27,6 +27,73 @@ async function main() {
       (p) => p.id !== "prod-fil-002" && p.handle !== "quavite-titanium-matte",
     );
     db.inventoryLevels = db.inventoryLevels.filter((l) => l.productId !== "prod-fil-002");
+
+    const fil = db.products.find((p) => p.id === "prod-fil-001");
+    if (fil) {
+      for (const v of fil.variants) {
+        if (v.id === "var-fil-001-ind" || v.sku === "FIL-001-IND") {
+          v.sellingPrice = 300000;
+          v.compareAtPrice = 349000;
+          v.purchaseCost = 120000;
+          v.profitMarginPercent = 60;
+        } else if (v.id === "var-fil-001-fam" || v.sku === "KIT-001-FAM") {
+          v.sellingPrice = 340000;
+          v.compareAtPrice = 380000;
+          v.purchaseCost = 136000;
+          v.profitMarginPercent = 60;
+        }
+      }
+    }
+
+    const car = db.products.find((p) => p.id === "prod-car-001");
+    if (car) {
+      for (const v of car.variants) {
+        if (v.id === "var-car-001-uni" || v.sku === "CAR-001-UNI") {
+          v.sellingPrice = 40000;
+          v.compareAtPrice = 52000;
+          v.purchaseCost = 16000;
+          v.profitMarginPercent = 60;
+        } else if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
+          v.sellingPrice = 108000;
+          v.compareAtPrice = 120000;
+          v.purchaseCost = 48000;
+          v.profitMarginPercent = 55.56;
+        }
+      }
+    }
+
+    const filLevels = [
+      ["wh-bog-01", 100],
+      ["wh-med-01", 30],
+      ["wh-cal-01", 20],
+    ];
+    for (const [wh, qty] of filLevels) {
+      const lvl = db.inventoryLevels.find(
+        (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === wh,
+      );
+      if (lvl) {
+        lvl.onHand = Number(qty);
+        lvl.available = Math.max(0, Number(qty) - lvl.committed - lvl.unavailable);
+        lvl.unitCost = 120000;
+      }
+    }
+
+    const carLevels = [
+      ["wh-bog-01", 140],
+      ["wh-med-01", 60],
+      ["wh-cal-01", 40],
+    ];
+    for (const [wh, qty] of carLevels) {
+      const lvl = db.inventoryLevels.find(
+        (l) => l.variantId === "var-car-001-uni" && l.warehouseId === wh,
+      );
+      if (lvl) {
+        lvl.onHand = Number(qty);
+        lvl.available = Math.max(0, Number(qty) - lvl.committed - lvl.unavailable);
+        lvl.unitCost = 16000;
+      }
+    }
+
     db.reviews = generateStorefrontReviews357(db.reviews);
   });
 
@@ -41,6 +108,7 @@ async function main() {
     process.exit(1);
   }
   console.log("=== SUCCESS: Filtros-Agua PostgreSQL is live, migrated, and synchronized! ===");
+  process.exit(0);
 }
 
 main().catch((err) => {

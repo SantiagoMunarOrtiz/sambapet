@@ -340,8 +340,20 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
               { name: "Presentación", value: "Pack Familiar (Filtro + 2 Cartuchos)" },
             ];
             v.imageUrl = "/images/filtro-imagenes/producto-3.webp";
+            if (v.sellingPrice === 299000) {
+              v.sellingPrice = 340000;
+              v.compareAtPrice = 380000;
+              v.purchaseCost = 136000;
+              v.profitMarginPercent = 60;
+            }
           } else {
             v.imageUrl = "/images/filtro-imagenes/producto-1.webp";
+            if (v.sellingPrice === 189000) {
+              v.sellingPrice = 300000;
+              v.compareAtPrice = 349000;
+              v.purchaseCost = 120000;
+              v.profitMarginPercent = 60;
+            }
           }
         }
       }
@@ -350,8 +362,20 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         for (const v of existingProd.variants) {
           if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
             v.imageUrl = "/images/cartucho-filtro/cartucho-2.webp";
+            if (v.sellingPrice === 185000) {
+              v.sellingPrice = 108000;
+              v.compareAtPrice = 120000;
+              v.purchaseCost = 48000;
+              v.profitMarginPercent = 55.56;
+            }
           } else {
             v.imageUrl = "/images/cartucho-filtro/cartucho.webp";
+            if (v.sellingPrice === 74000) {
+              v.sellingPrice = 40000;
+              v.compareAtPrice = 52000;
+              v.purchaseCost = 16000;
+              v.profitMarginPercent = 60;
+            }
           }
         }
       }
@@ -399,6 +423,29 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     ) {
       parsed.inventoryLevels.push(seedLvl);
     }
+  }
+  // Reconcile initial unconsumed cartridge BOG-01 stock from legacy 150 (total 250) to 140 (total 240)
+  const bogCar = parsed.inventoryLevels.find(
+    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-bog-01",
+  );
+  const medCar = parsed.inventoryLevels.find(
+    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-med-01",
+  );
+  const calCar = parsed.inventoryLevels.find(
+    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-cal-01",
+  );
+  if (
+    bogCar &&
+    medCar &&
+    calCar &&
+    bogCar.onHand === 150 &&
+    medCar.onHand === 60 &&
+    calCar.onHand === 40 &&
+    bogCar.committed === 0 &&
+    bogCar.reserved === 0
+  ) {
+    bogCar.onHand = 140;
+    bogCar.available = 140;
   }
   for (const mov of parsed.inventoryMovements ?? []) {
     if (!mov.businessLine) {
