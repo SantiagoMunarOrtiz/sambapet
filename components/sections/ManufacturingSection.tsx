@@ -53,10 +53,10 @@ const PROCESS_STEPS: ProcessStep[] = [
 ];
 
 const VIDEO_HIGHLIGHTS = [
-  { code: "01", label: "4 Mecanismos", detail: "Mecánico, iónico, sorción y aragonita" },
-  { code: "02", label: "99.9% Sin Cloro", detail: "Retención certificada de metales y pesticidas" },
-  { code: "03", label: "3.000 Litros", detail: "Equivale a 150 botellones de 20 litros" },
-  { code: "04", label: "Instalación 3 Min", detail: "Kit de adaptadores universales incluido" },
+  { code: "PASO 01", label: "Retira la Boquilla", detail: "Desenrosca el aireador original de la llave de tu cocina" },
+  { code: "PASO 02", label: "Coloca el Adaptador", detail: "Incluye acoples universales para rosca interna y externa" },
+  { code: "PASO 03", label: "Conecta el Filtro", detail: "Enrosca el cuerpo cromado Geyser Euro sin herramientas" },
+  { code: "PASO 04", label: "Activa el Flujo Dual", detail: "Alterna con la palanca entre agua normal y agua purificada" },
 ];
 
 const GEYSER_EURO_VIDEO_SRC =
@@ -412,29 +412,29 @@ export function ManufacturingSection() {
         <div className="grid grid-cols-1 items-end gap-5 border-b border-line pb-8 sm:gap-8 sm:pb-12 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <p data-mfg-eyebrow className="eyebrow text-sage-deep">
-              01 · Tecnología Multietapa Aragon
+              01 · Cómo se Instala y Tecnología Multietapa
             </p>
             <h2 id="mfg-title" className="display-l mt-2.5 text-ink sm:mt-4">
               <span className="block overflow-hidden pb-1">
                 <span data-mfg-heading className="block will-change-transform">
-                  Del Agua del Grifo
+                  Instálalo Tú Mismo
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-mfg-heading className="block will-change-transform">
-                  A Pureza Cristalina.
+                  En Menos de 3 Minutos.
                 </span>
               </span>
             </h2>
           </div>
           <div className="lg:col-span-5">
             <p data-mfg-lede className="lede text-mute">
-              Bloquea cloro, metales pesados y bacterias con 4 tecnologías simultáneas mientras conserva los minerales esenciales.
+              Mira paso a paso cómo se instala el sistema Geyser Euro directamente en tu grifo sin herramientas ni plomero, activando al instante sus 6 etapas de filtración Aragon.
             </p>
           </div>
         </div>
 
-        {/* Video 2 Cinematográfico con contenedor HUD de Lujo y placeholder anti-CLS */}
+        {/* Video 1 Cinematográfico: Guía de Instalación Paso a Paso */}
         <div ref={videoStageRef} className="mt-8 sm:mt-12">
           <div
             ref={videoCardRef}
@@ -452,7 +452,7 @@ export function ManufacturingSection() {
                 disablePictureInPicture
                 disableRemotePlayback
                 onClick={togglePlay}
-                aria-label="Sistema de agua filtrada Geyser Euro — Demostración e instalación en grifo de cocina"
+                aria-label="Video 1: Guía paso a paso de cómo se instala el sistema de agua filtrada Geyser Euro en el grifo"
                 className={`h-full w-full cursor-pointer object-cover transition-opacity duration-500 ${
                   isVideoReady ? "opacity-100" : "opacity-0"
                 }`}
@@ -479,11 +479,11 @@ export function ManufacturingSection() {
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-char/75 px-3 py-1 backdrop-blur-md sm:px-3.5 sm:py-1.5">
                   <span className="size-2 animate-pulse rounded-full bg-sage" aria-hidden />
                   <span className="eyebrow text-[10px] text-bone/90 sm:text-[11px]">
-                    Sistema de Agua Filtrada Geyser Euro
+                    Guía en Video · Cómo Instalar tu Filtro Geyser Euro
                   </span>
                 </div>
                 <span className="hidden font-mono text-[11px] tracking-widest text-bone/80 md:inline">
-                  QUAVITE · LABORATORIO HIDRÁULICO
+                  INSTALACIÓN EN 3 MINUTOS · SIN HERRAMIENTAS
                 </span>
               </div>
 
@@ -492,10 +492,10 @@ export function ManufacturingSection() {
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="max-w-lg">
                     <p className="eyebrow text-[10px] text-sand sm:text-[11px]">
-                      Tecnología Geyser Euro & Núcleo Aragon
+                      Video 01 · Instalación Directa en tu Grifo de Cocina
                     </p>
                     <p className="mt-0.5 text-xs font-semibold text-bone sm:display-s sm:mt-1 sm:text-base">
-                      Microfiltración, intercambio iónico y sorción activa a 2 L/min.
+                      Retira el aireador, enrosca el adaptador universal y conecta el purificador en minutos.
                     </p>
                   </div>
 

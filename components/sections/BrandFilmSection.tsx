@@ -259,24 +259,24 @@ export function BrandFilmSection() {
       className="grain relative w-full max-w-full overflow-hidden bg-char py-14 text-bone sm:py-20 md:py-28"
     >
       <div className="container-x text-center">
-        <p className="eyebrow text-sand">EXPERIENCIA EN TU COCINA</p>
+        <p className="eyebrow text-sand">PRUEBA REAL DE PURIFICACIÓN EN VIVO</p>
         <h2
           id="video-section-title"
-          className="display-l mx-auto mt-2.5 max-w-[16ch] text-bone sm:mt-4"
+          className="display-l mx-auto mt-2.5 max-w-[18ch] text-bone sm:mt-4"
         >
           <span className="block overflow-hidden pb-1">
             <span data-video-heading className="block">
-              DISEÑO EUROPEO
+              FILTRA EL AGUA AMARILLA
             </span>
           </span>
           <span className="block overflow-hidden pb-1">
             <span data-video-heading className="block">
-              EN TU GRIFO.
+              A CRISTALINA AL INSTANTE.
             </span>
           </span>
         </h2>
-        <p className="lede mx-auto mt-3 text-bone/75 sm:mt-4">
-          Acabado en cromo espejo quirúrgico con agua purificada al instante, sin jarras lentas ni garrafones plásticos.
+        <p className="lede mx-auto mt-3 max-w-2xl text-bone/80 sm:mt-4">
+          Observa cómo el purificador elimina al instante el color amarillo, óxido, barro, sedimentos y cloro de las tuberías, entregando agua 100% transparente y pura directo de tu grifo.
         </p>
       </div>
 
@@ -297,7 +297,7 @@ export function BrandFilmSection() {
             disablePictureInPicture
             disableRemotePlayback
             onClick={togglePlay}
-            aria-label="Video de uso real filtrando agua del grifo con el purificador Quavite"
+            aria-label="Video 2: Prueba real filtrando agua amarilla y turbia del grifo hasta dejarla 100% cristalina"
             className={`h-full w-full cursor-pointer object-cover transition-opacity duration-500 ${
               isVideoReady ? "opacity-100" : "opacity-0"
             }`}
@@ -320,11 +320,11 @@ export function BrandFilmSection() {
             <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-char/75 px-3 py-1 backdrop-blur-md sm:px-3.5 sm:py-1.5">
               <span className="size-2 animate-pulse rounded-full bg-sand" aria-hidden />
               <span className="eyebrow text-[10px] text-bone/90 sm:text-[11px]">
-                Agua Purificada al Instante · 1080p HD
+                Prueba en Vivo · Filtra Agua Amarilla y Óxido del Grifo
               </span>
             </div>
             <span className="hidden font-mono text-[11px] tracking-widest text-bone/80 md:inline">
-              EXPERIENCIA REAL EN COCINA
+              ELIMINA ÓXIDO, SEDIMENTOS Y CLORO AL 99.9%
             </span>
           </div>
 
@@ -339,7 +339,7 @@ export function BrandFilmSection() {
                   className="inline-flex h-11 items-center gap-2 rounded-full border border-bone/25 bg-char/80 px-4 text-xs font-medium tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
                 >
                   {isPlaying ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
-                  <span>{isPlaying ? "Pausar" : "Ver Video"}</span>
+                  <span>{isPlaying ? "Pausar" : "Ver Prueba"}</span>
                 </button>
 
                 <button
@@ -353,7 +353,7 @@ export function BrandFilmSection() {
               </div>
 
               <p className="eyebrow hidden text-bone/80 sm:block">
-                Quavite · Purificación Hidráulica Doméstica
+                Video 02 · De Agua Amarilla a Agua 100% Cristalina
               </p>
             </div>
 
