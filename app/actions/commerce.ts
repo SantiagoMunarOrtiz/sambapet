@@ -32,7 +32,11 @@ import {
   runFullEndToEndAutomationPipeline,
 } from "@/lib/commerce/automation";
 import { quoteColombianShipping } from "@/lib/commerce/carriers";
-import { commerceDb, inspectStorageAdapter } from "@/lib/commerce/db";
+import {
+  commerceDb,
+  inspectStorageAdapter,
+  sortProductsWaterFilterFirst,
+} from "@/lib/commerce/db";
 import { generateStorefrontReviews357 } from "@/lib/reviews/simulation-357";
 import {
   adjustInventoryStock,
@@ -223,11 +227,13 @@ function buildAdminDashboardSnapshotForSession(session: AdminSession) {
     analytics: computeEnterpriseAnalytics(db),
     warehouses: db.warehouses,
     suppliers: canReadPurchasing ? db.suppliers : [],
-    products: db.products.filter(
-      (p) =>
-        p.id !== "prod-fil-002" &&
-        p.reference !== "FIL-002" &&
-        !p.title.toLowerCase().includes("titanio"),
+    products: sortProductsWaterFilterFirst(
+      db.products.filter(
+        (p) =>
+          p.id !== "prod-fil-002" &&
+          p.reference !== "FIL-002" &&
+          !p.title.toLowerCase().includes("titanio"),
+      ),
     ),
     inventoryLevels: (whScope
       ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)

@@ -15,7 +15,12 @@ import {
   type AdminSession,
 } from "./auth";
 import { COLOMBIAN_CARRIERS, normalizeCarrierStatus } from "./carriers";
-import { commerceDb, nextCatalogRef, nextSequenceRef } from "./db";
+import {
+  commerceDb,
+  nextCatalogRef,
+  nextSequenceRef,
+  sortProductsWaterFilterFirst,
+} from "./db";
 import {
   computeWompiIntegritySignature,
   fetchMercadoPagoPaymentById,
@@ -1373,7 +1378,8 @@ export async function createCatalogProduct(input: {
       updatedAt: now,
     };
 
-    db.products.unshift(newProduct);
+    db.products.push(newProduct);
+    db.products = sortProductsWaterFilterFirst(db.products);
 
     // Initialize inventory levels across all active warehouses
     for (const wh of db.warehouses) {

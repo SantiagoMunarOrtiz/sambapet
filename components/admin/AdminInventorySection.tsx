@@ -10,6 +10,7 @@ import {
   type MovementCategory,
   type Warehouse,
 } from "@/lib/commerce/types";
+import { getWaterFilterFirstPriorityScore } from "@/lib/utils";
 
 export type GuidedStockActionType =
   | "ENTRY"
@@ -20,6 +21,7 @@ export type GuidedStockActionType =
 export type InventoryStatusFilter = "ALL" | "AVAILABLE" | "LOW_STOCK" | "OUT_OF_STOCK";
 
 export type InventorySortField =
+  | "PRIORITY"
   | "AVAILABLE_ASC"
   | "AVAILABLE_DESC"
   | "NAME_ASC"
@@ -142,7 +144,7 @@ export function AdminInventorySection({
   const [businessLineFilter, setBusinessLineFilter] = useState<"ALL" | BusinessLine>("ALL");
   const [warehouseFilter, setWarehouseFilter] = useState("ALL");
   const [localStatusFilter, setLocalStatusFilter] = useState<InventoryStatusFilter>("ALL");
-  const [sortBy, setSortBy] = useState<InventorySortField>("AVAILABLE_ASC");
+  const [sortBy, setSortBy] = useState<InventorySortField>("PRIORITY");
   const [currentPage, setCurrentPage] = useState(1);
   const [showGlossary, setShowGlossary] = useState(true);
   const pageSize = 8;
@@ -296,6 +298,26 @@ export function AdminInventorySection({
     });
 
     return [...filtered].sort((a, b) => {
+      if (sortBy === "PRIORITY") {
+        const pA = getWaterFilterFirstPriorityScore({
+          id: a.product?.id ?? a.level.productId,
+          reference: a.reference,
+          handle: a.product?.handle,
+          title: a.productName,
+          businessLine: a.businessLine,
+          category: a.category,
+        });
+        const pB = getWaterFilterFirstPriorityScore({
+          id: b.product?.id ?? b.level.productId,
+          reference: b.reference,
+          handle: b.product?.handle,
+          title: b.productName,
+          businessLine: b.businessLine,
+          category: b.category,
+        });
+        if (pA !== pB) return pA - pB;
+        return a.level.sku.localeCompare(b.level.sku, "es");
+      }
       if (sortBy === "AVAILABLE_ASC") return a.disponibles - b.disponibles;
       if (sortBy === "AVAILABLE_DESC") return b.disponibles - a.disponibles;
       if (sortBy === "NAME_ASC") return a.productName.localeCompare(b.productName, "es");
@@ -772,6 +794,7 @@ export function AdminInventorySection({
               onChange={(e) => setSortBy(e.target.value as InventorySortField)}
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
             >
+              <option value="PRIORITY">💧 Prioridad: Filtro de agua primero</option>
               <option value="AVAILABLE_ASC">Menor disponibilidad primero</option>
               <option value="AVAILABLE_DESC">Mayor disponibilidad primero</option>
               <option value="NAME_ASC">Nombre de producto (A - Z)</option>

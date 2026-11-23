@@ -91,6 +91,79 @@ export function inspectStorageAdapter(customDataDir?: string): StorageAdapterIns
   };
 }
 
+export function getWaterFilterFirstPriorityScore(p: {
+  id?: string;
+  reference?: string;
+  handle?: string;
+  title?: string;
+  businessLine?: string;
+  category?: string;
+  productType?: string;
+}): number {
+  const id = (p.id ?? "").toLowerCase();
+  const ref = (p.reference ?? "").toUpperCase();
+  const handle = (p.handle ?? "").toLowerCase();
+  const title = (p.title ?? "").toLowerCase();
+  const category = `${p.category ?? ""} ${p.productType ?? ""}`.toLowerCase();
+
+  // 1. Flagship Purificador de Grifo VIDECOL (Tecnología Geyser Euro) -> ALWAYS #1 (Score 0)
+  if (
+    id === "prod-fil-001" ||
+    ref === "FIL-001" ||
+    handle === "quavite-chrome-pro" ||
+    handle === "purificador-grifo-videcol" ||
+    (title.includes("purificador") && title.includes("grifo"))
+  ) {
+    return 0;
+  }
+
+  // 2. Cartucho Purificador Aragon 5 Etapas -> ALWAYS #2 (Score 1)
+  if (
+    id === "prod-car-001" ||
+    ref === "CAR-001" ||
+    handle === "cartucho-aragon-multietapa" ||
+    (title.includes("cartucho") && title.includes("aragon"))
+  ) {
+    return 1;
+  }
+
+  // 3. Any other Water Filter / Cartridge product added in the future -> Score 2 (before Ecological products)
+  if (
+    p.businessLine === "WATER_FILTERS" ||
+    ref.startsWith("FIL-") ||
+    ref.startsWith("CAR-") ||
+    title.includes("filtro") ||
+    title.includes("purificador") ||
+    title.includes("cartucho") ||
+    category.includes("filtro") ||
+    category.includes("purificador") ||
+    category.includes("cartucho")
+  ) {
+    return 2;
+  }
+
+  // 4. All other products (Ecological disposables, etc.) -> Score 3
+  return 3;
+}
+
+export function sortProductsWaterFilterFirst<
+  T extends {
+    id?: string;
+    reference?: string;
+    handle?: string;
+    title?: string;
+    businessLine?: string;
+    category?: string;
+    productType?: string;
+  },
+>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const scoreA = getWaterFilterFirstPriorityScore(a);
+    const scoreB = getWaterFilterFirstPriorityScore(b);
+    return scoreA - scoreB;
+  });
+}
+
 function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabaseState {
   parsed.payments = Array.isArray(parsed.payments) ? parsed.payments : [];
   parsed.webhookEvents = Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [];
@@ -252,6 +325,8 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       }
     }
   }
+  // Always keep Purificador de Grifo VIDECOL (#1) and Cartucho Aragon (#2) at the top of the catalog
+  parsed.products = sortProductsWaterFilterFirst(parsed.products);
   for (const rev of parsed.reviews ?? []) {
     if (rev.productId === "prod-fil-002" || rev.productHandle === "quavite-titanium-matte") {
       rev.productId = "prod-fil-001";

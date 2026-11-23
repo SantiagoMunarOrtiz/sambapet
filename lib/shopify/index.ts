@@ -1,6 +1,6 @@
 import "server-only";
 import { flattenConnection } from "@shopify/hydrogen-react";
-import { commerceDb } from "@/lib/commerce/db";
+import { commerceDb, sortProductsWaterFilterFirst } from "@/lib/commerce/db";
 import {
   mapEnterpriseProductToStorefrontProduct,
   STOREFRONT_COLLECTIONS,
@@ -59,9 +59,9 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
   const first = opts.first ?? 24;
   if (!isShopifyConfigured) {
     return commerceDb.read((db) => {
-      const activeProducts = db.products
-        .filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p))
-        .map((p) => mapEnterpriseProductToStorefrontProduct(db, p));
+      const activeProducts = sortProductsWaterFilterFirst(
+        db.products.filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p)),
+      ).map((p) => mapEnterpriseProductToStorefrontProduct(db, p));
       const q = opts.query?.toLowerCase().trim();
       const filtered = q
         ? activeProducts.filter((p) =>
@@ -121,14 +121,14 @@ export async function getCollectionWithProducts(
     const collection = STOREFRONT_COLLECTIONS.find((c) => c.handle === handle);
     if (!collection) return null;
     const products = commerceDb.read((db) =>
-      db.products
-        .filter(
+      sortProductsWaterFilterFirst(
+        db.products.filter(
           (p) =>
             p.status === "ACTIVE" &&
             !isDiscontinuedTitaniumProduct(p) &&
             (p.collections.includes(handle) || p.category === collection.title),
-        )
-        .map((p) => mapEnterpriseProductToStorefrontProduct(db, p)),
+        ),
+      ).map((p) => mapEnterpriseProductToStorefrontProduct(db, p)),
     );
     return { collection, products };
   }

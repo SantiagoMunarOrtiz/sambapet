@@ -6,6 +6,7 @@ import { ProductCard } from "@/components/products/ProductCard";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 import type { Collection, Product } from "@/lib/shopify/types";
+import { sortProductsWaterFilterFirst } from "@/lib/utils";
 
 /**
  * Sección 04 — Catálogo Dual VIDECOL:
@@ -25,8 +26,9 @@ export function ProductsSection({
   >("ALL");
 
   const filteredProducts = useMemo(() => {
-    if (selectedLine === "ALL") return products;
-    return products.filter(
+    const prioritized = sortProductsWaterFilterFirst(products);
+    if (selectedLine === "ALL") return prioritized;
+    return prioritized.filter(
       (p) => (p.businessLine ?? "WATER_FILTERS") === selectedLine,
     );
   }, [products, selectedLine]);

@@ -5,6 +5,7 @@ import { ProductCard } from "@/components/products/ProductCard";
 import { SearchIcon } from "@/components/ui/Icons";
 import { getProductRatingSummary } from "@/lib/reviews/data";
 import type { Product } from "@/lib/shopify/types";
+import { sortProductsWaterFilterFirst } from "@/lib/utils";
 
 export type PriceBand = "ALL" | "UNDER_100K" | "100K_TO_220K" | "OVER_220K";
 export type SortOption =
@@ -115,7 +116,7 @@ export function CatalogExplorerClient({
       return true;
     });
 
-    const sorted = [...matches];
+    const sorted = sortProductsWaterFilterFirst(matches);
     if (sortBy === "PRICE_ASC") {
       sorted.sort(
         (a, b) =>
@@ -136,7 +137,7 @@ export function CatalogExplorerClient({
         return rB.count - rA.count;
       });
     } else if (sortBy === "NEWEST") {
-      sorted.reverse();
+      return sortProductsWaterFilterFirst([...matches].reverse());
     }
 
     return sorted;

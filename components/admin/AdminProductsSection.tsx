@@ -13,6 +13,7 @@ import {
   type Warehouse,
 } from "@/lib/commerce/types";
 import { getInventoryStatusInfo } from "./AdminInventorySection";
+import { sortProductsWaterFilterFirst } from "@/lib/utils";
 
 const PUBLICATION_STATUS_LABELS: Record<
   ProductStatus,
@@ -328,7 +329,7 @@ export function AdminProductsSection({
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return products.filter((p) => {
+    const matches = products.filter((p) => {
       if (
         p.id === "prod-fil-002" ||
         p.reference === "FIL-002" ||
@@ -346,6 +347,7 @@ export function AdminProductsSection({
         .toLowerCase()
         .includes(q);
     });
+    return sortProductsWaterFilterFirst(matches);
   }, [products, lineFilter, categoryFilter, statusFilter, search]);
 
   const handleSaveForm = async (overrideStatus?: ProductStatus) => {
