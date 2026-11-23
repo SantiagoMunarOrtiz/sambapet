@@ -1380,7 +1380,42 @@ export function EnterpriseAdminClient({
                     </button>
                   )}
                   {totpSelfSetup && !totpSelfRecoveryCodes && (
-                    <div className="mt-2 space-y-2">
+                    <div className="mt-2.5 space-y-2.5">
+                      <div className="flex items-start gap-3">
+                        <div className="shrink-0 rounded-lg border border-slate-200 bg-white p-1.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=2&data=${encodeURIComponent(
+                              totpSelfSetup.otpauthUri,
+                            )}`}
+                            alt="QR Microsoft Authenticator"
+                            width={104}
+                            height={104}
+                            className="size-24 rounded"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <p className="text-[11px] font-bold text-emerald-950">
+                            Compatible con Microsoft Authenticator y Google Authenticator
+                          </p>
+                          <a
+                            href={totpSelfSetup.otpauthUri}
+                            className="inline-block rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#065F46]"
+                          >
+                            📲 Abrir en App del Celular
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(totpSelfSetup.secret);
+                              showToast("ok", "Clave Base32 copiada para Microsoft Authenticator.");
+                            }}
+                            className="ml-1.5 inline-block rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            📋 Copiar Clave
+                          </button>
+                        </div>
+                      </div>
                       <p className="font-mono text-[11px] font-bold text-slate-900">
                         Clave Base32: <span className="select-all rounded bg-white px-1.5 py-0.5">{totpSelfSetup.secret}</span>
                       </p>

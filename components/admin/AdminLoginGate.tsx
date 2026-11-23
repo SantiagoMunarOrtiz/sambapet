@@ -82,15 +82,53 @@ export function AdminLoginGate({
               </p>
 
               <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 text-xs">
-                <p className="font-bold text-emerald-400">
-                  1. Clave Secreta Base32 (Copia en tu App Autenticadora):
+                <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                  <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-md">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(
+                        totpEnrollmentStep.otpauthUri,
+                      )}`}
+                      alt="Código QR para Microsoft Authenticator o Google Authenticator"
+                      width={150}
+                      height={150}
+                      className="size-36 rounded"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <p className="font-bold text-emerald-400">
+                      1. Vincular con Microsoft Authenticator o Google Authenticator:
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-slate-300">
+                      • <strong>Desde PC:</strong> Abre <strong>Microsoft Authenticator</strong> en tu celular → toca <strong>+</strong> → <strong>Otra cuenta (Google, Facebook, etc.)</strong> y escanea el código QR.
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-slate-300">
+                      • <strong>Desde este mismo celular:</strong> Toca el botón verde de abajo para abrir la app automáticamente o copia la clave Base32:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <a
+                        href={totpEnrollmentStep.otpauthUri}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#047857] px-3 py-2 text-[11px] font-bold text-white shadow-xs hover:bg-[#065F46]"
+                      >
+                        📲 Abrir en Microsoft / Google Authenticator
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(totpEnrollmentStep.secret);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
+                      >
+                        📋 Copiar Clave Base32
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-3 select-all rounded-lg bg-slate-900 px-3 py-2 font-mono text-xs font-bold tracking-wider text-white">
+                  Clave Manual Base32: {totpEnrollmentStep.secret}
                 </p>
-                <p className="mt-1.5 select-all rounded-lg bg-slate-900 px-3 py-2 font-mono text-sm font-bold tracking-wider text-white">
-                  {totpEnrollmentStep.secret}
-                </p>
-                <p className="mt-2 text-[11px] text-slate-400 break-all">
-                  URI: <code className="font-mono">{totpEnrollmentStep.otpauthUri}</code>
-                </p>
+
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
                   <span className="text-[11px] text-slate-300">
                     Código temporal activo (ventana 30s):{" "}
