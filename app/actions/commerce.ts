@@ -609,7 +609,19 @@ export async function completeAdminStep2TotpLoginAction(input: {
   let recoveryCodesPlainOneTime: string[] | undefined;
   let session: AdminSession | null = null;
 
-  if (input.isFirstEnrollment) {
+  // VULN-10: Never trust client-supplied isFirstEnrollment if the account already confirmed TOTP in PostgreSQL
+  if (input.isFirstEnrollment && matched.totpConfirmed && matched.totpSecret) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return {
+      ok: false,
+      error:
+        "Operación bloqueada (VULN-10): Esta cuenta ya tiene vinculado Microsoft Authenticator (TOTP). Ingresa el código de 6 dígitos de tu autenticador actual.",
+    };
+  }
+
+  const isServerFirstEnrollment = !matched.totpConfirmed;
+
+  if (isServerFirstEnrollment) {
     try {
       const conf = await prepareOrConfirmStaffTotpEnrollment({
         staffId: matched.id,
@@ -617,6 +629,7 @@ export async function completeAdminStep2TotpLoginAction(input: {
         mode: "CONFIRM",
         proposedSecret: input.proposedSecret,
         providedTotpCode: cleanCode,
+        allowRotationByAuthenticatedSession: false,
         actorUserId: matched.id,
         actorEmail: matched.email,
         actorRole: matched.role,
@@ -2697,6 +2710,7 @@ export async function adminPrepareOrConfirmTotpEnrollmentAction(input: {
     mode: input.mode,
     providedTotpCode: input.providedTotpCode,
     proposedSecret: input.proposedSecret,
+    allowRotationByAuthenticatedSession: Boolean(session.totpConfirmed),
     actorUserId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,

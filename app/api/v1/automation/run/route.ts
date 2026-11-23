@@ -22,7 +22,12 @@ function isAuthorizedAutomationRequest(req: NextRequest, sessionCookie?: string)
     staffAccounts: db.staffAccounts ?? [],
     revokedList: db.revokedSessionIds ?? [],
   }));
-  const session = validateActiveStaffSession(rawSession, staffAccounts, revokedList);
+  const session = validateActiveStaffSession(
+    rawSession,
+    staffAccounts,
+    revokedList,
+    req.headers.get("user-agent"),
+  );
   if (session && hasPermission(session.role, "inventory:write")) {
     return { authorized: true, actorEmail: session.email };
   }

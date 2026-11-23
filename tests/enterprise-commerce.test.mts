@@ -4493,6 +4493,25 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         null,
         "VULN-08: Stolen session cookie presented from a different User-Agent (e.g. curl) must be rejected immediately",
       );
+
+      // 6. VULN-10: Block unauthenticated TOTP secret overwrite on an already-confirmed account
+      const attackerSecret = generateMfaTotpSecret(20);
+      await assert.rejects(
+        () =>
+          prepareOrConfirmStaffTotpEnrollment({
+            staffId: secStaff.id,
+            email: secStaff.email,
+            mode: "CONFIRM",
+            proposedSecret: attackerSecret,
+            providedTotpCode: generateTotpCode(attackerSecret, Date.now()),
+            allowRotationByAuthenticatedSession: false,
+            actorUserId: secStaff.id,
+            actorEmail: secStaff.email,
+            actorRole: "ADMIN_PRO",
+          }),
+        /VULN-10/i,
+        "VULN-10: Already-confirmed TOTP account must block unauthenticated TOTP secret overwrite",
+      );
     },
   );
 

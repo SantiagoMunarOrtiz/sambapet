@@ -134,6 +134,22 @@ A continuación se documentan las **9 brechas exactas** encontradas al auditar e
 
 ---
 
+### 🔴 [VULN-10] CRÍTICO (2da Pasada Red-Team) — Sobrescritura de TOTP Existente enviando `isFirstEnrollment: true` y `proposedSecret` desde el Cliente
+- **Archivo y Línea:** [`app/actions/commerce.ts`](app/actions/commerce.ts:612) (`completeAdminStep2TotpLoginAction`) y [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6734) (`prepareOrConfirmStaffTotpEnrollment`).
+- **Cómo funciona el riesgo:**
+  - Si una cuenta ya tenía `totpConfirmed: true` (Microsoft Authenticator ya vinculado), pero un atacante invocaba directamente `completeAdminStep2TotpLoginAction` pasando `isFirstEnrollment: true` y su propio `proposedSecret`, el servidor podía sobrescribir la semilla TOTP legítima con la del atacante.
+- **Solución Defensiva Definitiva (Implementada):**
+  - El servidor ignora `input.isFirstEnrollment` cuando `matched.totpConfirmed && matched.totpSecret` ya es `true` en PostgreSQL, rechazando cualquier intento de re-enrolamiento desde la pantalla de login (`allowRotationByAuthenticatedSession: false`). Además, `PREPARE` persiste la semilla pendiente cifrada en el servidor y `CONFIRM` valida exclusivamente contra la semilla emitida por el servidor.
+
+---
+
+### 🟠 [VULN-11 & VULN-12] ALTO (2da Pasada Red-Team) — Verificación `totpConfirmed` en `/admin/orders/[id]` y `uaHash` en Todos los Endpoints `/api/v1/*`
+- **Archivo y Línea:** [`app/admin/orders/[id]/page.tsx`](app/admin/orders/[id]/page.tsx:32), [`app/api/v1/events/route.ts`](app/api/v1/events/route.ts:24), [`app/api/v1/automation/run/route.ts`](app/api/v1/automation/run/route.ts:25), [`app/api/v1/shipments/[id]/label/route.ts`](app/api/v1/shipments/[id]/label/route.ts:53).
+- **Solución Defensiva Definitiva (Implementada):**
+  - Se exigió `portalState.snapshot.session.totpConfirmed === true` también en `/admin/orders/[id]` y se conectó la validación del fingerprint `User-Agent` (`uaHash`) en todos los endpoints `/api/v1/*`.
+
+---
+
 ## 🛠️ 3. PLAN DE EJECUCIÓN PASO A PASO PARA BLINDAR LA APP AL 100%
 
 | Paso | Archivo(s) a Intervenir | Qué se Implementará Exactamente | Resultado de Seguridad Garantizado |

@@ -29,7 +29,12 @@ async function OrderTraceabilityContent({
     getAdminPortalStateAction(),
   ]);
 
-  if (!portalState.hostAllowed || !portalState.authenticated || !portalState.snapshot) {
+  if (
+    !portalState.hostAllowed ||
+    !portalState.authenticated ||
+    !portalState.snapshot ||
+    !portalState.snapshot.session.totpConfirmed
+  ) {
     return (
       <AdminLoginGate
         hostAllowed={portalState.hostAllowed}

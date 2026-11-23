@@ -6743,6 +6743,7 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
   mode: "PREPARE" | "CONFIRM";
   providedTotpCode?: string;
   proposedSecret?: string;
+  allowRotationByAuthenticatedSession?: boolean;
   actorUserId: string;
   actorEmail: string;
   actorRole: UserRole;
@@ -6770,9 +6771,25 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
       );
     }
 
+    // VULN-10: Block unauthenticated pre-login overwrite if the account ALREADY confirmed TOTP
+    if (
+      target.totpConfirmed &&
+      target.totpSecret &&
+      !input.allowRotationByAuthenticatedSession
+    ) {
+      throw new Error(
+        "Operación bloqueada (VULN-10): Esta cuenta ya tiene un autenticador TOTP vinculado y confirmado. No se puede sobrescribir el segundo factor desde la pantalla de inicio de sesión.",
+      );
+    }
+
     if (input.mode === "PREPARE") {
+      const existingDecrypted = decryptTotpSecretAtRest(target.totpSecret);
       const secret =
-        decryptTotpSecretAtRest(target.totpSecret) || generateMfaTotpSecret(20);
+        existingDecrypted && !input.allowRotationByAuthenticatedSession
+          ? existingDecrypted
+          : generateMfaTotpSecret(20);
+      // Persist pending secret encrypted on server so CONFIRM validates against authoritative server secret
+      target.totpSecret = encryptTotpSecretAtRest(secret);
       const otpauthUri = `otpauth://totp/VIDECOL:${encodeURIComponent(
         target.email,
       )}?secret=${secret}&issuer=VIDECOL&algorithm=SHA1&digits=6&period=30`;
@@ -6788,9 +6805,20 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
       };
     }
 
-    const secretToVerify = decryptTotpSecretAtRest(
-      input.proposedSecret || target.totpSecret || "",
-    );
+    // VULN-10: Authoritatively prefer the server-stored pending secret over any client-supplied proposedSecret
+    const serverStoredSecret = decryptTotpSecretAtRest(target.totpSecret);
+    const clientProposedSecret = decryptTotpSecretAtRest(input.proposedSecret);
+    if (
+      serverStoredSecret &&
+      clientProposedSecret &&
+      serverStoredSecret !== clientProposedSecret &&
+      !input.allowRotationByAuthenticatedSession
+    ) {
+      throw new Error(
+        "Operación bloqueada (VULN-10): La semilla TOTP propuesta no coincide con la semilla emitida por el servidor.",
+      );
+    }
+    const secretToVerify = serverStoredSecret || clientProposedSecret;
     if (!secretToVerify) {
       throw new Error("Genera primero la clave secreta TOTP antes de confirmar.");
     }

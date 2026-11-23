@@ -50,7 +50,12 @@ export async function GET(
 
   const store = await cookies();
   const parsedToken = verifySessionToken(store.get("quavite_admin_session")?.value);
-  const session = validateActiveStaffSession(parsedToken, staffAccounts, revokedList);
+  const session = validateActiveStaffSession(
+    parsedToken,
+    staffAccounts,
+    revokedList,
+    req.headers.get("user-agent"),
+  );
 
   let warehouseScopeAllowed = true;
   if (session) {

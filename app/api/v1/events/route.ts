@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   validateActiveStaffSession,
@@ -10,17 +10,23 @@ import { eventBus } from "@/lib/commerce/events";
 /**
  * Protected real-time event polling endpoint for the Administrative Operations Center.
  * Requires a valid signed `quavite_admin_session` cookie on the current request,
- * verified against active staff accounts and cross-instance `revokedSessionIds`.
+ * verified against active staff accounts, cross-instance `revokedSessionIds`, and User-Agent binding.
  */
 export async function GET() {
   const store = await cookies();
+  const h = await headers();
   const rawToken = store.get("quavite_admin_session")?.value;
   const parsed = verifySessionToken(rawToken);
   const { staffAccounts, revokedList } = commerceDb.read((db) => ({
     staffAccounts: db.staffAccounts ?? [],
     revokedList: db.revokedSessionIds ?? [],
   }));
-  const session = validateActiveStaffSession(parsed, staffAccounts, revokedList);
+  const session = validateActiveStaffSession(
+    parsed,
+    staffAccounts,
+    revokedList,
+    h.get("user-agent"),
+  );
   if (!session) {
     return NextResponse.json(
       { ok: false, error: "No autorizado: sesión administrativa requerida." },
