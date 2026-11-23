@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { StaffAccount, UserRole } from "./types";
+import type {
+  AdminModuleId,
+  CustomRoleDefinition,
+  RoleActionPermission,
+  SensitiveFieldPermission,
+  StaffAccount,
+  UserRole,
+} from "./types";
 
 /**
  * Historical signing literals from commit 7cfc9238 that were public in git history.
@@ -85,8 +92,33 @@ export const CANONICAL_OWNER_ID = (
   process.env.ADMIN_OWNER_ID ?? "usr-super-admin"
 ).trim();
 
+export const CANONICAL_OWNER_EMAIL = (
+  process.env.ADMIN_OWNER_EMAIL ?? "munarsantiago1@gmail.com"
+)
+  .trim()
+  .toLowerCase();
+
+export const DESIGNATED_ADMIN_PRO_EMAILS = [
+  "cristian@gmail.com",
+  "jennifer@gmail.com",
+] as const;
+
 export function isOwnerRole(role?: UserRole | null): boolean {
   return role === "OWNER" || role === "SUPER_ADMIN";
+}
+
+export function isAdminProRole(role?: UserRole | null): boolean {
+  return role === "ADMIN_PRO";
+}
+
+/**
+ * Returns true for Super Admin (OWNER / Santi) and Admin Pro (ADMIN_PRO / Cristian & Jennifer).
+ * Both have full access to all warehouses, views, financial metrics, gateway configuration,
+ * payment authorization, refunds, and staff/role management, with the sole exception that
+ * only Santi (CANONICAL_OWNER_ID) controls his own OWNER account.
+ */
+export function isExecutiveAdminRole(role?: UserRole | null): boolean {
+  return isOwnerRole(role) || isAdminProRole(role);
 }
 
 export interface AdminSession {
@@ -95,7 +127,10 @@ export interface AdminSession {
   name: string;
   role: UserRole;
   baseRole?: UserRole;
+  customRoleId?: string | null;
   assignedWarehouseId?: string | null;
+  sessionVersion?: number;
+  totpConfirmed?: boolean;
   jti?: string;
   iat?: number;
   exp?: number;
@@ -427,6 +462,70 @@ export function verifyTotpCode(
   return false;
 }
 
+/**
+ * Single-use Personal Recovery Codes for TOTP Two-Factor Authentication.
+ * Codes are shown once upon TOTP enrollment and stored exclusively as scrypt hashes.
+ */
+export function hashRecoveryCode(rawCode: string): string {
+  const normalized = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const salt = crypto
+    .createHmac("sha256", getCustomerTokenSecret())
+    .update("videcol-totp-recovery-salt-v1")
+    .digest();
+  return crypto
+    .scryptSync(normalized, salt, 32, { N: 16384, r: 8, p: 1 })
+    .toString("hex");
+}
+
+export function generateMfaRecoveryCodes(count = 8): {
+  plainCodes: string[];
+  hashedCodes: string[];
+} {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const plainCodes: string[] = [];
+  const hashedCodes: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const bytes = crypto.randomBytes(8);
+    let p1 = "";
+    let p2 = "";
+    for (let j = 0; j < 4; j++) {
+      p1 += alphabet[bytes[j]! % alphabet.length];
+      p2 += alphabet[bytes[j + 4]! % alphabet.length];
+    }
+    const code = `VIDE-${p1}-${p2}`;
+    plainCodes.push(code);
+    hashedCodes.push(hashRecoveryCode(code));
+  }
+  return { plainCodes, hashedCodes };
+}
+
+export function verifyRecoveryCodeAgainstHashes(
+  providedCode: string,
+  hashedCodes?: string[],
+): { valid: boolean; matchedHash?: string; remainingHashes: string[] } {
+  const list = Array.isArray(hashedCodes) ? hashedCodes : [];
+  const clean = (providedCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (clean.length < 8 || list.length === 0) {
+    return { valid: false, remainingHashes: list };
+  }
+  const candidateHash = hashRecoveryCode(clean);
+  const candidateBuf = Buffer.from(candidateHash, "hex");
+  for (const h of list) {
+    const hBuf = Buffer.from(h, "hex");
+    if (
+      hBuf.length === candidateBuf.length &&
+      crypto.timingSafeEqual(hBuf, candidateBuf)
+    ) {
+      return {
+        valid: true,
+        matchedHash: h,
+        remainingHashes: list.filter((item) => item !== h),
+      };
+    }
+  }
+  return { valid: false, remainingHashes: list };
+}
+
 export function verifyAdminLoginCredentials(input: {
   email: string;
   password: string;
@@ -471,6 +570,13 @@ export function verifyAdminLoginCredentials(input: {
   let pinOk = false;
   if (activeTotpSecret) {
     pinOk = verifyTotpCode(activeTotpSecret, cleanPin, input.timestampMs ?? Date.now());
+    if (!pinOk && matchedStaff?.recoveryCodeHashes?.length) {
+      const recCheck = verifyRecoveryCodeAgainstHashes(
+        cleanPin,
+        matchedStaff.recoveryCodeHashes,
+      );
+      pinOk = recCheck.valid;
+    }
   } else if (expectedStaffPin) {
     const targetPin =
       expectedStaffPin === DEFAULT_DEV_PIN && envMasterPin
@@ -487,6 +593,7 @@ export function verifyAdminLoginCredentials(input: {
   const emailOk =
     (Boolean(currentMasterEmail) &&
       safeScryptEqual(cleanEmail, currentMasterEmail, "admin-email")) ||
+    safeScryptEqual(cleanEmail, CANONICAL_OWNER_EMAIL, "admin-email") ||
     safeScryptEqual(cleanEmail, "admin@quavite.co", "admin-email") ||
     safeScryptEqual(cleanEmail, "admin@videcol.co", "admin-email");
   const rawStaffPass = matchedStaff?.password?.trim();
@@ -514,16 +621,21 @@ export function verifyAdminLoginCredentials(input: {
   const effectiveRole: UserRole = isCanonicalOwner
     ? matchedStaff?.role && isOwnerRole(matchedStaff.role)
       ? matchedStaff.role
-      : "SUPER_ADMIN"
+      : cleanEmail === CANONICAL_OWNER_EMAIL
+        ? "OWNER"
+        : "SUPER_ADMIN"
     : (matchedStaff?.role ?? "VIEWER");
   const now = Date.now();
   return {
     userId: matchedStaff?.id ?? CANONICAL_OWNER_ID,
-    email: matchedStaff?.email ?? currentMasterEmail,
-    name: matchedStaff?.name ?? "Santiago Munar · Propietario (OWNER) VIDECOL",
+    email: matchedStaff?.email ?? (cleanEmail || currentMasterEmail),
+    name: matchedStaff?.name ?? "Santi · Super Admin & Propietario Único (OWNER) VIDECOL",
     role: effectiveRole,
     baseRole: effectiveRole,
+    customRoleId: matchedStaff?.customRoleId ?? null,
     assignedWarehouseId: matchedStaff?.assignedWarehouseId ?? null,
+    sessionVersion: matchedStaff?.sessionVersion ?? 1,
+    totpConfirmed: Boolean(matchedStaff?.totpConfirmed || activeTotpSecret),
     jti: crypto.randomUUID(),
     iat: now,
     exp: now + 8 * 60 * 60 * 1000, // 8h session TTL matching cookie maxAge
@@ -533,6 +645,7 @@ export function verifyAdminLoginCredentials(input: {
 export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
   OWNER: ["*"],
   SUPER_ADMIN: ["*"],
+  ADMIN_PRO: ["*"],
   ADMIN: [
     "products:read",
     "products:write",
@@ -596,6 +709,12 @@ export const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     "returns:write",
     "customers:read",
   ],
+  MARKETING: [
+    "products:read",
+    "analytics:read",
+    "discounts:read",
+    "discounts:write",
+  ],
   VIEWER: [
     "products:read",
     "inventory:read",
@@ -632,7 +751,7 @@ export function assertPermission(
 }
 
 /**
- * Enforces that an action is executed exclusively by the canonical OWNER account
+ * Enforces that an action is executed exclusively by the canonical OWNER account (Santi)
  * (not an operational ADMIN, and not while simulating a lower role).
  */
 export function assertOwnerPermission(
@@ -656,18 +775,54 @@ export function assertOwnerPermission(
 }
 
 /**
- * Enforces warehouse-level isolation for INVENTORY_MANAGER and WAREHOUSE_OPERATOR
- * accounts assigned to a specific warehouse.
+ * Enforces that an executive action (financial data, SKU costs, margins, gateways,
+ * payment authorization, refunds, staff & custom role management) is executed by
+ * either the canonical Super Admin OWNER (Santi) OR an authenticated Admin Pro
+ * (Cristian or Jennifer).
+ */
+export function assertExecutiveAdminPermission(
+  session: AdminSession | null,
+  actionLabel = "operación ejecutiva (Super Admin OWNER / Admin Pro)",
+): AdminSession {
+  if (!session) {
+    throw new Error("No autorizado: Debes iniciar sesión como Super Admin (OWNER) o Admin Pro.");
+  }
+  const activeRole = session.role;
+  const baseRole = session.baseRole ?? session.role;
+  if (!isExecutiveAdminRole(activeRole) || !isExecutiveAdminRole(baseRole)) {
+    throw new Error(
+      `Acceso denegado: Solo el propietario (OWNER) o Admin Pro (ADMIN_PRO) tienen autorización para ejecutar '${actionLabel}'. Rol actual: ${activeRole}.`,
+    );
+  }
+  if (isOwnerRole(activeRole) && session.userId !== CANONICAL_OWNER_ID) {
+    throw new Error(
+      `Acceso denegado: Identidad de propietario inválida o ambigua (${session.userId}). Se requiere el ID canónico '${CANONICAL_OWNER_ID}'.`,
+    );
+  }
+  return session;
+}
+
+/**
+ * Enforces warehouse-level isolation for INVENTORY_MANAGER, WAREHOUSE_OPERATOR,
+ * and custom roles assigned to specific warehouses.
  */
 export function assertWarehouseScope(
   session: Pick<AdminSession, "role" | "assignedWarehouseId"> | null,
   targetWarehouseId: string,
+  allowedWarehouseIds?: string[],
 ): void {
   if (!session) {
     throw new Error("No autorizado: Sesión requerida para operar sobre bodegas.");
   }
-  if (isOwnerRole(session.role) || session.role === "ADMIN") {
+  if (isExecutiveAdminRole(session.role) || session.role === "ADMIN") {
     return;
+  }
+  if (Array.isArray(allowedWarehouseIds) && allowedWarehouseIds.length > 0) {
+    if (!allowedWarehouseIds.includes(targetWarehouseId)) {
+      throw new Error(
+        `Acceso denegado por alcance de bodega: El puesto actual está limitado a [${allowedWarehouseIds.join(", ")}] y no tiene permiso sobre '${targetWarehouseId}'.`,
+      );
+    }
   }
   if (
     session.assignedWarehouseId &&
@@ -678,6 +833,209 @@ export function assertWarehouseScope(
       `Acceso denegado por alcance de bodega: El rol ${session.role} está asignado exclusivamente a la bodega '${session.assignedWarehouseId}' y no tiene permiso sobre '${targetWarehouseId}'.`,
     );
   }
+}
+
+export interface EffectiveRoleAccessSummary {
+  roleName: string;
+  roleDescription: string;
+  isOwner: boolean;
+  isAdminPro: boolean;
+  isExecutive: boolean;
+  canViewSkuCost: boolean;
+  canViewProfitAndMargin: boolean;
+  canViewMarketingSpend: boolean;
+  canViewCustomerPii: boolean;
+  canManagePaymentSecrets: boolean;
+  allowedWarehouseIds: string[]; // empty = all warehouses
+  modulePermissions: Partial<Record<AdminModuleId, RoleActionPermission[]>>;
+  sensitiveFields: SensitiveFieldPermission[];
+}
+
+const ALL_MODULES: AdminModuleId[] = [
+  "dashboard",
+  "products",
+  "inventory",
+  "orders",
+  "shipping",
+  "returns",
+  "customers",
+  "reviews",
+  "abandoned_carts",
+  "analytics",
+  "settings",
+  "payments",
+  "warehouses",
+  "purchasing",
+  "discounts",
+  "audit",
+];
+
+const ALL_ACTIONS: RoleActionPermission[] = [
+  "view",
+  "create",
+  "edit",
+  "approve",
+  "void",
+  "export",
+];
+
+const ALL_SENSITIVE_FIELDS: SensitiveFieldPermission[] = [
+  "field:sku_cost",
+  "field:profit_and_margin",
+  "field:marketing_spend",
+  "field:customer_pii",
+  "field:payment_secrets",
+];
+
+export function resolveEffectiveRolePermissions(
+  session: Pick<
+    AdminSession,
+    "userId" | "role" | "baseRole" | "customRoleId" | "assignedWarehouseId"
+  >,
+  customRoles?: CustomRoleDefinition[],
+): EffectiveRoleAccessSummary {
+  const role = session.role;
+  const baseRole = session.baseRole ?? role;
+  const isOwner =
+    isOwnerRole(role) &&
+    isOwnerRole(baseRole) &&
+    session.userId === CANONICAL_OWNER_ID;
+  const isAdminPro = isAdminProRole(role) && isExecutiveAdminRole(baseRole);
+  const isExecutive = isOwner || isAdminPro;
+
+  if (isExecutive) {
+    const fullMod: Partial<Record<AdminModuleId, RoleActionPermission[]>> = {};
+    for (const m of ALL_MODULES) {
+      fullMod[m] = [...ALL_ACTIONS];
+    }
+    return {
+      roleName: isOwner ? "Super Admin · OWNER (Titular Único)" : "Admin Pro · ADMIN_PRO (Acceso Total)",
+      roleDescription: isOwner
+        ? "Titular único y protegido con control total sobre la plataforma y todas las cuentas."
+        : "Acceso completo a todas las bodegas, vistas, acciones, costos, ganancias, pasarelas y equipo (la cuenta de Santi OWNER está protegida).",
+      isOwner,
+      isAdminPro,
+      isExecutive: true,
+      canViewSkuCost: true,
+      canViewProfitAndMargin: true,
+      canViewMarketingSpend: true,
+      canViewCustomerPii: true,
+      canManagePaymentSecrets: true,
+      allowedWarehouseIds: [],
+      modulePermissions: fullMod,
+      sensitiveFields: [...ALL_SENSITIVE_FIELDS],
+    };
+  }
+
+  // Check if user has an active CustomRoleDefinition assigned
+  const customRole =
+    session.customRoleId && Array.isArray(customRoles)
+      ? customRoles.find((r) => r.id === session.customRoleId && !r.archived)
+      : undefined;
+
+  if (customRole) {
+    const whIds = new Set<string>(customRole.allowedWarehouseIds ?? []);
+    if (session.assignedWarehouseId) {
+      whIds.add(session.assignedWarehouseId);
+    }
+    const fields = customRole.sensitiveFields ?? [];
+    return {
+      roleName: customRole.name,
+      roleDescription: customRole.description,
+      isOwner: false,
+      isAdminPro: false,
+      isExecutive: false,
+      canViewSkuCost: fields.includes("field:sku_cost"),
+      canViewProfitAndMargin:
+        fields.includes("field:profit_and_margin") && fields.includes("field:sku_cost"),
+      canViewMarketingSpend: fields.includes("field:marketing_spend"),
+      canViewCustomerPii: fields.includes("field:customer_pii"),
+      canManagePaymentSecrets: false,
+      allowedWarehouseIds: Array.from(whIds),
+      modulePermissions: customRole.modulePermissions ?? {},
+      sensitiveFields: fields,
+    };
+  }
+
+  // Fallback for standard operational roles (ADMIN, SALES_MANAGER, INVENTORY_MANAGER, WAREHOUSE_OPERATOR, SUPPORT, MARKETING, VIEWER)
+  const modPerms: Partial<Record<AdminModuleId, RoleActionPermission[]>> = {
+    dashboard: ["view"],
+  };
+  if (hasPermission(role, "products:read")) {
+    modPerms.products = hasPermission(role, "products:write")
+      ? ["view", "create", "edit", "export"]
+      : ["view"];
+  }
+  if (hasPermission(role, "inventory:read")) {
+    modPerms.inventory = hasPermission(role, "inventory:write")
+      ? ["view", "create", "edit", "export"]
+      : ["view"];
+  }
+  if (hasPermission(role, "orders:read")) {
+    modPerms.orders = hasPermission(role, "orders:write")
+      ? ["view", "create", "edit", "approve", "export"]
+      : ["view"];
+    modPerms.abandoned_carts = ["view"];
+  }
+  if (hasPermission(role, "shipping:read")) {
+    modPerms.shipping = hasPermission(role, "shipping:write")
+      ? ["view", "create", "edit", "export"]
+      : ["view"];
+  }
+  if (hasPermission(role, "returns:read")) {
+    modPerms.returns = hasPermission(role, "returns:write")
+      ? ["view", "create", "edit"]
+      : ["view"];
+  }
+  if (hasPermission(role, "customers:read")) {
+    modPerms.customers = hasPermission(role, "customers:write")
+      ? ["view", "create", "edit", "export"]
+      : ["view"];
+    modPerms.reviews = ["view"];
+  }
+  if (hasPermission(role, "discounts:read")) {
+    modPerms.discounts = hasPermission(role, "discounts:write")
+      ? ["view", "create", "edit"]
+      : ["view"];
+  }
+  if (hasPermission(role, "analytics:read")) {
+    modPerms.analytics = ["view", "export"];
+  }
+  if (hasPermission(role, "warehouses:read")) {
+    modPerms.warehouses = hasPermission(role, "warehouses:write")
+      ? ["view", "create", "edit"]
+      : ["view"];
+  }
+  if (hasPermission(role, "purchasing:read")) {
+    modPerms.purchasing = hasPermission(role, "purchasing:write")
+      ? ["view", "create", "edit"]
+      : ["view"];
+  }
+
+  const fields: SensitiveFieldPermission[] = [];
+  if (role === "ADMIN") {
+    fields.push("field:sku_cost", "field:profit_and_margin", "field:customer_pii", "field:marketing_spend");
+  } else if (role === "SALES_MANAGER" || role === "SUPPORT") {
+    fields.push("field:customer_pii");
+  } else if (role === "MARKETING") {
+    fields.push("field:marketing_spend");
+  }
+
+  return {
+    roleName: `Rol Estándar · ${role}`,
+    roleDescription: `Permisos operativos del puesto ${role}.`,
+    isOwner: false,
+    isAdminPro: false,
+    isExecutive: false,
+    canViewSkuCost: fields.includes("field:sku_cost"),
+    canViewProfitAndMargin: fields.includes("field:profit_and_margin"),
+    canViewMarketingSpend: fields.includes("field:marketing_spend"),
+    canViewCustomerPii: fields.includes("field:customer_pii"),
+    canManagePaymentSecrets: false,
+    allowedWarehouseIds: session.assignedWarehouseId ? [session.assignedWarehouseId] : [],
+    modulePermissions: modPerms,
+    sensitiveFields: fields,
+  };
 }
 
 /**
@@ -735,13 +1093,16 @@ export function validateActiveStaffSession(
     return null;
   }
 
-  // Apply any role or warehouse assignment changes immediately to already-open sessions
+  // Apply any role, customRole, or warehouse assignment changes immediately to already-open sessions
   return {
     ...session,
     userId: matched.id,
     role: matched.role,
     baseRole: matched.role,
+    customRoleId: matched.customRoleId ?? null,
     assignedWarehouseId: matched.assignedWarehouseId ?? null,
+    sessionVersion: matched.sessionVersion ?? 1,
+    totpConfirmed: Boolean(matched.totpConfirmed || matched.totpSecret),
   };
 }
 

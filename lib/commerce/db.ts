@@ -13,6 +13,7 @@ import {
 } from "./postgres";
 import {
   createInitialSeedState,
+  DEFAULT_CUSTOM_ROLES,
   DEFAULT_STAFF_ACCOUNTS,
   RESTORED_PUBLISHED_REVIEWS,
   type CommerceDatabaseState,
@@ -192,6 +193,51 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     Array.isArray(parsed.staffAccounts) && parsed.staffAccounts.length > 0
       ? parsed.staffAccounts
       : DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s }));
+  // Reconcile canonical OWNER (Santi · munarsantiago1@gmail.com) and ADMIN_PRO (Cristian & Jennifer)
+  for (const seedStaff of DEFAULT_STAFF_ACCOUNTS) {
+    const existingStaff = parsed.staffAccounts.find(
+      (s) =>
+        s.id === seedStaff.id ||
+        s.email.toLowerCase() === seedStaff.email.toLowerCase() ||
+        (seedStaff.id === "usr-super-admin" &&
+          (s.email.toLowerCase() === "admin@quavite.co" ||
+            s.email.toLowerCase() === "admin@videcol.co")),
+    );
+    if (!existingStaff) {
+      parsed.staffAccounts.push({ ...seedStaff });
+    } else if (seedStaff.id === "usr-super-admin") {
+      existingStaff.id = "usr-super-admin";
+      if (
+        existingStaff.email.toLowerCase() === "admin@quavite.co" ||
+        existingStaff.email.toLowerCase() === "admin@videcol.co"
+      ) {
+        existingStaff.email = "munarsantiago1@gmail.com";
+      }
+      existingStaff.name =
+        existingStaff.name && !existingStaff.name.includes("Quavite")
+          ? existingStaff.name
+          : seedStaff.name;
+      existingStaff.role = "OWNER";
+      existingStaff.active = true;
+      existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
+    } else {
+      existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
+    }
+  }
+  parsed.customRoles =
+    Array.isArray(parsed.customRoles) && parsed.customRoles.length > 0
+      ? parsed.customRoles
+      : DEFAULT_CUSTOM_ROLES.map((cr) => ({ ...cr }));
+  for (const seedRole of DEFAULT_CUSTOM_ROLES) {
+    if (!parsed.customRoles.some((r) => r.id === seedRole.id)) {
+      parsed.customRoles.push({ ...seedRole });
+    }
+  }
+  parsed.telemetryEvents = Array.isArray(parsed.telemetryEvents)
+    ? parsed.telemetryEvents
+    : [];
+  parsed.includeDemoReviewsInStorefront =
+    parsed.includeDemoReviewsInStorefront ?? true;
   parsed.codSettings = parsed.codSettings ?? {
     preferredCodCarrier: "COORDINADORA",
     coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),

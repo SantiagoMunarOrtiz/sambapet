@@ -8,24 +8,104 @@
 export type UserRole =
   | "OWNER"
   | "SUPER_ADMIN"
+  | "ADMIN_PRO"
   | "ADMIN"
   | "SALES_MANAGER"
   | "INVENTORY_MANAGER"
   | "WAREHOUSE_OPERATOR"
   | "SUPPORT"
+  | "MARKETING"
   | "VIEWER"
   | "SERVICE_ACCOUNT";
+
+export type AdminModuleId =
+  | "dashboard"
+  | "products"
+  | "inventory"
+  | "orders"
+  | "shipping"
+  | "returns"
+  | "customers"
+  | "reviews"
+  | "abandoned_carts"
+  | "analytics"
+  | "settings"
+  | "payments"
+  | "warehouses"
+  | "purchasing"
+  | "discounts"
+  | "audit";
+
+export type RoleActionPermission =
+  | "view"
+  | "create"
+  | "edit"
+  | "approve"
+  | "void"
+  | "export";
+
+export type SensitiveFieldPermission =
+  | "field:sku_cost"
+  | "field:profit_and_margin"
+  | "field:marketing_spend"
+  | "field:customer_pii"
+  | "field:payment_secrets";
+
+export interface CustomRoleDefinition {
+  id: string;
+  name: string;
+  description: string;
+  baseRole: UserRole;
+  isSystemReserved?: boolean;
+  archived: boolean;
+  modulePermissions: Partial<Record<AdminModuleId, RoleActionPermission[]>>;
+  sensitiveFields: SensitiveFieldPermission[];
+  allowedWarehouseIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  updatedByEmail: string;
+}
+
+export type TelemetryEventType =
+  | "PRODUCT_VIEW"
+  | "ADD_TO_CART"
+  | "BEGIN_CHECKOUT"
+  | "ORDER_CONFIRMED"
+  | "WHATSAPP_CLICK"
+  | "MERCADOLIBRE_CLICK";
+
+export interface StorefrontTelemetryEvent {
+  id: string;
+  sessionHash: string;
+  eventType: TelemetryEventType;
+  productId?: string | null;
+  productHandle?: string | null;
+  productTitle?: string | null;
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  utmCampaign?: string | null;
+  deviceType?: "MOBILE" | "TABLET" | "DESKTOP";
+  linkedOrderId?: string | null;
+  linkedOrderNumber?: string | null;
+  isTestTraffic?: boolean;
+  createdAt: string;
+}
 
 export interface StaffAccount {
   id: string;
   email: string;
   name: string;
   role: UserRole;
+  customRoleId?: string | null;
   assignedWarehouseId: string | null;
   active: boolean;
   password?: string;
   securityPin?: string;
   totpSecret?: string;
+  totpConfirmed?: boolean;
+  recoveryCodeHashes?: string[];
+  lastUsedTotpStep?: number;
+  sessionVersion?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -513,6 +593,8 @@ export interface Customer {
   leadFormDetails?: CustomerLeadFormDetails | null;
   archived?: boolean;
   archivedAt?: string | null;
+  sicSuppressionRequestedAt?: string | null;
+  sicAnonymizedAt?: string | null;
   addresses: CustomerAddress[];
   createdAt: string;
   updatedAt: string;
@@ -668,6 +750,8 @@ export interface CustomerReview {
   orderItemId?: string | null;
   /** True ONLY when an actual qualifying order in db.orders supports it */
   verifiedPurchase: boolean;
+  /** Origin classification separating real store purchases from demo/historical seeds */
+  reviewOrigin?: "VERIFIED_STORE_ORDER" | "EXTERNAL_MARKETPLACE_IMPORT" | "DEMO_SIMULATION";
   /** True ONLY for isolated QA / staging synthetic fixtures; never shown in production */
   isTestData?: boolean;
   adminResponse?: string | null;
@@ -725,6 +809,11 @@ export interface Order {
   timeline: OrderEvent[];
   shipmentIds: string[];
   returnIds: string[];
+  salesChannel?: "WEB_CHECKOUT" | "WHATSAPP" | "MERCADOLIBRE" | "ADMIN_MANUAL";
+  attributionSource?: string | null;
+  attributionMedium?: string | null;
+  attributionCampaign?: string | null;
+  attributionDevice?: "MOBILE" | "TABLET" | "DESKTOP" | null;
   createdAt: string;
   updatedAt: string;
 }

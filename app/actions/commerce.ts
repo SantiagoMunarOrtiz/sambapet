@@ -9,6 +9,7 @@ import {
   upsertPersistentCartSession,
 } from "@/lib/commerce/abandoned-carts";
 import {
+  assertExecutiveAdminPermission,
   assertOwnerPermission,
   assertPermission,
   assertWarehouseScope,
@@ -17,6 +18,7 @@ import {
   checkLoginRateLimit,
   hasPermission,
   isAdminHostAllowed,
+  isExecutiveAdminRole,
   isOwnerRole,
   recordLoginAttempt,
   revokeSessionToken,
@@ -40,6 +42,7 @@ import {
 import { generateStorefrontReviews357 } from "@/lib/reviews/simulation-357";
 import {
   adjustInventoryStock,
+  archiveCustomRoleDefinition,
   cancelOrderAndReleaseStock,
   clearOperationalData,
   computeEnterpriseAnalytics,
@@ -63,16 +66,19 @@ import {
   deleteWarehouseRecord,
   evaluateAndSendPostPurchaseReviewInvitations,
   evaluateDiscountCode,
+  filterAdminSnapshotForSession,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
   importAuthenticCustomerReviews,
   lookupPublicOrderTracking,
   markPaymentDisbursedToBank,
   moderateCustomerReview,
+  prepareOrConfirmStaffTotpEnrollment,
   processAuthoritativePaymentTransition,
   processReturnInspection,
   receivePurchaseOrderStock,
   receiveStockTransfer,
+  recordStorefrontTelemetryEvent,
   recordWebhookEventLog,
   registerShipmentTrackingEvent,
   restoreCustomerRecord,
@@ -84,9 +90,11 @@ import {
   updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
   updateCodWorkflowSettings,
+  updateCustomerPrivacyAndSicStatus,
   updateCustomerTierRecord,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
+  upsertCustomRoleDefinition,
   upsertStaffAccount,
   verifyAndSyncTransactionFromMercadoPagoApi,
   verifyAndSyncTransactionFromWompiApi,
@@ -105,6 +113,7 @@ import {
 } from "@/lib/commerce/payments";
 import type {
   AbandonedCartConfig,
+  AdminModuleId,
   BusinessLine,
   CodCarrierSettlementStatus,
   CodConfirmationStatus,
@@ -115,7 +124,10 @@ import type {
   ProductCardVisualConfig,
   ProductSustainabilityInfo,
   ReviewModerationStatus,
+  RoleActionPermission,
+  SensitiveFieldPermission,
   ShipmentStatus,
+  TelemetryEventType,
   UserRole,
 } from "@/lib/commerce/types";
 import { site } from "@/lib/utils/site";
@@ -195,105 +207,27 @@ export async function getAdminSessionAction(): Promise<AdminSession | null> {
 }
 
 function buildAdminDashboardSnapshotForSession(session: AdminSession) {
-  const role = session.role;
-  const whScope =
-    !isOwnerRole(role) && role !== "ADMIN" && session.assignedWarehouseId
-      ? session.assignedWarehouseId
-      : null;
-
-  const canReadOrders = hasPermission(role, "orders:read");
-  const canWriteOrders = hasPermission(role, "orders:write");
-  const canReadCustomers = hasPermission(role, "customers:read");
-  const canReadPurchasing = hasPermission(role, "purchasing:read");
-  const canReadShipping = hasPermission(role, "shipping:read");
-  const canReadReturns = hasPermission(role, "returns:read");
-  const canReadDiscounts = hasPermission(role, "discounts:read");
-  const isEffectiveOwner =
-    isOwnerRole(role) &&
-    isOwnerRole(session.baseRole ?? role) &&
-    session.userId === CANONICAL_OWNER_ID;
-
-  return commerceDb.read((db) => ({
-    session,
-    wompiConfig: inspectWompiConfiguration({
-      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
-    }),
-    wompiRuntimeAuth: db.wompiRuntimeAuth ?? {
-      livePaymentsExplicitlyAuthorized:
-        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
-      authorizedByEmail: null,
-      authorizedAt: null,
-    },
-    analytics: computeEnterpriseAnalytics(db),
-    warehouses: db.warehouses,
-    suppliers: canReadPurchasing ? db.suppliers : [],
-    products: sortProductsWaterFilterFirst(
-      db.products.filter(
-        (p) =>
-          p.id !== "prod-fil-002" &&
-          p.reference !== "FIL-002" &&
-          !p.title.toLowerCase().includes("titanio"),
+  return commerceDb.read((db) => {
+    const filtered = filterAdminSnapshotForSession(db, session);
+    return {
+      ...filtered,
+      products: sortProductsWaterFilterFirst(
+        filtered.products.filter(
+          (p) =>
+            p.id !== "prod-fil-002" &&
+            p.reference !== "FIL-002" &&
+            !p.title.toLowerCase().includes("titanio"),
+        ),
       ),
-    ),
-    inventoryLevels: (whScope
-      ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)
-      : db.inventoryLevels
-    ).filter(
-      (l) =>
-        l.productId !== "prod-fil-002" &&
-        !l.sku.includes("FIL-002") &&
-        !l.sku.includes("KIT-002"),
-    ),
-    inventoryMovements: (whScope
-      ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
-      : db.inventoryMovements
-    ).slice(0, 200),
-    stockTransfers: whScope
-      ? db.stockTransfers.filter(
-          (t) =>
-            t.sourceWarehouseId === whScope || t.destinationWarehouseId === whScope,
-        )
-      : db.stockTransfers,
-    purchaseOrders: canReadPurchasing
-      ? whScope
-        ? db.purchaseOrders.filter((po) => po.warehouseId === whScope)
-        : db.purchaseOrders
-      : [],
-    customers: canReadCustomers ? db.customers : [],
-    orders: canReadOrders ? db.orders : [],
-    payments: canWriteOrders ? (db.payments ?? []) : [],
-    webhookEvents: canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
-    abandonedCarts: canReadOrders
-      ? (db.abandonedCarts ?? []).map(({ recoveryToken: _rt, ...safeCart }) => ({
-          ...safeCart,
-          recoveryToken: "[REDACTED]",
-        }))
-      : [],
-    abandonedCartConfig: db.abandonedCartConfig,
-    codSettings: db.codSettings,
-    reviews: db.reviews ?? [],
-    staffAccounts: isEffectiveOwner
-      ? (db.staffAccounts ?? []).map(
-          ({ password: _p, securityPin: _pin, totpSecret: _totp, ...rest }) => ({
-            ...rest,
-            hasMfaConfigured: Boolean(_totp || _pin),
-          }),
-        )
-      : [],
-    shipments: canReadShipping
-      ? whScope
-        ? db.shipments.filter((s) => s.warehouseId === whScope)
-        : db.shipments
-      : [],
-    returns: canReadReturns ? db.returns : [],
-    discounts: canReadDiscounts ? db.discounts : [],
-    notifications: db.notifications.slice(0, 60),
-    auditLogs:
-      isEffectiveOwner || isOwnerRole(role) || role === "ADMIN"
-        ? db.auditLogs.slice(0, 500)
-        : [],
-    automationRules: DEFAULT_AUTOMATION_RULES,
-  }));
+      inventoryLevels: filtered.inventoryLevels.filter(
+        (l) =>
+          l.productId !== "prod-fil-002" &&
+          !l.sku.includes("FIL-002") &&
+          !l.sku.includes("KIT-002"),
+      ),
+      automationRules: DEFAULT_AUTOMATION_RULES,
+    };
+  });
 }
 
 export async function loginAdminAction(input: {
@@ -425,13 +359,15 @@ export async function switchAdminRoleAction(role: UserRole): Promise<AdminSessio
   }
 
   const roleNames: Record<UserRole, { name: string; email: string }> = {
-    OWNER: { name: "Santiago Munar (Propietario · OWNER)", email: "admin@quavite.co" },
-    SUPER_ADMIN: { name: "Santiago Munar (Propietario · OWNER)", email: "admin@quavite.co" },
+    OWNER: { name: "Santi (Super Admin & Propietario Único · OWNER)", email: "munarsantiago1@gmail.com" },
+    SUPER_ADMIN: { name: "Santi (Super Admin & Propietario Único · OWNER)", email: "munarsantiago1@gmail.com" },
+    ADMIN_PRO: { name: "Cristian / Jennifer (Simulación Admin Pro)", email: "cristian@gmail.com" },
     ADMIN: { name: "Laura Gómez (Simulación Administradora Operativa)", email: "gerencia@quavite.co" },
     SALES_MANAGER: { name: "Andrés Pineda (Simulación Gerente Comercial)", email: "ventas@quavite.co" },
     INVENTORY_MANAGER: { name: "Carlos Ruiz (Simulación Jefe de Inventario)", email: "inventario@quavite.co" },
     WAREHOUSE_OPERATOR: { name: "Julián Mora (Simulación Operador Bodega BOG-01)", email: "bodega@quavite.co" },
     SUPPORT: { name: "Diana Torres (Simulación Soporte & SAC)", email: "soporte@quavite.co" },
+    MARKETING: { name: "Equipo Marketing (Simulación Campañas & Conversión)", email: "marketing@videcol.co" },
     VIEWER: { name: "Auditor Externo (Simulación Solo Lectura)", email: "auditoria@quavite.co" },
     SERVICE_ACCOUNT: { name: "Cuenta de Servicio (Simulación Webhooks / Cron)", email: "service@quavite.co" },
   };
@@ -1799,7 +1735,7 @@ export async function adminProcessAbandonedCartsAction() {
 export async function adminUpdateAbandonedCartConfigAction(
   partial: Partial<AbandonedCartConfig>,
 ) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "configuración de recuperación de carritos abandonados",
   );
@@ -1812,7 +1748,7 @@ export async function adminUpdateAbandonedCartConfigAction(
  * Admin Action: Explicitly Authorize or Revoke Live Wompi Production Payments
  */
 export async function adminSetWompiLiveAuthorizationAction(authorized: boolean) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "autorización de pagos reales en vivo con Wompi",
   );
@@ -1890,7 +1826,7 @@ export async function adminSaveWompiCredentialsAction(input: {
   mercadoPagoAccessToken?: string;
   environment: "production" | "sandbox";
 }) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "actualización de credenciales de pasarela de pagos",
   );
@@ -2216,68 +2152,189 @@ export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSet
 }
 
 /**
- * Admin Action: Create or Update an Authorized Staff Account (Restricted to OWNER).
+ * Admin Action: Create or Update an Authorized Staff Account (Super Admin OWNER & Admin Pro).
  */
 export async function adminUpsertStaffAccountAction(input: {
   id?: string;
   email: string;
   name: string;
   role: UserRole;
+  customRoleId?: string | null;
   assignedWarehouseId?: string | null;
   password?: string;
   securityPin?: string;
+  totpSecret?: string;
   active?: boolean;
 }) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "gestión de cuentas de personal y roles",
   );
   const staff = await upsertStaffAccount({
     ...input,
+    actorUserId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,
   });
   revalidatePath("/admin");
-  const { password: _p, ...safeStaff } = staff;
+  const { password: _p, securityPin: _pin, totpSecret: _totp, recoveryCodeHashes: _rec, ...safeStaff } = staff;
   return safeStaff;
 }
 
 /**
- * Admin Action: Activate or Deactivate a Staff Account (Restricted to OWNER).
+ * Admin Action: Activate or Deactivate a Staff Account (Super Admin OWNER & Admin Pro).
  */
 export async function adminToggleStaffAccountActiveAction(input: {
   staffId: string;
   active: boolean;
 }) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "activación o suspensión de cuentas de personal",
   );
   const staff = await toggleStaffAccountActive({
     ...input,
+    actorUserId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,
   });
   revalidatePath("/admin");
-  const { password: _p, ...safeStaff } = staff;
+  const { password: _p, securityPin: _pin, totpSecret: _totp, recoveryCodeHashes: _rec, ...safeStaff } = staff;
   return safeStaff;
 }
 
 /**
- * Admin Action: Permanently Delete a Staff Account and Revoke Access (Restricted to OWNER).
+ * Admin Action: Permanently Delete a Staff Account and Revoke Access (Super Admin OWNER & Admin Pro).
  */
 export async function adminDeleteStaffAccountAction(staffId: string) {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "eliminación permanente de cuentas de personal",
   );
   const res = await deleteStaffAccount({
     staffId,
+    actorUserId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,
   });
   revalidatePath("/admin");
   return res;
+}
+
+/**
+ * Admin Action: Prepare or Confirm Mandatory TOTP 2FA Enrollment & Generate 8 Single-Use Recovery Codes.
+ */
+export async function adminPrepareOrConfirmTotpEnrollmentAction(input: {
+  staffId?: string;
+  email?: string;
+  mode: "PREPARE" | "CONFIRM";
+  providedTotpCode?: string;
+  proposedSecret?: string;
+}) {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Debes iniciar sesión para configurar tu autenticador TOTP.");
+  }
+  const targetEmail = input.email?.trim() || session.email;
+  if (
+    targetEmail.toLowerCase() !== session.email.toLowerCase() &&
+    !isExecutiveAdminRole(session.role)
+  ) {
+    throw new Error("Solo puedes configurar tu propio autenticador TOTP.");
+  }
+  const res = await prepareOrConfirmStaffTotpEnrollment({
+    staffId: input.staffId,
+    email: targetEmail,
+    mode: input.mode,
+    providedTotpCode: input.providedTotpCode,
+    proposedSecret: input.proposedSecret,
+    actorUserId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Create, Duplicate, or Update a Dynamic Custom Role Definition (OWNER & ADMIN_PRO).
+ */
+export async function adminUpsertCustomRoleAction(input: {
+  id?: string;
+  name: string;
+  description: string;
+  baseRole?: UserRole;
+  modulePermissions: Partial<Record<AdminModuleId, RoleActionPermission[]>>;
+  sensitiveFields: SensitiveFieldPermission[];
+  allowedWarehouseIds: string[];
+}) {
+  const session = assertExecutiveAdminPermission(
+    await getAdminSessionAction(),
+    "creación o edición de roles y permisos personalizados",
+  );
+  const roleDef = await upsertCustomRoleDefinition({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return roleDef;
+}
+
+/**
+ * Admin Action: Archive a Custom Role and Reassign its Personnel (OWNER & ADMIN_PRO).
+ */
+export async function adminArchiveCustomRoleAction(input: {
+  roleId: string;
+  reassignToCustomRoleId?: string | null;
+  reassignToBaseRole?: UserRole;
+}) {
+  const session = assertExecutiveAdminPermission(
+    await getAdminSessionAction(),
+    "archivado y reasignación de rol personalizado",
+  );
+  const res = await archiveCustomRoleDefinition({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return res;
+}
+
+/**
+ * Admin Action: Process Customer Marketing Opt-Out or SIC Ley 1581 Data Suppression.
+ */
+export async function adminUpdateCustomerPrivacySicAction(input: {
+  customerId: string;
+  operation: "OPT_OUT_MARKETING" | "OPT_IN_MARKETING" | "SIC_SUPPRESSION_ANONYMIZE";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const cust = await updateCustomerPrivacyAndSicStatus({
+    ...input,
+    actorEmail: session.email,
+    actorRole: session.role,
+  });
+  revalidatePath("/admin");
+  return cust;
+}
+
+/**
+ * Public Storefront Action: Record Pseudonymous Funnel & External Click Telemetry (Zero PII).
+ */
+export async function trackStorefrontTelemetryAction(input: {
+  sessionHash: string;
+  eventType: TelemetryEventType;
+  productId?: string | null;
+  productHandle?: string | null;
+  productTitle?: string | null;
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  utmCampaign?: string | null;
+  deviceType?: "MOBILE" | "TABLET" | "DESKTOP";
+}) {
+  await recordStorefrontTelemetryEvent(input);
+  return { ok: true };
 }
 
 

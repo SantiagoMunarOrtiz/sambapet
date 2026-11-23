@@ -5,12 +5,20 @@ import {
 } from "./abandoned-carts";
 import {
   assertWarehouseScope,
+  CANONICAL_OWNER_EMAIL,
   CANONICAL_OWNER_ID,
+  generateMfaRecoveryCodes,
+  generateMfaTotpSecret,
+  generateTotpCode,
   hasPermission,
+  isAdminProRole,
+  isExecutiveAdminRole,
   isOwnerRole,
+  resolveEffectiveRolePermissions,
   signGuestReviewInvitationToken,
   signTrackingToken,
   verifyGuestReviewInvitationToken,
+  verifyTotpCode,
   verifyTrackingToken,
   type AdminSession,
 } from "./auth";
@@ -34,6 +42,7 @@ import {
 import { sendOrderConfirmationEmail } from "./email";
 import { RESTORED_PUBLISHED_REVIEWS, type CommerceDatabaseState } from "./seed";
 import type {
+  AdminModuleId,
   BusinessLine,
   CodCarrierSettlementStatus,
   CodDeliveryLifecycleStatus,
@@ -41,6 +50,7 @@ import type {
   CodWorkflowSettings,
   CustomerAddress,
   CustomerReview,
+  CustomRoleDefinition,
   Discount,
   EnterpriseProduct,
   EnterpriseVariant,
@@ -60,10 +70,14 @@ import type {
   RealtimeEventName,
   ReturnRequest,
   ReviewModerationStatus,
+  RoleActionPermission,
+  SensitiveFieldPermission,
   Shipment,
   ShipmentStatus,
   StaffAccount,
   StockTransfer,
+  StorefrontTelemetryEvent,
+  TelemetryEventType,
   UserRole,
   WebhookEventLog,
 } from "./types";
@@ -4961,6 +4975,28 @@ export async function deleteCatalogProduct(input: {
       );
     }
 
+    // Preserve historical sales integrity: if any historical order contains this product or variant,
+    // archive it instead of deleting so historical price and pack composition remain auditable.
+    const usedInHistoricalOrder = db.orders.some((ord) =>
+      ord.items.some(
+        (it) => it.productId === prod.id || variantIds.includes(it.variantId),
+      ),
+    );
+    if (usedInHistoricalOrder) {
+      prod.status = "ARCHIVED";
+      prod.updatedAt = new Date().toISOString();
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "PRODUCT_ARCHIVED_HISTORICAL_SALES",
+        entityType: "Product",
+        entityId: prod.id,
+        summary: `Producto ${prod.reference} ("${prod.title}") tiene ventas históricas registradas; se archivó (ARCHIVED) conservando precios y composición comprados.`,
+      });
+      outbox.emit("inventory.updated", { archivedProductId: prod.id });
+      return { deletedId: prod.id, reference: prod.reference, archivedInstead: true };
+    }
+
     const deletedSkus = prod.variants
       .map((v) => `${v.sku} ($${v.sellingPrice.toLocaleString("es-CO")} COP)`)
       .join(", ");
@@ -6442,25 +6478,30 @@ export async function evaluateAndSendPostPurchaseReviewInvitations(options?: {
 }
 
 /**
- * 14. STAFF & ADMINISTRATOR ACCOUNT MANAGEMENT (RBAC CRUD & ACTIVATION/DEACTIVATION)
- * Restricted strictly to SUPER_ADMIN on the server.
+ * 14. STAFF & ADMINISTRATOR ACCOUNT MANAGEMENT (RBAC CRUD, ADMIN_PRO PARITY & CANONICAL OWNER PROTECTION)
+ * - Super Admin OWNER (Santi · munarsantiago1@gmail.com) and Admin Pro (Cristian & Jennifer) can manage staff.
+ * - Santi's OWNER account is strictly protected on the server: no third party or Admin Pro can revoke,
+ *   suspend, delete, downgrade, or alter Santi's credentials/2FA, nor create a second OWNER.
  */
 export async function upsertStaffAccount(input: {
   id?: string;
   email: string;
   name: string;
   role: UserRole;
+  customRoleId?: string | null;
   assignedWarehouseId?: string | null;
   password?: string;
   securityPin?: string;
   totpSecret?: string;
+  totpConfirmed?: boolean;
   active?: boolean;
+  actorUserId?: string;
   actorEmail: string;
   actorRole: UserRole;
 }) {
-  if (!isOwnerRole(input.actorRole)) {
+  if (!isExecutiveAdminRole(input.actorRole)) {
     throw new Error(
-      "Acceso denegado: Solo el SUPER_ADMIN / OWNER puede crear o modificar cuentas de personal.",
+      "Acceso denegado: Solo el SUPER_ADMIN / OWNER o Admin Pro (ADMIN_PRO) pueden crear o modificar cuentas de personal.",
     );
   }
 
@@ -6480,16 +6521,35 @@ export async function upsertStaffAccount(input: {
       (s) => (input.id && s.id === input.id) || s.email.toLowerCase() === cleanEmail,
     );
 
-    // Protect canonical OWNER uniqueness: never allow ordinary staff management to create a second OWNER
-    // or demote/suspend the canonical OWNER account
+    const isActorCanonicalOwner =
+      isOwnerRole(input.actorRole) &&
+      (!input.actorUserId || input.actorUserId === CANONICAL_OWNER_ID) &&
+      (input.actorEmail.trim().toLowerCase() === CANONICAL_OWNER_EMAIL ||
+        input.actorEmail.trim().toLowerCase() === "admin@quavite.co" ||
+        input.actorEmail.trim().toLowerCase() === "admin@videcol.co");
+
+    const isTargetCanonicalOwner =
+      existing &&
+      (existing.id === CANONICAL_OWNER_ID ||
+        existing.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
+        isOwnerRole(existing.role));
+
+    // 1. Protect canonical OWNER uniqueness: never allow creating a second OWNER
     if (isOwnerRole(input.role)) {
       if (!existing || existing.id !== CANONICAL_OWNER_ID) {
         throw new Error(
-          `Restricción de propietario único: Solo puede existir una cuenta OWNER canónica (${CANONICAL_OWNER_ID}).`,
+          `Restricción de propietario único: Solo puede existir una cuenta OWNER canónica (${CANONICAL_OWNER_ID} · ${CANONICAL_OWNER_EMAIL}).`,
         );
       }
     }
-    if (existing && existing.id === CANONICAL_OWNER_ID) {
+
+    // 2. Strict server-side protection of Santi's OWNER account against third parties (including ADMIN_PRO)
+    if (isTargetCanonicalOwner) {
+      if (!isActorCanonicalOwner) {
+        throw new Error(
+          "Protección de cuenta OWNER: Ningún tercero ni Admin Pro puede modificar, degradar, suspender, cambiar correo, contraseña o segundo factor de la cuenta de Santi (munarsantiago1@gmail.com).",
+        );
+      }
       if (!isOwnerRole(input.role) || input.active === false) {
         throw new Error(
           "Protección de cuenta OWNER: No se puede degradar ni suspender al propietario principal mediante gestión ordinaria de personal.",
@@ -6501,6 +6561,9 @@ export async function upsertStaffAccount(input: {
       existing.name = cleanName;
       existing.email = cleanEmail;
       existing.role = input.role;
+      if (input.customRoleId !== undefined) {
+        existing.customRoleId = input.customRoleId || null;
+      }
       existing.assignedWarehouseId =
         input.assignedWarehouseId !== undefined
           ? input.assignedWarehouseId
@@ -6513,10 +6576,17 @@ export async function upsertStaffAccount(input: {
       }
       if (input.totpSecret !== undefined) {
         existing.totpSecret = input.totpSecret.trim() || undefined;
+        if (existing.totpSecret) {
+          existing.totpConfirmed = input.totpConfirmed ?? true;
+        }
+      }
+      if (input.totpConfirmed !== undefined) {
+        existing.totpConfirmed = input.totpConfirmed;
       }
       if (input.active !== undefined) {
         existing.active = input.active;
       }
+      existing.sessionVersion = (existing.sessionVersion ?? 1) + 1;
       existing.updatedAt = nowIso;
 
       outbox.audit({
@@ -6525,7 +6595,7 @@ export async function upsertStaffAccount(input: {
         action: "STAFF_ACCOUNT_UPDATED",
         entityType: "StaffAccount",
         entityId: existing.id,
-        summary: `Cuenta de personal ${existing.email} actualizada (Rol: ${existing.role}, Activa: ${existing.active}).`,
+        summary: `Cuenta de personal ${existing.email} actualizada por ${input.actorEmail} (Rol: ${existing.role}, Puesto: ${existing.customRoleId ?? "Base"}, Activa: ${existing.active}).`,
       });
       return existing;
     }
@@ -6535,8 +6605,10 @@ export async function upsertStaffAccount(input: {
       email: cleanEmail,
       name: cleanName,
       role: input.role,
+      customRoleId: input.customRoleId ?? null,
       assignedWarehouseId: input.assignedWarehouseId ?? null,
       active: input.active ?? true,
+      sessionVersion: 1,
       ...(input.password && input.password.trim().length >= 6
         ? { password: input.password.trim() }
         : {}),
@@ -6544,8 +6616,11 @@ export async function upsertStaffAccount(input: {
         ? { securityPin: input.securityPin.trim() }
         : {}),
       ...(input.totpSecret && input.totpSecret.trim().length >= 8
-        ? { totpSecret: input.totpSecret.trim() }
-        : {}),
+        ? {
+            totpSecret: input.totpSecret.trim(),
+            totpConfirmed: input.totpConfirmed ?? true,
+          }
+        : { totpConfirmed: false }),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -6558,7 +6633,7 @@ export async function upsertStaffAccount(input: {
       action: "STAFF_ACCOUNT_CREATED",
       entityType: "StaffAccount",
       entityId: created.id,
-      summary: `Nueva cuenta de personal creada para ${created.email} con rol ${created.role}.`,
+      summary: `Nueva cuenta de personal creada para ${created.email} con rol ${created.role} (${created.customRoleId ?? "Estándar"}) por ${input.actorEmail}.`,
     });
 
     return created;
@@ -6568,12 +6643,13 @@ export async function upsertStaffAccount(input: {
 export async function toggleStaffAccountActive(input: {
   staffId: string;
   active: boolean;
+  actorUserId?: string;
   actorEmail: string;
   actorRole: UserRole;
 }) {
-  if (!isOwnerRole(input.actorRole)) {
+  if (!isExecutiveAdminRole(input.actorRole)) {
     throw new Error(
-      "Acceso denegado: Solo el propietario (OWNER / SUPER_ADMIN) puede activar o desactivar cuentas de personal.",
+      "Acceso denegado: Solo Super Admin (OWNER) o Admin Pro (ADMIN_PRO) pueden activar o desactivar cuentas de personal.",
     );
   }
 
@@ -6581,13 +6657,18 @@ export async function toggleStaffAccountActive(input: {
     if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
     const target = db.staffAccounts.find((s) => s.id === input.staffId);
     if (!target) throw new Error("Cuenta de personal no encontrada.");
-    if ((target.id === CANONICAL_OWNER_ID || isOwnerRole(target.role)) && !input.active) {
+    if (
+      target.id === CANONICAL_OWNER_ID ||
+      target.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
+      isOwnerRole(target.role)
+    ) {
       throw new Error(
-        "No se puede desactivar ni suspender la cuenta maestra principal OWNER / SUPER_ADMIN.",
+        "Protección de cuenta OWNER: No se puede desactivar ni suspender la cuenta maestra principal de Santi (OWNER / SUPER_ADMIN).",
       );
     }
 
     target.active = input.active;
+    target.sessionVersion = (target.sessionVersion ?? 1) + 1;
     target.updatedAt = new Date().toISOString();
 
     outbox.audit({
@@ -6607,12 +6688,13 @@ export async function toggleStaffAccountActive(input: {
 
 export async function deleteStaffAccount(input: {
   staffId: string;
+  actorUserId?: string;
   actorEmail: string;
   actorRole: UserRole;
 }) {
-  if (!isOwnerRole(input.actorRole)) {
+  if (!isExecutiveAdminRole(input.actorRole)) {
     throw new Error(
-      "Acceso denegado: Solo el propietario (OWNER / SUPER_ADMIN) puede eliminar cuentas de personal.",
+      "Acceso denegado: Solo Super Admin (OWNER) o Admin Pro (ADMIN_PRO) pueden eliminar cuentas de personal.",
     );
   }
 
@@ -6621,9 +6703,13 @@ export async function deleteStaffAccount(input: {
     const idx = db.staffAccounts.findIndex((s) => s.id === input.staffId);
     if (idx === -1) throw new Error("Cuenta de personal no encontrada.");
     const target = db.staffAccounts[idx]!;
-    if (target.id === CANONICAL_OWNER_ID || isOwnerRole(target.role)) {
+    if (
+      target.id === CANONICAL_OWNER_ID ||
+      target.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
+      isOwnerRole(target.role)
+    ) {
       throw new Error(
-        "Protección de cuenta OWNER: No se puede eliminar la cuenta maestra principal del propietario.",
+        "Protección de cuenta OWNER: No se puede eliminar la cuenta maestra principal del propietario (Santi).",
       );
     }
 
@@ -6643,6 +6729,721 @@ export async function deleteStaffAccount(input: {
 }
 
 /**
+ * 15. MANDATORY TOTP 2FA ENROLLMENT & SINGLE-USE RECOVERY CODES
+ */
+export async function prepareOrConfirmStaffTotpEnrollment(input: {
+  staffId?: string;
+  email: string;
+  mode: "PREPARE" | "CONFIRM";
+  providedTotpCode?: string;
+  proposedSecret?: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
+    const cleanEmail = input.email.trim().toLowerCase();
+    const target = db.staffAccounts.find(
+      (s) =>
+        (input.staffId && s.id === input.staffId) ||
+        s.email.toLowerCase() === cleanEmail,
+    );
+    if (!target) {
+      throw new Error("Cuenta administrativa no encontrada para configurar TOTP.");
+    }
+
+    // Protect Santi's TOTP from being reset by any other user
+    const isTargetOwner =
+      target.id === CANONICAL_OWNER_ID ||
+      target.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
+      isOwnerRole(target.role);
+    if (isTargetOwner && input.actorUserId !== CANONICAL_OWNER_ID) {
+      throw new Error(
+        "Protección de cuenta OWNER: Solo Santi puede configurar o rotar su propio segundo factor TOTP y códigos de recuperación.",
+      );
+    }
+
+    if (input.mode === "PREPARE") {
+      const secret = target.totpSecret?.trim() || generateMfaTotpSecret(20);
+      const otpauthUri = `otpauth://totp/VIDECOL:${encodeURIComponent(
+        target.email,
+      )}?secret=${secret}&issuer=VIDECOL&algorithm=SHA1&digits=6&period=30`;
+      const currentCodePreview = generateTotpCode(secret, Date.now());
+      return {
+        mode: "PREPARE" as const,
+        staffId: target.id,
+        email: target.email,
+        secret,
+        otpauthUri,
+        currentCodePreview,
+        totpConfirmed: Boolean(target.totpConfirmed),
+      };
+    }
+
+    const secretToVerify = (
+      input.proposedSecret ||
+      target.totpSecret ||
+      ""
+    ).trim();
+    if (!secretToVerify) {
+      throw new Error("Genera primero la clave secreta TOTP antes de confirmar.");
+    }
+    const codeOk = verifyTotpCode(
+      secretToVerify,
+      input.providedTotpCode ?? "",
+      Date.now(),
+    );
+    if (!codeOk) {
+      throw new Error(
+        "El código TOTP de 6 dígitos no coincide o expiró. Verifica la hora de tu aplicación autenticadora.",
+      );
+    }
+
+    const { plainCodes, hashedCodes } = generateMfaRecoveryCodes(8);
+    target.totpSecret = secretToVerify;
+    target.totpConfirmed = true;
+    target.recoveryCodeHashes = hashedCodes;
+    target.securityPin = undefined; // Retire any static PIN once TOTP is confirmed
+    target.sessionVersion = (target.sessionVersion ?? 1) + 1;
+    target.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "STAFF_TOTP_2FA_ENROLLED",
+      entityType: "StaffAccount",
+      entityId: target.id,
+      summary: `Autenticador TOTP RFC 6238 confirmado y 8 códigos de recuperación de un solo uso generados (hasheados) para ${target.email}.`,
+    });
+
+    return {
+      mode: "CONFIRM" as const,
+      staffId: target.id,
+      email: target.email,
+      totpConfirmed: true,
+      recoveryCodesPlainOneTime: plainCodes,
+    };
+  });
+}
+
+/**
+ * 16. DYNAMIC ROLE, PERMISSION, SENSITIVE FIELD & WAREHOUSE SCOPE EDITOR
+ * Restricted to Super Admin (OWNER · Santi) and Admin Pro (ADMIN_PRO · Cristian & Jennifer).
+ */
+export async function upsertCustomRoleDefinition(input: {
+  id?: string;
+  name: string;
+  description: string;
+  baseRole?: UserRole;
+  modulePermissions: Partial<Record<AdminModuleId, RoleActionPermission[]>>;
+  sensitiveFields: SensitiveFieldPermission[];
+  allowedWarehouseIds: string[];
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (!isExecutiveAdminRole(input.actorRole)) {
+    throw new Error(
+      "Acceso denegado: Solo Super Admin (OWNER) o Admin Pro (ADMIN_PRO) pueden crear o editar roles y permisos.",
+    );
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    const cleanName = escapeHtmlText(input.name.trim());
+    const cleanDesc = escapeHtmlText(input.description.trim());
+    if (cleanName.length < 3) {
+      throw new Error("El nombre del rol debe tener al menos 3 caracteres.");
+    }
+    const upperName = cleanName.toUpperCase();
+    if (upperName === "OWNER" || upperName === "SUPER_ADMIN" || upperName === "SUPER ADMIN") {
+      throw new Error(
+        "Nombre de rol reservado: Ningún rol personalizado puede usar el título OWNER o SUPER_ADMIN ni conferir una segunda titularidad.",
+      );
+    }
+
+    if (!Array.isArray(db.customRoles)) {
+      db.customRoles = [];
+    }
+
+    const SafeBaseRole: UserRole =
+      input.baseRole && !isOwnerRole(input.baseRole) && input.baseRole !== "ADMIN_PRO"
+        ? input.baseRole
+        : "VIEWER";
+
+    const nowIso = new Date().toISOString();
+    const existing = input.id
+      ? db.customRoles.find((r) => r.id === input.id)
+      : undefined;
+
+    if (existing) {
+      existing.name = cleanName;
+      existing.description = cleanDesc;
+      existing.baseRole = SafeBaseRole;
+      existing.modulePermissions = input.modulePermissions ?? {};
+      existing.sensitiveFields = input.sensitiveFields ?? [];
+      existing.allowedWarehouseIds = input.allowedWarehouseIds ?? [];
+      existing.archived = false;
+      existing.updatedAt = nowIso;
+      existing.updatedByEmail = input.actorEmail;
+
+      // Increment sessionVersion for all staff assigned to this role so changes apply on the very next request
+      for (const stf of db.staffAccounts ?? []) {
+        if (stf.customRoleId === existing.id) {
+          stf.sessionVersion = (stf.sessionVersion ?? 1) + 1;
+        }
+      }
+
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "CUSTOM_ROLE_UPDATED",
+        entityType: "CustomRole",
+        entityId: existing.id,
+        summary: `Puesto personalizado "${existing.name}" actualizado por ${input.actorEmail} · Módulos: [${Object.keys(existing.modulePermissions).join(", ")}] · Campos: [${existing.sensitiveFields.join(", ") || "Ninguno"}] · Bodegas: [${existing.allowedWarehouseIds.join(", ") || "Todas"}].`,
+      });
+      return existing;
+    }
+
+    const slug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "")
+      .slice(0, 28);
+    const created: CustomRoleDefinition = {
+      id: `role-${slug}-${crypto.randomUUID().slice(0, 4)}`,
+      name: cleanName,
+      description: cleanDesc || `Puesto personalizado ${cleanName}`,
+      baseRole: SafeBaseRole,
+      isSystemReserved: false,
+      archived: false,
+      modulePermissions: input.modulePermissions ?? {},
+      sensitiveFields: input.sensitiveFields ?? [],
+      allowedWarehouseIds: input.allowedWarehouseIds ?? [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      updatedByEmail: input.actorEmail,
+    };
+
+    db.customRoles.push(created);
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOM_ROLE_CREATED",
+      entityType: "CustomRole",
+      entityId: created.id,
+      summary: `Nuevo puesto personalizado "${created.name}" creado por ${input.actorEmail} · Módulos: [${Object.keys(created.modulePermissions).join(", ") || "Sin permisos iniciales"}] · Bodegas: [${created.allowedWarehouseIds.join(", ") || "Todas"}].`,
+    });
+
+    return created;
+  });
+}
+
+export async function archiveCustomRoleDefinition(input: {
+  roleId: string;
+  reassignToCustomRoleId?: string | null;
+  reassignToBaseRole?: UserRole;
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  if (!isExecutiveAdminRole(input.actorRole)) {
+    throw new Error(
+      "Acceso denegado: Solo Super Admin (OWNER) o Admin Pro (ADMIN_PRO) pueden archivar roles.",
+    );
+  }
+
+  return commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.customRoles)) db.customRoles = [];
+    const target = db.customRoles.find((r) => r.id === input.roleId);
+    if (!target) throw new Error("Rol personalizado no encontrado.");
+    if (target.isSystemReserved) {
+      throw new Error("No se puede archivar un rol reservado del sistema.");
+    }
+
+    const assignedStaff = (db.staffAccounts ?? []).filter(
+      (s) => s.customRoleId === target.id,
+    );
+    const fallbackBaseRole: UserRole =
+      input.reassignToBaseRole && !isOwnerRole(input.reassignToBaseRole)
+        ? input.reassignToBaseRole
+        : "VIEWER";
+
+    for (const stf of assignedStaff) {
+      stf.customRoleId = input.reassignToCustomRoleId ?? null;
+      stf.role = fallbackBaseRole;
+      stf.sessionVersion = (stf.sessionVersion ?? 1) + 1;
+      stf.updatedAt = new Date().toISOString();
+    }
+
+    target.archived = true;
+    target.updatedAt = new Date().toISOString();
+    target.updatedByEmail = input.actorEmail;
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOM_ROLE_ARCHIVED",
+      entityType: "CustomRole",
+      entityId: target.id,
+      summary: `Puesto personalizado "${target.name}" archivado por ${input.actorEmail}. Usuarios reasignados: ${assignedStaff.length}.`,
+    });
+
+    return { archivedRoleId: target.id, reassignedUsersCount: assignedStaff.length };
+  });
+}
+
+/**
+ * 17. STOREFRONT TELEMETRY & SALES/MARKETING ANALYTICS IN AMERICA/BOGOTA TIMEZONE
+ * - Separates Confirmed Sales, Collected Money, and Pending COD Collection.
+ * - Tracks pseudonymous funnel (Product View -> Cart -> Begin Checkout -> Confirmed Order).
+ * - Tracks WhatsApp and Mercado Libre clicks per product: an external click alone records 0 sales
+ *   until a real confirmed order is linked.
+ */
+export async function recordStorefrontTelemetryEvent(input: {
+  sessionHash: string;
+  eventType: TelemetryEventType;
+  productId?: string | null;
+  productHandle?: string | null;
+  productTitle?: string | null;
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  utmCampaign?: string | null;
+  deviceType?: "MOBILE" | "TABLET" | "DESKTOP";
+  linkedOrderId?: string | null;
+  linkedOrderNumber?: string | null;
+  isTestTraffic?: boolean;
+}) {
+  return commerceDb.withTransaction((db) => {
+    if (!Array.isArray(db.telemetryEvents)) {
+      db.telemetryEvents = [];
+    }
+    const cleanHash = crypto
+      .createHash("sha256")
+      .update((input.sessionHash || "anon").trim())
+      .digest("hex")
+      .slice(0, 20);
+    const evt: StorefrontTelemetryEvent = {
+      id: `tel-${crypto.randomUUID().slice(0, 8)}`,
+      sessionHash: cleanHash,
+      eventType: input.eventType,
+      productId: input.productId ?? null,
+      productHandle: input.productHandle ?? null,
+      productTitle: input.productTitle ?? null,
+      utmSource: input.utmSource?.trim().slice(0, 64) || null,
+      utmMedium: input.utmMedium?.trim().slice(0, 64) || null,
+      utmCampaign: input.utmCampaign?.trim().slice(0, 80) || null,
+      deviceType: input.deviceType ?? "MOBILE",
+      linkedOrderId: input.linkedOrderId ?? null,
+      linkedOrderNumber: input.linkedOrderNumber ?? null,
+      isTestTraffic: Boolean(input.isTestTraffic),
+      createdAt: new Date().toISOString(),
+    };
+    db.telemetryEvents.unshift(evt);
+    if (db.telemetryEvents.length > 2000) {
+      db.telemetryEvents.length = 2000;
+    }
+    return evt;
+  });
+}
+
+export function formatBogotaDateKey(isoTimestamp: string): string {
+  try {
+    const d = new Date(isoTimestamp);
+    // America/Bogota is permanently UTC-05:00 (no DST)
+    const bogotaMs = d.getTime() - 5 * 60 * 60 * 1000;
+    return new Date(bogotaMs).toISOString().slice(0, 10);
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function computeSalesAndMarketingAnalytics(
+  db: CommerceDatabaseState,
+  options?: {
+    canViewSkuCost?: boolean;
+    canViewProfitAndMargin?: boolean;
+    allowedWarehouseIds?: string[];
+  },
+) {
+  const canCost = options?.canViewSkuCost ?? true;
+  const canProfit = (options?.canViewProfitAndMargin ?? true) && canCost;
+  const whFilter = options?.allowedWarehouseIds ?? [];
+
+  // Deduplicate orders by order.id so retries/reloads/duplicate webhooks never double-count
+  const uniqueOrdersMap = new Map<string, Order>();
+  for (const ord of db.orders ?? []) {
+    if (ord.status === "cancelled") continue;
+    if (
+      whFilter.length > 0 &&
+      !ord.allocations.some((a) => whFilter.includes(a.warehouseId))
+    ) {
+      continue;
+    }
+    uniqueOrdersMap.set(ord.id, ord);
+  }
+  const activeOrders = Array.from(uniqueOrdersMap.values());
+
+  // 1. Daily Sales in Bogota Time (America/Bogota)
+  const dailyMap = new Map<
+    string,
+    {
+      dateBogota: string;
+      ordersCount: number;
+      unitsSold: number;
+      confirmedSalesCop: number;
+      collectedMoneyCop: number;
+      pendingCodCollectionCop: number;
+      cogsCop: number | null;
+      grossProfitCop: number | null;
+    }
+  >();
+
+  let totalConfirmedSalesCop = 0;
+  let totalCollectedMoneyCop = 0;
+  let totalPendingCodCollectionCop = 0;
+
+  for (const ord of activeOrders) {
+    const dayKey = formatBogotaDateKey(ord.createdAt);
+    const isOnlinePaid =
+      ord.paymentStatus === "paid" || ord.paymentLifecycleStatus === "APPROVED";
+    const isCodOrder = ord.paymentProvider === "CASH_ON_DELIVERY";
+    const isCodConfirmed =
+      isCodOrder &&
+      (ord.codControl?.confirmationStatus === "CONFIRMED_BY_CUSTOMER" ||
+        ord.codControl?.confirmationStatus === "CONFIRMED_MANUAL_ADMIN" ||
+        ord.status === "processing" ||
+        ord.status === "completed");
+
+    if (!isOnlinePaid && !isCodConfirmed) continue;
+
+    const units = ord.items.reduce((acc, it) => acc + it.quantity, 0);
+    const itemCost = ord.items.reduce(
+      (acc, it) => acc + (it.unitCostSnapshot ?? 0) * it.quantity,
+      0,
+    );
+    const confirmedCop = ord.total;
+    const collectedCop = isOnlinePaid
+      ? ord.total
+      : (ord.paidAmountCop ?? 0);
+    const pendingCodCop = isOnlinePaid
+      ? 0
+      : Math.max(0, ord.remainingBalanceOnDeliveryCop ?? ord.total - (ord.paidAmountCop ?? 0));
+
+    totalConfirmedSalesCop += confirmedCop;
+    totalCollectedMoneyCop += collectedCop;
+    totalPendingCodCollectionCop += pendingCodCop;
+
+    const row = dailyMap.get(dayKey) ?? {
+      dateBogota: dayKey,
+      ordersCount: 0,
+      unitsSold: 0,
+      confirmedSalesCop: 0,
+      collectedMoneyCop: 0,
+      pendingCodCollectionCop: 0,
+      cogsCop: canCost ? 0 : null,
+      grossProfitCop: canProfit ? 0 : null,
+    };
+    row.ordersCount += 1;
+    row.unitsSold += units;
+    row.confirmedSalesCop += confirmedCop;
+    row.collectedMoneyCop += collectedCop;
+    row.pendingCodCollectionCop += pendingCodCop;
+    if (canCost && row.cogsCop !== null) {
+      row.cogsCop += itemCost;
+    }
+    if (canProfit && row.grossProfitCop !== null) {
+      row.grossProfitCop += confirmedCop - itemCost;
+    }
+    dailyMap.set(dayKey, row);
+  }
+
+  const dailySales = Array.from(dailyMap.values()).sort((a, b) =>
+    b.dateBogota.localeCompare(a.dateBogota),
+  );
+
+  // 2. Storefront Funnel (Pseudonymous Sessions, excluding test traffic)
+  const validEvents = (db.telemetryEvents ?? []).filter((e) => !e.isTestTraffic);
+  const viewSessions = new Set<string>();
+  const cartSessions = new Set<string>();
+  const checkoutSessions = new Set<string>();
+  const orderSessions = new Set<string>();
+  const allMeasuredSessions = new Set<string>();
+
+  for (const evt of validEvents) {
+    allMeasuredSessions.add(evt.sessionHash);
+    if (evt.eventType === "PRODUCT_VIEW") viewSessions.add(evt.sessionHash);
+    if (evt.eventType === "ADD_TO_CART") cartSessions.add(evt.sessionHash);
+    if (evt.eventType === "BEGIN_CHECKOUT") checkoutSessions.add(evt.sessionHash);
+    if (evt.eventType === "ORDER_CONFIRMED") orderSessions.add(evt.sessionHash);
+  }
+  for (const ord of activeOrders) {
+    const pseudo = `ord-sess-${ord.id}`;
+    allMeasuredSessions.add(pseudo);
+    viewSessions.add(pseudo);
+    cartSessions.add(pseudo);
+    checkoutSessions.add(pseudo);
+    orderSessions.add(pseudo);
+  }
+
+  const measuredCount = allMeasuredSessions.size;
+  const viewsCount = viewSessions.size;
+  const cartsCount = cartSessions.size;
+  const checkoutsCount = checkoutSessions.size;
+  const confirmedOrdersSessionsCount = orderSessions.size;
+
+  const storeFunnel = {
+    measuredSessionsCount: measuredCount,
+    measurementActiveSince:
+      validEvents.length > 0
+        ? validEvents[validEvents.length - 1]!.createdAt
+        : activeOrders.length > 0
+          ? activeOrders[activeOrders.length - 1]!.createdAt
+          : null,
+    productViewSessions: viewsCount,
+    addToCartSessions: cartsCount,
+    beginCheckoutSessions: checkoutsCount,
+    confirmedOrderSessions: confirmedOrdersSessionsCount,
+    viewToCartRatePercent:
+      viewsCount > 0 ? Number(((cartsCount / viewsCount) * 100).toFixed(1)) : 0,
+    cartToCheckoutRatePercent:
+      cartsCount > 0 ? Number(((checkoutsCount / cartsCount) * 100).toFixed(1)) : 0,
+    checkoutToOrderRatePercent:
+      checkoutsCount > 0
+        ? Number(((confirmedOrdersSessionsCount / checkoutsCount) * 100).toFixed(1))
+        : 0,
+    overallWebConversionRatePercent:
+      measuredCount > 0
+        ? Number(((confirmedOrdersSessionsCount / measuredCount) * 100).toFixed(2))
+        : 0,
+  };
+
+  // 3. Channels & Campaigns (with explicit "Sin atribución" bucket)
+  const channelMap = new Map<
+    string,
+    {
+      channelKey: string;
+      source: string;
+      campaign: string;
+      visitsCount: number;
+      ordersCount: number;
+      confirmedSalesCop: number;
+    }
+  >();
+
+  for (const evt of validEvents) {
+    const src = evt.utmSource?.trim() || "Sin atribución";
+    const cmp = evt.utmCampaign?.trim() || "Sin campaña";
+    const key = `${src}::${cmp}`;
+    const row = channelMap.get(key) ?? {
+      channelKey: key,
+      source: src,
+      campaign: cmp,
+      visitsCount: 0,
+      ordersCount: 0,
+      confirmedSalesCop: 0,
+    };
+    row.visitsCount += 1;
+    channelMap.set(key, row);
+  }
+
+  for (const ord of activeOrders) {
+    const src = ord.attributionSource?.trim() || "Sin atribución";
+    const cmp = ord.attributionCampaign?.trim() || "Sin campaña";
+    const key = `${src}::${cmp}`;
+    const row = channelMap.get(key) ?? {
+      channelKey: key,
+      source: src,
+      campaign: cmp,
+      visitsCount: 1,
+      ordersCount: 0,
+      confirmedSalesCop: 0,
+    };
+    row.ordersCount += 1;
+    row.confirmedSalesCop += ord.total;
+    channelMap.set(key, row);
+  }
+
+  // 4. WhatsApp & Mercado Libre Clicks vs. Linked Confirmed Orders
+  // Crucial rule: an external click alone records 0 confirmed sales!
+  const externalByProductMap = new Map<
+    string,
+    {
+      productHandle: string;
+      productTitle: string;
+      whatsappClicks: number;
+      whatsappConfirmedOrders: number;
+      whatsappSalesCop: number;
+      mercadoLibreClicks: number;
+      mercadoLibreConfirmedOrders: number;
+      mercadoLibreSalesCop: number;
+    }
+  >();
+
+  for (const prod of db.products) {
+    externalByProductMap.set(prod.handle, {
+      productHandle: prod.handle,
+      productTitle: prod.title,
+      whatsappClicks: 0,
+      whatsappConfirmedOrders: 0,
+      whatsappSalesCop: 0,
+      mercadoLibreClicks: 0,
+      mercadoLibreConfirmedOrders: 0,
+      mercadoLibreSalesCop: 0,
+    });
+  }
+
+  for (const evt of validEvents) {
+    if (evt.eventType !== "WHATSAPP_CLICK" && evt.eventType !== "MERCADOLIBRE_CLICK") {
+      continue;
+    }
+    const handle = evt.productHandle || "quavite-chrome-pro";
+    const row = externalByProductMap.get(handle) ?? {
+      productHandle: handle,
+      productTitle: evt.productTitle || handle,
+      whatsappClicks: 0,
+      whatsappConfirmedOrders: 0,
+      whatsappSalesCop: 0,
+      mercadoLibreClicks: 0,
+      mercadoLibreConfirmedOrders: 0,
+      mercadoLibreSalesCop: 0,
+    };
+    if (evt.eventType === "WHATSAPP_CLICK") {
+      row.whatsappClicks += 1;
+    } else {
+      row.mercadoLibreClicks += 1;
+    }
+    externalByProductMap.set(handle, row);
+  }
+
+  // Only attribute external sales when a real order in db.orders is linked to WHATSAPP or MERCADOLIBRE
+  for (const ord of activeOrders) {
+    if (ord.salesChannel !== "WHATSAPP" && ord.salesChannel !== "MERCADOLIBRE") {
+      continue;
+    }
+    for (const item of ord.items) {
+      const prod = db.products.find((p) => p.id === item.productId);
+      const handle = prod?.handle || "quavite-chrome-pro";
+      const row = externalByProductMap.get(handle);
+      if (!row) continue;
+      if (ord.salesChannel === "WHATSAPP") {
+        row.whatsappConfirmedOrders += 1;
+        row.whatsappSalesCop += item.lineTotal;
+      } else if (ord.salesChannel === "MERCADOLIBRE") {
+        row.mercadoLibreConfirmedOrders += 1;
+        row.mercadoLibreSalesCop += item.lineTotal;
+      }
+    }
+  }
+
+  return {
+    timezone: "America/Bogota",
+    revenueSummary: {
+      totalConfirmedSalesCop,
+      totalCollectedMoneyCop,
+      totalPendingCodCollectionCop,
+    },
+    dailySales,
+    storeFunnel,
+    channelsAndCampaigns: Array.from(channelMap.values()).sort(
+      (a, b) => b.confirmedSalesCop - a.confirmedSalesCop || b.visitsCount - a.visitsCount,
+    ),
+    whatsappAndMercadoLibre: Array.from(externalByProductMap.values()),
+  };
+}
+
+/**
+ * 18. SIC DATA PRIVACY & MARKETING OPT-OUT CONTROLS (LEY 1581 / HABEAS DATA)
+ */
+export async function updateCustomerPrivacyAndSicStatus(input: {
+  customerId: string;
+  operation: "OPT_OUT_MARKETING" | "OPT_IN_MARKETING" | "SIC_SUPPRESSION_ANONYMIZE";
+  actorEmail: string;
+  actorRole: UserRole;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const cust = db.customers.find((c) => c.id === input.customerId);
+    if (!cust) throw new Error("Cliente no encontrado.");
+    const nowIso = new Date().toISOString();
+
+    if (input.operation === "OPT_OUT_MARKETING") {
+      cust.marketingConsent = false;
+      cust.whatsappConsent = false;
+      const emailLower = cust.email.toLowerCase();
+      if (!db.unsubscribedEmails.includes(emailLower)) {
+        db.unsubscribedEmails.push(emailLower);
+      }
+      cust.updatedAt = nowIso;
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "CUSTOMER_MARKETING_OPT_OUT",
+        entityType: "Customer",
+        entityId: cust.id,
+        summary: `Cliente ${cust.email} excluido de campañas comerciales (conserva acceso íntegro al rastreo de sus pedidos).`,
+      });
+      return cust;
+    }
+
+    if (input.operation === "OPT_IN_MARKETING") {
+      cust.marketingConsent = true;
+      cust.whatsappConsent = true;
+      const emailLower = cust.email.toLowerCase();
+      db.unsubscribedEmails = db.unsubscribedEmails.filter((e) => e !== emailLower);
+      cust.updatedAt = nowIso;
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "CUSTOMER_MARKETING_OPT_IN",
+        entityType: "Customer",
+        entityId: cust.id,
+        summary: `Consentimiento comercial reactivado para ${cust.email}.`,
+      });
+      return cust;
+    }
+
+    // SIC_SUPPRESSION_ANONYMIZE: Check if customer has any active unfulfilled order
+    const hasPendingOrder = db.orders.some(
+      (o) =>
+        o.customerId === cust.id &&
+        o.status !== "completed" &&
+        o.status !== "cancelled" &&
+        o.fulfillmentLifecycleStatus !== "DELIVERED",
+    );
+    if (hasPendingOrder) {
+      throw new Error(
+        "No se puede anonimizar mientras exista un pedido en tránsito o pendiente de entrega (deber contractual vigente).",
+      );
+    }
+
+    const oldEmail = cust.email;
+    cust.firstName = "Titular Anonimizado";
+    cust.lastName = "Ley 1581 SIC";
+    cust.email = `anonimizado-${cust.id}@privacidad.videcol.co`;
+    cust.phone = "ANONIMIZADO-SIC";
+    cust.documentNumber = "ANONIMIZADO-SIC";
+    cust.marketingConsent = false;
+    cust.whatsappConsent = false;
+    cust.leadFormDetails = null;
+    cust.internalNotes = `[SIC Ley 1581 · ${nowIso.slice(0, 10)}] Datos personales suprimidos/anonimizados a solicitud del titular.`;
+    cust.sicSuppressionRequestedAt = nowIso;
+    cust.sicAnonymizedAt = nowIso;
+    cust.addresses = [];
+    cust.updatedAt = nowIso;
+
+    outbox.audit({
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      action: "CUSTOMER_SIC_DATA_SUPPRESSED",
+      entityType: "Customer",
+      entityId: cust.id,
+      summary: `Solicitud SIC Ley 1581 procesada para ${oldEmail}: datos personales anonimizados conservando totales contables históricos.`,
+    });
+
+    return cust;
+  });
+}
+
+/**
  * Enforces role-based and warehouse-scoped data minimization for administrative snapshots
  * (SEC-06A & NEW-01). Strips all staff passwords, security PINs, MFA TOTP secrets,
  * cart recovery tokens, and unauthorized customer/order collections.
@@ -6652,25 +7453,141 @@ export function filterAdminSnapshotForSession(
   session: AdminSession,
 ) {
   const role = session.role;
-  const whScope =
-    !isOwnerRole(role) && role !== "ADMIN" && session.assignedWarehouseId
-      ? session.assignedWarehouseId
-      : null;
+  const effectiveAccess = resolveEffectiveRolePermissions(session, db.customRoles);
+  const whList = effectiveAccess.allowedWarehouseIds;
+  const hasWhRestriction = whList.length > 0;
+  const isWhAllowed = (whId: string) => !hasWhRestriction || whList.includes(whId);
 
-  const canReadOrders = hasPermission(role, "orders:read");
-  const canWriteOrders = hasPermission(role, "orders:write");
-  const canReadCustomers = hasPermission(role, "customers:read");
-  const canReadPurchasing = hasPermission(role, "purchasing:read");
-  const canReadShipping = hasPermission(role, "shipping:read");
-  const canReadReturns = hasPermission(role, "returns:read");
-  const canReadDiscounts = hasPermission(role, "discounts:read");
-  const isEffectiveOwner =
-    isOwnerRole(role) &&
-    isOwnerRole(session.baseRole ?? role) &&
-    session.userId === CANONICAL_OWNER_ID;
+  const modPerms = effectiveAccess.modulePermissions;
+  const canReadOrders =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.orders?.includes("view")) ||
+    hasPermission(role, "orders:read");
+  const canWriteOrders =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.orders?.includes("edit") || modPerms.orders?.includes("approve")) ||
+    hasPermission(role, "orders:write");
+  const canReadCustomers =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.customers?.includes("view")) ||
+    hasPermission(role, "customers:read");
+  const canReadPurchasing =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.purchasing?.includes("view")) ||
+    hasPermission(role, "purchasing:read");
+  const canReadShipping =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.shipping?.includes("view")) ||
+    hasPermission(role, "shipping:read");
+  const canReadReturns =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.returns?.includes("view")) ||
+    hasPermission(role, "returns:read");
+  const canReadDiscounts =
+    effectiveAccess.isExecutive ||
+    Boolean(modPerms.discounts?.includes("view")) ||
+    hasPermission(role, "discounts:read");
+
+  const rawAnalytics = computeEnterpriseAnalytics(db);
+  const redactLineMetrics = (
+    m: typeof rawAnalytics.byBusinessLine.ALL,
+  ): typeof rawAnalytics.byBusinessLine.ALL => {
+    if (effectiveAccess.canViewSkuCost && effectiveAccess.canViewProfitAndMargin) {
+      return m;
+    }
+    return {
+      ...m,
+      cogsCop: 0,
+      grossProfitCop: 0,
+      grossMarginPercent: 0,
+      estimatedContributionCop: 0,
+      inventoryValueAtCostCop: 0,
+      bestSellingProducts: m.bestSellingProducts.map((row) => ({
+        ...row,
+        costCop: 0,
+        profitCop: 0,
+        marginPercent: 0,
+      })),
+      salesByCategory: m.salesByCategory.map((cat) => ({
+        ...cat,
+        costCop: 0,
+        grossProfitCop: 0,
+        marginPercent: 0,
+      })),
+      salesTrendsByDate: m.salesTrendsByDate.map((tr) => ({
+        ...tr,
+        costCop: 0,
+        grossProfitCop: 0,
+      })),
+    };
+  };
+
+  const safeAnalytics =
+    effectiveAccess.canViewSkuCost && effectiveAccess.canViewProfitAndMargin
+      ? rawAnalytics
+      : {
+          ...rawAnalytics,
+          totalCogsCop: 0,
+          grossProfitCop: 0,
+          grossMarginPercent: 0,
+          inventoryValuationCostCop: 0,
+          byBusinessLine: {
+            ALL: redactLineMetrics(rawAnalytics.byBusinessLine.ALL),
+            WATER_FILTERS: redactLineMetrics(rawAnalytics.byBusinessLine.WATER_FILTERS),
+            ECOLOGICAL_PRODUCTS: redactLineMetrics(
+              rawAnalytics.byBusinessLine.ECOLOGICAL_PRODUCTS,
+            ),
+          },
+          salesBySku: rawAnalytics.salesBySku.map((s) => ({
+            ...s,
+            cogs: 0,
+            profit: 0,
+            marginPercent: 0,
+          })),
+        };
+
+  const safeProducts = effectiveAccess.canViewSkuCost
+    ? db.products
+    : db.products.map((p) => ({
+        ...p,
+        variants: p.variants.map((v) => ({
+          ...v,
+          purchaseCost: 0,
+          profitMarginPercent: 0,
+        })),
+      }));
+
+  const filteredInventoryLevels = (
+    hasWhRestriction
+      ? db.inventoryLevels.filter((l) => isWhAllowed(l.warehouseId))
+      : db.inventoryLevels
+  ).map((l) => (effectiveAccess.canViewSkuCost ? l : { ...l, unitCost: 0 }));
+
+  const filteredOrders = !canReadOrders
+    ? []
+    : (hasWhRestriction
+        ? db.orders.filter((o) =>
+            o.allocations.some((a) => isWhAllowed(a.warehouseId)),
+          )
+        : db.orders
+      ).map((o) =>
+        effectiveAccess.canViewSkuCost
+          ? o
+          : {
+              ...o,
+              items: o.items.map((it) => ({ ...it, unitCostSnapshot: 0 })),
+            },
+      );
 
   return {
     session,
+    effectiveAccess,
+    customRoles: db.customRoles ?? [],
+    marketingAnalytics: computeSalesAndMarketingAnalytics(db, {
+      canViewSkuCost: effectiveAccess.canViewSkuCost,
+      canViewProfitAndMargin: effectiveAccess.canViewProfitAndMargin,
+      allowedWarehouseIds: whList,
+    }),
     wompiConfig: inspectWompiConfiguration({
       runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
     }),
@@ -6680,30 +7597,28 @@ export function filterAdminSnapshotForSession(
       authorizedByEmail: null,
       authorizedAt: null,
     },
-    analytics: computeEnterpriseAnalytics(db),
+    analytics: safeAnalytics,
     warehouses: db.warehouses,
     suppliers: canReadPurchasing ? db.suppliers : [],
-    products: db.products,
-    inventoryLevels: whScope
-      ? db.inventoryLevels.filter((l) => l.warehouseId === whScope)
-      : db.inventoryLevels,
-    inventoryMovements: (whScope
-      ? db.inventoryMovements.filter((m) => m.warehouseId === whScope)
+    products: safeProducts,
+    inventoryLevels: filteredInventoryLevels,
+    inventoryMovements: (hasWhRestriction
+      ? db.inventoryMovements.filter((m) => isWhAllowed(m.warehouseId))
       : db.inventoryMovements
     ).slice(0, 200),
-    stockTransfers: whScope
+    stockTransfers: hasWhRestriction
       ? db.stockTransfers.filter(
           (t) =>
-            t.sourceWarehouseId === whScope || t.destinationWarehouseId === whScope,
+            isWhAllowed(t.sourceWarehouseId) || isWhAllowed(t.destinationWarehouseId),
         )
       : db.stockTransfers,
     purchaseOrders: canReadPurchasing
-      ? whScope
-        ? db.purchaseOrders.filter((po) => po.warehouseId === whScope)
+      ? hasWhRestriction
+        ? db.purchaseOrders.filter((po) => isWhAllowed(po.warehouseId))
         : db.purchaseOrders
       : [],
     customers: canReadCustomers ? db.customers : [],
-    orders: canReadOrders ? db.orders : [],
+    orders: filteredOrders,
     payments: canWriteOrders ? (db.payments ?? []) : [],
     webhookEvents: canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
     abandonedCarts: canReadOrders
@@ -6715,24 +7630,32 @@ export function filterAdminSnapshotForSession(
     abandonedCartConfig: db.abandonedCartConfig,
     codSettings: db.codSettings,
     reviews: db.reviews ?? [],
-    staffAccounts: isEffectiveOwner
+    staffAccounts: effectiveAccess.isExecutive
       ? (db.staffAccounts ?? []).map(
-          ({ password: _p, securityPin: _pin, totpSecret: _totp, ...rest }) => ({
+          ({
+            password: _p,
+            securityPin: _pin,
+            totpSecret: _totp,
+            recoveryCodeHashes: _rec,
+            ...rest
+          }) => ({
             ...rest,
             hasMfaConfigured: Boolean(_totp || _pin),
+            totpConfirmed: Boolean(rest.totpConfirmed || _totp),
+            recoveryCodesRemaining: Array.isArray(_rec) ? _rec.length : 0,
           }),
         )
       : [],
     shipments: canReadShipping
-      ? whScope
-        ? db.shipments.filter((s) => s.warehouseId === whScope)
+      ? hasWhRestriction
+        ? db.shipments.filter((s) => isWhAllowed(s.warehouseId))
         : db.shipments
       : [],
     returns: canReadReturns ? db.returns : [],
     discounts: canReadDiscounts ? db.discounts : [],
     notifications: db.notifications.slice(0, 60),
     auditLogs:
-      isEffectiveOwner || isOwnerRole(role) || role === "ADMIN"
+      effectiveAccess.isExecutive || role === "ADMIN"
         ? db.auditLogs.slice(0, 500)
         : [],
   };

@@ -12,9 +12,11 @@ import {
   upsertPersistentCartSession,
 } from "../lib/commerce/abandoned-carts";
 import {
+  assertExecutiveAdminPermission,
   assertOwnerPermission,
   assertPermission,
   assertWarehouseScope,
+  CANONICAL_OWNER_EMAIL,
   CANONICAL_OWNER_ID,
   checkEndpointRateLimit,
   checkLoginRateLimit,
@@ -46,10 +48,12 @@ import {
 import { signUnsubscribeToken } from "../lib/commerce/email";
 import {
   adjustInventoryStock,
+  archiveCustomRoleDefinition,
   cancelOrderAndReleaseStock,
   clearOperationalData,
   computeBusinessLineAnalytics,
   computeEnterpriseAnalytics,
+  computeSalesAndMarketingAnalytics,
   confirmCodOrderBeforeDispatch,
   confirmOrderPayment,
   createAndDispatchTransfer,
@@ -80,10 +84,12 @@ import {
   mapEnterpriseProductToStorefrontProduct,
   markPaymentDisbursedToBank,
   moderateCustomerReview,
+  prepareOrConfirmStaffTotpEnrollment,
   processAuthoritativePaymentTransition,
   processReturnInspection,
   receivePurchaseOrderStock,
   receiveStockTransfer,
+  recordStorefrontTelemetryEvent,
   registerShipmentTrackingEvent,
   restoreHistoricalCustomerReviews,
   sanitizeCsvCell,
@@ -94,8 +100,10 @@ import {
   updateCatalogProductAndVariant,
   updateCodOrderDeliveryAndSettlement,
   updateCodWorkflowSettings,
+  updateCustomerPrivacyAndSicStatus,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
+  upsertCustomRoleDefinition,
   upsertStaffAccount,
   validateSafeImageUrlOrDataUri,
 } from "../lib/commerce/engine";
@@ -1140,7 +1148,7 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         ecoCupPack50Stock: getVariantAvailableStock(db, "var-eco-001-p50"),
         ecoCupBox500Stock: getVariantAvailableStock(db, "var-eco-001-c500"),
       }));
-      assert.equal(initialCatalogCheck.filterProducts, 3);
+      assert.equal(initialCatalogCheck.filterProducts, 2);
       assert.equal(initialCatalogCheck.ecoProducts, 4);
       assert.equal(initialCatalogCheck.filterStock150, 150);
       assert.equal(initialCatalogCheck.ecoCupPack50Stock, 280); // 200 BOG + 80 MED
@@ -1940,9 +1948,9 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         signedToken,
       );
 
-      // 2. Module: Verify all 7 seeded products have complete descriptions & storefront mapping
+      // 2. Module: Verify all 6 seeded products (after FIL-002 removal) have complete descriptions & storefront mapping
       const allSeededProducts = commerceDb.read((db) => db.products);
-      assert.equal(allSeededProducts.length, 7);
+      assert.equal(allSeededProducts.length, 6);
       for (const prod of allSeededProducts) {
         assert.ok(
           prod.description && prod.description.trim().length >= 120,
@@ -4013,6 +4021,276 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
           // ignore
         }
       }
+    },
+  );
+
+  await t.test(
+    "27. Nov 23, 2026 Release Acceptance Suite: Santi OWNER + Cristian & Jennifer ADMIN_PRO Parity/Protection, Dynamic Custom Role & Sensitive Field Redaction, TOTP 2FA + Single-Use Recovery Codes, and Sales/Marketing Attribution",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. Verify Santi (munarsantiago1@gmail.com) is sole OWNER, and Cristian (cristian@gmail.com) & Jennifer (jennifer@gmail.com) are ADMIN_PRO
+      const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+      const santiOwner = staffAccounts.find((s) => s.id === CANONICAL_OWNER_ID)!;
+      const cristianPro = staffAccounts.find((s) => s.email === "cristian@gmail.com")!;
+      const jenniferPro = staffAccounts.find((s) => s.email === "jennifer@gmail.com")!;
+
+      assert.ok(santiOwner, "Santi OWNER account must exist");
+      assert.equal(santiOwner.email, CANONICAL_OWNER_EMAIL);
+      assert.equal(santiOwner.role, "OWNER");
+      assert.ok(cristianPro, "Cristian ADMIN_PRO account must exist");
+      assert.equal(cristianPro.role, "ADMIN_PRO");
+      assert.ok(jenniferPro, "Jennifer ADMIN_PRO account must exist");
+      assert.equal(jenniferPro.role, "ADMIN_PRO");
+
+      const santiSession = {
+        userId: santiOwner.id,
+        email: santiOwner.email,
+        name: santiOwner.name,
+        role: "OWNER" as const,
+        baseRole: "OWNER" as const,
+      };
+      const cristianSession = {
+        userId: cristianPro.id,
+        email: cristianPro.email,
+        name: cristianPro.name,
+        role: "ADMIN_PRO" as const,
+        baseRole: "ADMIN_PRO" as const,
+      };
+      const jenniferSession = {
+        userId: jenniferPro.id,
+        email: jenniferPro.email,
+        name: jenniferPro.name,
+        role: "ADMIN_PRO" as const,
+        baseRole: "ADMIN_PRO" as const,
+      };
+
+      // Both Cristian and Jennifer pass assertExecutiveAdminPermission (finance, gateways, roles, staff)
+      assert.ok(assertExecutiveAdminPermission(santiSession, "gestión financiera"));
+      assert.ok(assertExecutiveAdminPermission(cristianSession, "configuración de pasarela"));
+      assert.ok(assertExecutiveAdminPermission(jenniferSession, "creación de roles"));
+
+      // Both Cristian and Jennifer receive full financial metrics, SKU costs, margins, staff accounts & audit logs in snapshot
+      const cristianSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, cristianSession),
+      );
+      const jenniferSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, jenniferSession),
+      );
+      assert.equal(cristianSnap.effectiveAccess.isAdminPro, true);
+      assert.equal(cristianSnap.effectiveAccess.canViewSkuCost, true);
+      assert.equal(cristianSnap.effectiveAccess.canViewProfitAndMargin, true);
+      assert.ok(cristianSnap.products[0]!.variants[0]!.purchaseCost > 0);
+      assert.ok(cristianSnap.staffAccounts.length >= 3);
+
+      assert.equal(jenniferSnap.effectiveAccess.isAdminPro, true);
+      assert.equal(jenniferSnap.effectiveAccess.canViewSkuCost, true);
+      assert.equal(jenniferSnap.effectiveAccess.canViewProfitAndMargin, true);
+      assert.ok(jenniferSnap.products[0]!.variants[0]!.purchaseCost > 0);
+      assert.ok(jenniferSnap.staffAccounts.length >= 3);
+
+      // 2. Neither Cristian nor Jennifer can revoke, suspend, delete, downgrade, or alter Santi's OWNER account, nor create a second OWNER
+      await assert.rejects(
+        () =>
+          upsertStaffAccount({
+            id: santiOwner.id,
+            email: santiOwner.email,
+            name: "Intento Modificar Santi",
+            role: "ADMIN_PRO",
+            actorUserId: cristianPro.id,
+            actorEmail: cristianPro.email,
+            actorRole: "ADMIN_PRO",
+          }),
+        /Protección de cuenta OWNER/i,
+        "Cristian (ADMIN_PRO) must be blocked from modifying or downgrading Santi (OWNER)",
+      );
+
+      await assert.rejects(
+        () =>
+          toggleStaffAccountActive({
+            staffId: santiOwner.id,
+            active: false,
+            actorUserId: jenniferPro.id,
+            actorEmail: jenniferPro.email,
+            actorRole: "ADMIN_PRO",
+          }),
+        /Protección de cuenta OWNER/i,
+        "Jennifer (ADMIN_PRO) must be blocked from suspending Santi (OWNER)",
+      );
+
+      await assert.rejects(
+        () =>
+          deleteStaffAccount({
+            staffId: santiOwner.id,
+            actorUserId: cristianPro.id,
+            actorEmail: cristianPro.email,
+            actorRole: "ADMIN_PRO",
+          }),
+        /Protección de cuenta OWNER/i,
+        "Cristian (ADMIN_PRO) must be blocked from deleting Santi (OWNER)",
+      );
+
+      await assert.rejects(
+        () =>
+          upsertStaffAccount({
+            email: "impostor.owner@videcol.co",
+            name: "Segundo Owner",
+            role: "OWNER",
+            actorUserId: jenniferPro.id,
+            actorEmail: jenniferPro.email,
+            actorRole: "ADMIN_PRO",
+          }),
+        /Solo puede existir una cuenta OWNER canónica/i,
+        "Jennifer (ADMIN_PRO) must be blocked from creating a second OWNER",
+      );
+
+      // 3. Cristian and Jennifer CAN create custom roles and manage test gateway authorization
+      const customSalesBogotaRole = await upsertCustomRoleDefinition({
+        name: "Ventas Bogotá Especial",
+        description: "Consulta pedidos de Bogotá sin ver costos de SKU",
+        baseRole: "SALES_MANAGER",
+        modulePermissions: {
+          dashboard: ["view"],
+          orders: ["view", "create", "export"],
+        },
+        sensitiveFields: ["field:customer_pii"],
+        allowedWarehouseIds: ["wh-bog-01"],
+        actorEmail: cristianPro.email,
+        actorRole: "ADMIN_PRO",
+      });
+      assert.ok(customSalesBogotaRole.id.startsWith("role-"));
+
+      // 4. Verify "Bodega Bogotá" (role-bodega-bogota) and "Marketing" (role-marketing) boundaries in Snapshot, API & CSV data
+      const bogotaOperatorSession = {
+        userId: "usr-inv-manager",
+        email: "inventario@videcol.co",
+        name: "Operador Bodega Bogotá",
+        role: "WAREHOUSE_OPERATOR" as const,
+        baseRole: "WAREHOUSE_OPERATOR" as const,
+        customRoleId: "role-bodega-bogota",
+        assignedWarehouseId: "wh-bog-01",
+      };
+      const bogotaSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, bogotaOperatorSession),
+      );
+      assert.ok(
+        bogotaSnap.inventoryLevels.every((l) => l.warehouseId === "wh-bog-01"),
+        "Bodega Bogotá must only receive wh-bog-01 inventory levels",
+      );
+      assert.equal(
+        bogotaSnap.effectiveAccess.canViewSkuCost,
+        false,
+        "Bodega Bogotá must not have SKU cost access",
+      );
+      assert.ok(
+        bogotaSnap.products.every((p) => p.variants.every((v) => v.purchaseCost === 0)),
+        "Bodega Bogotá snapshot must redact all SKU purchaseCost values to 0",
+      );
+
+      const marketingSession = {
+        userId: "usr-marketing",
+        email: "marketing@videcol.co",
+        name: "Equipo Marketing",
+        role: "MARKETING" as const,
+        baseRole: "MARKETING" as const,
+        customRoleId: "role-marketing",
+      };
+      const marketingSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, marketingSession),
+      );
+      assert.equal(marketingSnap.effectiveAccess.canViewMarketingSpend, true);
+      assert.equal(marketingSnap.effectiveAccess.canViewSkuCost, false);
+      assert.equal(marketingSnap.effectiveAccess.canViewProfitAndMargin, false);
+      assert.equal(
+        marketingSnap.analytics.totalCogsCop,
+        0,
+        "Marketing snapshot must redact total COGS",
+      );
+      assert.equal(
+        marketingSnap.analytics.grossProfitCop,
+        0,
+        "Marketing snapshot must redact gross profit",
+      );
+
+      // 5. Mandatory TOTP Enrollment + 8 Single-Use Recovery Codes (scrypt hashed) + Session Version Revocation
+      const prepJenn = await prepareOrConfirmStaffTotpEnrollment({
+        staffId: jenniferPro.id,
+        email: jenniferPro.email,
+        mode: "PREPARE",
+        actorUserId: jenniferPro.id,
+        actorEmail: jenniferPro.email,
+        actorRole: "ADMIN_PRO",
+      });
+      assert.equal(prepJenn.mode, "PREPARE");
+
+      const confJenn = await prepareOrConfirmStaffTotpEnrollment({
+        staffId: jenniferPro.id,
+        email: jenniferPro.email,
+        mode: "CONFIRM",
+        proposedSecret: prepJenn.secret,
+        providedTotpCode: prepJenn.currentCodePreview,
+        actorUserId: jenniferPro.id,
+        actorEmail: jenniferPro.email,
+        actorRole: "ADMIN_PRO",
+      });
+      assert.equal(confJenn.mode, "CONFIRM");
+      assert.equal(
+        confJenn.recoveryCodesPlainOneTime.length,
+        8,
+        "Must generate 8 single-use personal recovery codes",
+      );
+
+      // Verify Jennifer can authenticate using one of her single-use recovery codes when TOTP is enrolled
+      const jennLoginWithRecovery = verifyAdminLoginCredentials({
+        email: jenniferPro.email,
+        password: "QuaviteAdmin2026!",
+        securityPin: confJenn.recoveryCodesPlainOneTime[0]!,
+        staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+      });
+      assert.ok(
+        jennLoginWithRecovery,
+        "Single-use recovery code must authenticate TOTP-enrolled Admin Pro account",
+      );
+      assert.equal(jennLoginWithRecovery.role, "ADMIN_PRO");
+
+      // 6. Storefront Funnel & External Click Attribution: External Click Alone = 0 Confirmed Sales
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "visitor-wa-only-001",
+        eventType: "PRODUCT_VIEW",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+        utmSource: "instagram",
+        utmCampaign: "campana_agua_nov",
+      });
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "visitor-wa-only-001",
+        eventType: "WHATSAPP_CLICK",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+      });
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "visitor-wa-only-001",
+        eventType: "MERCADOLIBRE_CLICK",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+      });
+
+      const mktMetrics = commerceDb.read((db) => computeSalesAndMarketingAnalytics(db));
+      const filterExtRow = mktMetrics.whatsappAndMercadoLibre.find(
+        (r) => r.productHandle === "quavite-chrome-pro",
+      )!;
+      assert.equal(filterExtRow.whatsappClicks, 1);
+      assert.equal(
+        filterExtRow.whatsappConfirmedOrders,
+        0,
+        "An external WhatsApp click by itself must record 0 confirmed sales",
+      );
+      assert.equal(filterExtRow.mercadoLibreClicks, 1);
+      assert.equal(
+        filterExtRow.mercadoLibreConfirmedOrders,
+        0,
+        "An external Mercado Libre click by itself must record 0 confirmed sales",
+      );
     },
   );
 

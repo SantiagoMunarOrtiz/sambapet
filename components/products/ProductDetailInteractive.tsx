@@ -3,7 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { trackStorefrontTelemetryAction } from "@/app/actions/commerce";
 import { useCart } from "@/components/cart/CartProvider";
 import { ProductImageGallery } from "@/components/products/ProductImageGallery";
 import {
@@ -100,6 +101,45 @@ export function ProductDetailInteractive({
     currencyCode,
   };
 
+  const emitTelemetry = (
+    eventType:
+      | "PRODUCT_VIEW"
+      | "ADD_TO_CART"
+      | "BEGIN_CHECKOUT"
+      | "MERCADOLIBRE_CLICK"
+      | "WHATSAPP_CLICK",
+  ) => {
+    try {
+      if (typeof window === "undefined") return;
+      let sid = window.sessionStorage.getItem("videcol_pseudo_session");
+      if (!sid) {
+        sid = `s-${Math.random().toString(36).slice(2, 11)}-${Date.now()}`;
+        window.sessionStorage.setItem("videcol_pseudo_session", sid);
+      }
+      const params = new URLSearchParams(window.location.search);
+      const w = window.innerWidth;
+      const deviceType = w < 640 ? "MOBILE" : w < 1024 ? "TABLET" : "DESKTOP";
+      void trackStorefrontTelemetryAction({
+        sessionHash: sid,
+        eventType,
+        productId: product.id,
+        productHandle: product.handle,
+        productTitle: product.title,
+        utmSource: params.get("utm_source"),
+        utmMedium: params.get("utm_medium"),
+        utmCampaign: params.get("utm_campaign"),
+        deviceType,
+      });
+    } catch {
+      // Telemetry is non-blocking
+    }
+  };
+
+  useEffect(() => {
+    emitTelemetry("PRODUCT_VIEW");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product.handle]);
+
   const handleAddToCart = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedVariant || !isAvailable || adding || buyingNow) return;
@@ -109,6 +149,7 @@ export function ProductDetailInteractive({
     if (ok) {
       setAdded(true);
       window.setTimeout(() => setAdded(false), 1800);
+      emitTelemetry("ADD_TO_CART");
     }
   };
 
@@ -118,6 +159,7 @@ export function ProductDetailInteractive({
     const ok = await addItem(selectedVariant.id, quantity);
     setBuyingNow(false);
     if (ok) {
+      emitTelemetry("BEGIN_CHECKOUT");
       router.push("/checkout");
     }
   };
@@ -567,6 +609,7 @@ export function ProductDetailInteractive({
                   href={product.mercadoLibreUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => emitTelemetry("MERCADOLIBRE_CLICK")}
                   data-testid="mercadolibre-external-link"
                   className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-900/15 bg-[#FFE600] px-4 py-2.5 text-xs font-extrabold text-slate-900 shadow-2xs transition-all hover:bg-[#f5dc00] focus-visible:outline-2 focus-visible:outline-slate-900 sm:w-auto"
                 >

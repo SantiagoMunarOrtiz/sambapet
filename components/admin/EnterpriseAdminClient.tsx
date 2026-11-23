@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   adminAdjustInventoryAction,
   adminAppendTrackingEventAction,
+  adminArchiveCustomRoleAction,
   adminClearOperationalDataAction,
   adminConfirmCodOrderAction,
   adminCreateDiscountAction,
@@ -27,6 +28,7 @@ import {
   adminInspectReturnAction,
   adminMarkPaymentSettledInBankAction,
   adminModerateReviewAction,
+  adminPrepareOrConfirmTotpEnrollmentAction,
   adminProcessAbandonedCartsAction,
   adminReceivePurchaseOrderAction,
   adminReceiveTransferAction,
@@ -42,12 +44,14 @@ import {
   adminUpdateAbandonedCartConfigAction,
   adminUpdateCodDeliveryAndSettlementAction,
   adminUpdateCodSettingsAction,
+  adminUpdateCustomerPrivacySicAction,
   adminUpdateCustomerTierAction,
   adminUpdateLowStockThresholdAction,
   adminUpdateOrderFulfillmentAction,
   adminUpdateOrderStatusAction,
   adminUpdateProductAction,
   adminUpsertCustomerAction,
+  adminUpsertCustomRoleAction,
   adminUpsertStaffAccountAction,
   adminVerifyWompiMerchantAccountAction,
   getAdminDashboardSnapshotAction,
@@ -58,10 +62,13 @@ import type { AutomationExecutionStep } from "@/lib/commerce/automation";
 import type { WompiMerchantAccountInfo } from "@/lib/commerce/payments";
 import {
   BUSINESS_LINE_LABELS,
+  type AdminModuleId,
   type BusinessLine,
   type CodCarrierSettlementStatus,
   type CodDeliveryLifecycleStatus,
   type OrderFulfillmentLifecycleStatus,
+  type RoleActionPermission,
+  type SensitiveFieldPermission,
   type ShipmentStatus,
   type UserRole,
 } from "@/lib/commerce/types";
@@ -96,6 +103,7 @@ type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 const CLIENT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
   OWNER: ["*"],
   SUPER_ADMIN: ["*"],
+  ADMIN_PRO: ["*"],
   ADMIN: [
     "products:read",
     "products:write",
@@ -158,6 +166,12 @@ const CLIENT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
     "returns:read",
     "returns:write",
     "customers:read",
+  ],
+  MARKETING: [
+    "products:read",
+    "analytics:read",
+    "discounts:read",
+    "discounts:write",
   ],
   VIEWER: [
     "products:read",
@@ -579,6 +593,35 @@ export function EnterpriseAdminClient({
     "ALL" | "PRODUCTS" | "INVENTORY" | "CUSTOMERS" | "ORDERS" | "SHIPPING" | "REVIEWS_DISCOUNTS" | "SECURITY_ADMIN"
   >("ALL");
   const [auditActorFilter, setAuditActorFilter] = useState<string>("ALL");
+
+  // "Mis accesos", TOTP 2FA Self-Enrollment & Dynamic Custom Role Editor State
+  const [showMyAccessModal, setShowMyAccessModal] = useState(false);
+  const [totpSelfSetup, setTotpSelfSetup] = useState<{
+    secret: string;
+    otpauthUri: string;
+    currentCodePreview: string;
+  } | null>(null);
+  const [totpSelfInput, setTotpSelfInput] = useState("");
+  const [totpSelfRecoveryCodes, setTotpSelfRecoveryCodes] = useState<
+    string[] | null
+  >(null);
+
+  const [staffCustomRoleId, setStaffCustomRoleId] = useState("");
+  const [editingCustomRoleId, setEditingCustomRoleId] = useState<string | null>(
+    null,
+  );
+  const [customRoleName, setCustomRoleName] = useState("");
+  const [customRoleDesc, setCustomRoleDesc] = useState("");
+  const [customRoleBase, setCustomRoleBase] = useState<UserRole>("VIEWER");
+  const [customRoleModules, setCustomRoleModules] = useState<
+    Partial<Record<AdminModuleId, RoleActionPermission[]>>
+  >({});
+  const [customRoleFields, setCustomRoleFields] = useState<
+    SensitiveFieldPermission[]
+  >([]);
+  const [customRoleWarehouses, setCustomRoleWarehouses] = useState<string[]>([]);
+  const [analyticsDateFrom, setAnalyticsDateFrom] = useState("");
+  const [analyticsDateTo, setAnalyticsDateTo] = useState("");
 
   // Close mobile navigation drawer on Escape key
   useEffect(() => {
@@ -1206,6 +1249,13 @@ export function EnterpriseAdminClient({
               )}
               <button
                 type="button"
+                onClick={() => setShowMyAccessModal((prev) => !prev)}
+                className="rounded-xl border border-emerald-700/35 bg-[#ECFDF5] px-3 py-2 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+              >
+                🔑 Mis accesos y 2FA ({data.session.role})
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   startTransition(async () => {
                     await refreshSnapshot();
@@ -1219,6 +1269,179 @@ export function EnterpriseAdminClient({
               </button>
             </div>
           </div>
+
+          {/* Panel Desplegable "Mis accesos" + Configuración Personal TOTP 2FA */}
+          {showMyAccessModal && (
+            <div className="mb-6 rounded-2xl border-2 border-[#047857]/30 bg-white p-5 shadow-md">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div>
+                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                    🔑 MIS ACCESOS EFECTIVOS · RBAC + 2FA TOTP
+                  </span>
+                  <h3 className="mt-1 text-base font-extrabold text-slate-900">
+                    {data.session.name} ({data.session.email})
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Puesto activo: <strong>{data.effectiveAccess?.roleName ?? data.session.role}</strong> — {data.effectiveAccess?.roleDescription}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMyAccessModal(false)}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  ✕ Cerrar Mis accesos
+                </button>
+              </div>
+
+              <div className="mt-4 grid gap-4 md:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                  <p className="font-bold text-slate-800">🏢 Alcance de Bodegas</p>
+                  <p className="mt-1 text-slate-600">
+                    {(data.effectiveAccess?.allowedWarehouseIds?.length ?? 0) === 0
+                      ? "✓ Todas las bodegas autorizadas (Nacional)"
+                      : `Bodegas asignadas: ${data.effectiveAccess?.allowedWarehouseIds.join(", ")}`}
+                  </p>
+                  <p className="mt-3 font-bold text-slate-800">🔒 Campos Sensibles Autorizados</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {(data.effectiveAccess?.sensitiveFields?.length ?? 0) === 0 ? (
+                      <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                        Sin acceso a costos ni PII
+                      </span>
+                    ) : (
+                      (data.effectiveAccess?.sensitiveFields ?? []).map((f) => (
+                        <span
+                          key={f}
+                          className="rounded bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-900"
+                        >
+                          {f}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                  <p className="font-bold text-slate-800">🗂️ Vistas y Acciones Habilitadas</p>
+                  <div className="mt-1.5 max-h-36 space-y-1 overflow-y-auto">
+                    {Object.entries(data.effectiveAccess?.modulePermissions ?? {}).map(
+                      ([mod, acts]) => (
+                        <div key={mod} className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-bold text-slate-800">
+                            {mod}
+                          </span>
+                          <span className="text-[10px] text-slate-600">
+                            {(acts ?? []).join(", ")}
+                          </span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-emerald-700/25 bg-[#ECFDF5]/60 p-3.5 text-xs">
+                  <p className="font-bold text-emerald-950">
+                    🔐 Verificación en 2 Pasos (TOTP RFC 6238)
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-900">
+                    Estado:{" "}
+                    <strong>
+                      {data.session.totpConfirmed
+                        ? "✓ Autenticador TOTP Activo"
+                        : "⚠️ Pendiente de vincular autenticador"}
+                    </strong>
+                  </p>
+                  {!totpSelfSetup && !totpSelfRecoveryCodes && (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            const prep = await adminPrepareOrConfirmTotpEnrollmentAction({
+                              mode: "PREPARE",
+                            });
+                            if (prep.mode === "PREPARE") {
+                              setTotpSelfSetup({
+                                secret: prep.secret,
+                                otpauthUri: prep.otpauthUri,
+                                currentCodePreview: prep.currentCodePreview,
+                              });
+                              setTotpSelfInput(prep.currentCodePreview);
+                            }
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error TOTP");
+                          }
+                        })
+                      }
+                      className="mt-2.5 w-full rounded-lg bg-[#047857] px-3 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+                    >
+                      📲 Configurar / Rotar Autenticador TOTP y Códigos
+                    </button>
+                  )}
+                  {totpSelfSetup && !totpSelfRecoveryCodes && (
+                    <div className="mt-2 space-y-2">
+                      <p className="font-mono text-[11px] font-bold text-slate-900">
+                        Clave Base32: <span className="select-all rounded bg-white px-1.5 py-0.5">{totpSelfSetup.secret}</span>
+                      </p>
+                      <p className="text-[10px] text-slate-600">
+                        Código actual: <strong className="font-mono">{totpSelfSetup.currentCodePreview}</strong>
+                      </p>
+                      <div className="flex gap-1.5">
+                        <input
+                          value={totpSelfInput}
+                          onChange={(e) => setTotpSelfInput(e.target.value)}
+                          maxLength={6}
+                          placeholder="6 dígitos"
+                          className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() =>
+                            startTransition(async () => {
+                              try {
+                                const conf = await adminPrepareOrConfirmTotpEnrollmentAction({
+                                  mode: "CONFIRM",
+                                  proposedSecret: totpSelfSetup.secret,
+                                  providedTotpCode: totpSelfInput,
+                                });
+                                if (conf.mode === "CONFIRM") {
+                                  setTotpSelfRecoveryCodes(conf.recoveryCodesPlainOneTime);
+                                  setTotpSelfSetup(null);
+                                  await refreshSnapshot();
+                                  showToast("ok", "Autenticador TOTP confirmado y 8 códigos de recuperación generados.");
+                                }
+                              } catch (e) {
+                                showToast("err", e instanceof Error ? e.message : "Código inválido");
+                              }
+                            })
+                          }
+                          className="rounded-lg bg-[#047857] px-3 py-1 text-xs font-bold text-white hover:bg-[#065F46]"
+                        >
+                          Confirmar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {totpSelfRecoveryCodes && (
+                    <div className="mt-2 space-y-1.5">
+                      <p className="text-[11px] font-bold text-emerald-950">
+                        Guarda tus 8 códigos de recuperación de un solo uso:
+                      </p>
+                      <div className="grid grid-cols-2 gap-1 rounded bg-white p-2 font-mono text-[10px] font-bold text-slate-900">
+                        {totpSelfRecoveryCodes.map((c) => (
+                          <span key={c} className="select-all">
+                            {c}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Sub-pestañas contextuales deslizables cuando el usuario está dentro de Pedidos, Clientes o Configuración */}
           {activePrimaryGroup === "orders" && (
@@ -5092,6 +5315,60 @@ export function EnterpriseAdminClient({
                                       🙈 Ocultar en Panel (Conservar en BD)
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      startTransition(async () => {
+                                        try {
+                                          await adminUpdateCustomerPrivacySicAction({
+                                            customerId: c.id,
+                                            operation: c.marketingConsent
+                                              ? "OPT_OUT_MARKETING"
+                                              : "OPT_IN_MARKETING",
+                                          });
+                                          await refreshSnapshot();
+                                          showToast(
+                                            "ok",
+                                            c.marketingConsent
+                                              ? `${c.email} excluido de campañas comerciales (conserva acceso a sus pedidos).`
+                                              : `Consentimiento comercial reactivado para ${c.email}.`,
+                                          );
+                                        } catch (e) {
+                                          showToast("err", e instanceof Error ? e.message : "Error");
+                                        }
+                                      })
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                  >
+                                    {c.marketingConsent
+                                      ? "🔕 Excluir de Campañas (Opt-Out)"
+                                      : "🔔 Reactivar Campañas"}
+                                  </button>
+                                  {!c.sicAnonymizedAt && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startTransition(async () => {
+                                          try {
+                                            await adminUpdateCustomerPrivacySicAction({
+                                              customerId: c.id,
+                                              operation: "SIC_SUPPRESSION_ANONYMIZE",
+                                            });
+                                            await refreshSnapshot();
+                                            showToast(
+                                              "ok",
+                                              `Solicitud SIC Ley 1581 procesada: datos personales anonimizados y acta registrada en Auditoría.`,
+                                            );
+                                          } catch (e) {
+                                            showToast("err", e instanceof Error ? e.message : "Error SIC");
+                                          }
+                                        })
+                                      }
+                                      className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100"
+                                    >
+                                      🛡️ Supresión SIC (Ley 1581)
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -5846,10 +6123,303 @@ export function EnterpriseAdminClient({
           )}
 
           {/* ================================================================
-              11. ANALÍTICA FINANCIERA Y OPERATIVA (CLASIFICACIÓN ABC)
+              11. ANALÍTICA FINANCIERA, EMBUDO E-COMMERCE Y MARKETING (BOGOTÁ)
              ================================================================ */}
           {section === "analytics" && (
             <div className="space-y-6">
+              {/* Separación Financiera Estricta: Vendido Confirmado vs. Dinero Cobrado vs. Contraentrega Pendiente */}
+              {data.marketingAnalytics && (
+                <div className="rounded-2xl border border-emerald-800/20 bg-white p-5 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                    <div>
+                      <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                        ZONA HORARIA: AMERICA/BOGOTA (UTC-05:00) · SIN PII
+                      </span>
+                      <h3 className="mt-1 text-base font-extrabold text-slate-900">
+                        Gráficas de Ventas por Día, Embudo de la Tienda, Canales UTM y Clics Externos
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {data.marketingAnalytics.storeFunnel.measurementActiveSince
+                          ? `Medición activa desde: ${new Date(
+                              data.marketingAnalytics.storeFunnel.measurementActiveSince,
+                            ).toLocaleString("es-CO", { timeZone: "America/Bogota" })}`
+                          : "Sin datos en este periodo"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="font-semibold text-slate-600">
+                        Desde:
+                        <input
+                          type="date"
+                          value={analyticsDateFrom}
+                          onChange={(e) => setAnalyticsDateFrom(e.target.value)}
+                          className="ml-1.5 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="font-semibold text-slate-600">
+                        Hasta:
+                        <input
+                          type="date"
+                          value={analyticsDateTo}
+                          onChange={(e) => setAnalyticsDateTo(e.target.value)}
+                          className="ml-1.5 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                        />
+                      </label>
+                      {(analyticsDateFrom || analyticsDateTo) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAnalyticsDateFrom("");
+                            setAnalyticsDateTo("");
+                          }}
+                          className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700"
+                        >
+                          Limpiar fechas
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3 Tarjetas de Separación Contable: Vendido vs Cobrado vs Contraentrega Pendiente */}
+                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+                      <span className="text-[11px] font-bold uppercase text-emerald-900">
+                        1. Ventas Confirmadas (Pedidos)
+                      </span>
+                      <p className="mt-1 text-xl font-black text-emerald-950">
+                        {cop(data.marketingAnalytics.revenueSummary.totalConfirmedSalesCop)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-emerald-800">
+                        Pagos en línea aprobados + COD confirmados para despacho
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4">
+                      <span className="text-[11px] font-bold uppercase text-sky-900">
+                        2. Dinero Realmente Cobrado Hoy
+                      </span>
+                      <p className="mt-1 text-xl font-black text-sky-950">
+                        {cop(data.marketingAnalytics.revenueSummary.totalCollectedMoneyCop)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-sky-800">
+                        Recaudado en pasarela / banco / anticipos flete
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+                      <span className="text-[11px] font-bold uppercase text-amber-900">
+                        3. Contraentrega Pendiente de Recaudo
+                      </span>
+                      <p className="mt-1 text-xl font-black text-amber-950">
+                        {cop(data.marketingAnalytics.revenueSummary.totalPendingCodCollectionCop)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-amber-800">
+                        Saldo pendiente por cobrar al entregar en destino
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Vista 1 & 2: Embudo de la Tienda + Ventas por Día en Hora de Bogotá */}
+                  <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                        📊 Vista 2 · Embudo de Conversión de la Tienda (Sesiones Seudónimas)
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Sesiones medidas: <strong>{data.marketingAnalytics.storeFunnel.measuredSessionsCount}</strong> · Conversión Web General:{" "}
+                        <strong className="text-[#047857]">
+                          {data.marketingAnalytics.storeFunnel.overallWebConversionRatePercent}%
+                        </strong>
+                      </p>
+                      <div className="mt-3 space-y-2.5 text-xs">
+                        {[
+                          {
+                            step: "1. Vista de Ficha de Producto",
+                            count: data.marketingAnalytics.storeFunnel.productViewSessions,
+                            pct: 100,
+                          },
+                          {
+                            step: "2. Adición al Carrito",
+                            count: data.marketingAnalytics.storeFunnel.addToCartSessions,
+                            pct: data.marketingAnalytics.storeFunnel.viewToCartRatePercent,
+                          },
+                          {
+                            step: "3. Inicio de Pago (Checkout)",
+                            count: data.marketingAnalytics.storeFunnel.beginCheckoutSessions,
+                            pct: data.marketingAnalytics.storeFunnel.cartToCheckoutRatePercent,
+                          },
+                          {
+                            step: "4. Pedido Confirmado",
+                            count: data.marketingAnalytics.storeFunnel.confirmedOrderSessions,
+                            pct: data.marketingAnalytics.storeFunnel.checkoutToOrderRatePercent,
+                          },
+                        ].map((st) => (
+                          <div key={st.step} className="rounded-lg border border-slate-200 bg-white p-2.5">
+                            <div className="flex items-center justify-between font-bold text-slate-800">
+                              <span>{st.step}</span>
+                              <span className="font-mono">
+                                {st.count} sesiones ({st.pct}%)
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-[#047857]"
+                                style={{ width: `${Math.min(100, Math.max(4, st.pct))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                        📅 Vista 1 · Ventas por Día (Hora de Bogotá)
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {data.effectiveAccess?.canViewProfitAndMargin
+                          ? "Mostrando pedidos, unidades, ventas, costos y rentabilidad para Super Admin / Admin Pro."
+                          : "Vista con restricción de campo: costos y márgenes ocultos para tu puesto."}
+                      </p>
+                      <div className="mt-3 max-h-56 overflow-x-auto overflow-y-auto">
+                        <table className="w-full text-left text-[11px]">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="pb-1.5">Fecha (Bogotá)</th>
+                              <th className="pb-1.5 text-right">Pedidos</th>
+                              <th className="pb-1.5 text-right">Uds</th>
+                              <th className="pb-1.5 text-right">Confirmado</th>
+                              <th className="pb-1.5 text-right">Cobrado</th>
+                              {data.effectiveAccess?.canViewProfitAndMargin && (
+                                <th className="pb-1.5 text-right">Rentabilidad</th>
+                              )}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200/60">
+                            {data.marketingAnalytics.dailySales
+                              .filter((d) => {
+                                if (analyticsDateFrom && d.dateBogota < analyticsDateFrom)
+                                  return false;
+                                if (analyticsDateTo && d.dateBogota > analyticsDateTo)
+                                  return false;
+                                return true;
+                              })
+                              .map((d) => (
+                                <tr key={d.dateBogota}>
+                                  <td className="py-1.5 font-mono font-bold">{d.dateBogota}</td>
+                                  <td className="py-1.5 text-right font-mono">{d.ordersCount}</td>
+                                  <td className="py-1.5 text-right font-mono">{d.unitsSold}</td>
+                                  <td className="py-1.5 text-right font-mono font-bold">
+                                    {cop(d.confirmedSalesCop)}
+                                  </td>
+                                  <td className="py-1.5 text-right font-mono text-sky-800">
+                                    {cop(d.collectedMoneyCop)}
+                                  </td>
+                                  {data.effectiveAccess?.canViewProfitAndMargin && (
+                                    <td className="py-1.5 text-right font-mono font-bold text-emerald-700">
+                                      {d.grossProfitCop !== null ? cop(d.grossProfitCop) : "—"}
+                                    </td>
+                                  )}
+                                </tr>
+                              ))}
+                            {data.marketingAnalytics.dailySales.length === 0 && (
+                              <tr>
+                                <td colSpan={6} className="py-4 text-center text-slate-500">
+                                  Sin ventas confirmadas en el rango seleccionado.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Vista 3 & 4: Canales y Campañas UTM + Clics en WhatsApp y Mercado Libre */}
+                  <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                        📣 Vista 3 · Canales y Campañas (Atribución UTM + &quot;Sin atribución&quot;)
+                      </h4>
+                      <div className="mt-3 overflow-x-auto">
+                        <table className="w-full text-left text-[11px]">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="pb-1.5">Fuente / Canal</th>
+                              <th className="pb-1.5">Campaña</th>
+                              <th className="pb-1.5 text-right">Visitas</th>
+                              <th className="pb-1.5 text-right">Pedidos</th>
+                              <th className="pb-1.5 text-right">Ventas Confirmadas</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200/60">
+                            {data.marketingAnalytics.channelsAndCampaigns.map((ch) => (
+                              <tr key={ch.channelKey}>
+                                <td className="py-1.5 font-bold text-slate-900">{ch.source}</td>
+                                <td className="py-1.5 text-slate-600">{ch.campaign}</td>
+                                <td className="py-1.5 text-right font-mono">{ch.visitsCount}</td>
+                                <td className="py-1.5 text-right font-mono font-bold">
+                                  {ch.ordersCount}
+                                </td>
+                                <td className="py-1.5 text-right font-mono font-bold text-emerald-800">
+                                  {cop(ch.confirmedSalesCop)}
+                                </td>
+                              </tr>
+                            ))}
+                            {data.marketingAnalytics.channelsAndCampaigns.length === 0 && (
+                              <tr>
+                                <td colSpan={5} className="py-4 text-center text-slate-500">
+                                  Sin tráfico ni pedidos atribuidos aún.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                        💬 Vista 4 · Clics en WhatsApp y Mercado Libre vs. Pedidos Vinculados
+                      </h4>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Un clic externo por sí solo registra <strong>0 ventas</strong>. Las ventas externas solo se atribuyen cuando existe un pedido real confirmado vinculado.
+                      </p>
+                      <div className="mt-3 overflow-x-auto">
+                        <table className="w-full text-left text-[11px]">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="pb-1.5">Producto</th>
+                              <th className="pb-1.5 text-right">Clics WA</th>
+                              <th className="pb-1.5 text-right">Ventas WA</th>
+                              <th className="pb-1.5 text-right">Clics ML</th>
+                              <th className="pb-1.5 text-right">Ventas ML</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200/60">
+                            {data.marketingAnalytics.whatsappAndMercadoLibre.map((ext) => (
+                              <tr key={ext.productHandle}>
+                                <td className="py-1.5 font-semibold text-slate-900">
+                                  {ext.productTitle}
+                                </td>
+                                <td className="py-1.5 text-right font-mono">{ext.whatsappClicks}</td>
+                                <td className="py-1.5 text-right font-mono font-bold text-emerald-800">
+                                  {ext.whatsappConfirmedOrders} ({cop(ext.whatsappSalesCop)})
+                                </td>
+                                <td className="py-1.5 text-right font-mono">
+                                  {ext.mercadoLibreClicks}
+                                </td>
+                                <td className="py-1.5 text-right font-mono font-bold text-amber-800">
+                                  {ext.mercadoLibreConfirmedOrders} ({cop(ext.mercadoLibreSalesCop)})
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl border border-slate-200 bg-white p-5">
                   <span className="text-xs text-slate-500">Ventas Brutas</span>
@@ -6364,7 +6934,52 @@ export function EnterpriseAdminClient({
                 </div>
               </div>
 
-              {/* Simulador de Roles RBAC en Tiempo Real (Solo para sesión base SUPER_ADMIN) */}
+              {/* Jerarquía Oficial de Propiedad y Administradores Designados */}
+              <div className="rounded-2xl border border-emerald-800/20 bg-white p-6 shadow-xs">
+                <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                  👑 JERARQUÍA EJECUTIVA DESIGNADA · OWNER ÚNICO & ADMIN PRO
+                </span>
+                <h3 className="mt-1.5 text-sm font-extrabold text-slate-900">
+                  Propiedad, Super Admin y Administradores Pro con Acceso Completo al Negocio
+                </h3>
+                <div className="mt-3 grid gap-3 md:grid-cols-3">
+                  <div className="rounded-xl border border-emerald-700/30 bg-[#ECFDF5]/60 p-3.5 text-xs">
+                    <span className="rounded bg-[#047857] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                      SUPER ADMIN · OWNER ÚNICO
+                    </span>
+                    <p className="mt-1.5 font-extrabold text-slate-900">
+                      Santi · munarsantiago1@gmail.com
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      Titular único y protegido en el servidor (<code className="font-mono">usr-super-admin</code>). Nadie puede revocarlo, suspenderlo, degradarlo ni crear otro OWNER.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                    <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                      ADMIN PRO · ADMIN_PRO
+                    </span>
+                    <p className="mt-1.5 font-extrabold text-slate-900">
+                      Cristian · cristian@gmail.com
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      Acceso completo a todas las bodegas, ganancias brutas/netas, costos por SKU, márgenes, pasarelas, reembolsos y gestión de equipo/roles.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                    <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                      ADMIN PRO · ADMIN_PRO
+                    </span>
+                    <p className="mt-1.5 font-extrabold text-slate-900">
+                      Jennifer · jennifer@gmail.com
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      La misma autoridad ejecutiva y financiera que Cristian, con cuenta propia, autenticador TOTP individual y auditoría independiente.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Simulador de Roles RBAC en Tiempo Real (Solo para sesión base OWNER) */}
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -6372,18 +6987,20 @@ export function EnterpriseAdminClient({
                       Simulador de Control de Acceso Basado en Roles (RBAC)
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Rol activo en sesión: <strong className="font-mono text-[#047857]">{data.session.role}</strong> ({data.session.email}). Si iniciaste sesión como <strong>SUPER_ADMIN</strong>, puedes simular cualquier rol operativo para verificar sus restricciones de permisos.
+                      Rol activo en sesión: <strong className="font-mono text-[#047857]">{data.session.role}</strong> ({data.session.email}). Si iniciaste sesión como <strong>OWNER (Santi)</strong>, puedes simular cualquier rol operativo para verificar sus restricciones de permisos.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {(
                       [
-                        "SUPER_ADMIN",
+                        "OWNER",
+                        "ADMIN_PRO",
                         "ADMIN",
                         "SALES_MANAGER",
                         "INVENTORY_MANAGER",
                         "WAREHOUSE_OPERATOR",
                         "SUPPORT",
+                        "MARKETING",
                         "VIEWER",
                       ] as UserRole[]
                     ).map((r) => (
@@ -6423,7 +7040,7 @@ export function EnterpriseAdminClient({
                       Gestión de Cuentas de Personal Autorizado, Roles (RBAC) y Activación
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Solo el <strong>SUPER_ADMIN</strong> puede crear cuentas de personal, asignar permisos por rol o activar/desactivar el acceso administrativo en el servidor.
+                      Tanto <strong>Santi (Super Admin · OWNER)</strong> como <strong>Cristian y Jennifer (Admin Pro · ADMIN_PRO)</strong> pueden crear cuentas de personal, asignar puestos personalizados y activar/desactivar accesos. La cuenta de Santi está protegida en el servidor.
                     </p>
                   </div>
                   <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-xs font-bold text-[#047857]">
@@ -6435,7 +7052,7 @@ export function EnterpriseAdminClient({
                   <p className="text-xs font-bold text-slate-800">
                     + Crear o Actualizar Cuenta de Personal Autorizado
                   </p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600">
                         Nombre Completo *
@@ -6461,19 +7078,40 @@ export function EnterpriseAdminClient({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600">
-                        Rol Asignado (RBAC) *
+                        Rol Base (RBAC) *
                       </label>
                       <select
                         value={staffRole}
                         onChange={(e) => setStaffRole(e.target.value as UserRole)}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                       >
-                        <option value="ADMIN">ADMIN (Administrador General)</option>
+                        <option value="ADMIN_PRO">ADMIN_PRO (Admin Pro · Acceso Total)</option>
+                        <option value="ADMIN">ADMIN (Administrador Operativo)</option>
                         <option value="SALES_MANAGER">SALES_MANAGER (Ventas y Pedidos)</option>
                         <option value="INVENTORY_MANAGER">INVENTORY_MANAGER (Inventario y Compras)</option>
                         <option value="WAREHOUSE_OPERATOR">WAREHOUSE_OPERATOR (Bodega y Despachos)</option>
                         <option value="SUPPORT">SUPPORT (Soporte y RMA)</option>
+                        <option value="MARKETING">MARKETING (Campañas y Conversión)</option>
                         <option value="VIEWER">VIEWER (Solo Lectura / Auditor)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Puesto Personalizado
+                      </label>
+                      <select
+                        value={staffCustomRoleId}
+                        onChange={(e) => setStaffCustomRoleId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <option value="">Usar permisos del Rol Base</option>
+                        {(data.customRoles ?? [])
+                          .filter((cr) => !cr.archived)
+                          .map((cr) => (
+                            <option key={cr.id} value={cr.id}>
+                              {cr.name}
+                            </option>
+                          ))}
                       </select>
                     </div>
                     <div>
@@ -6517,6 +7155,7 @@ export function EnterpriseAdminClient({
                               name: staffName,
                               email: staffEmail,
                               role: staffRole,
+                              customRoleId: staffCustomRoleId || null,
                               assignedWarehouseId: staffWarehouseId || null,
                               password: staffPassword || undefined,
                               active: true,
@@ -6525,6 +7164,7 @@ export function EnterpriseAdminClient({
                             setStaffName("");
                             setStaffEmail("");
                             setStaffPassword("");
+                            setStaffCustomRoleId("");
                             showToast("ok", "Cuenta de personal guardada y auditada.");
                           } catch (e) {
                             showToast("err", e instanceof Error ? e.message : "Error");
@@ -6559,6 +7199,11 @@ export function EnterpriseAdminClient({
                             <span className="rounded bg-[#ECFDF5] px-2 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
                               {stf.role}
                             </span>
+                            {stf.customRoleId && (
+                              <span className="ml-1.5 rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                {stf.customRoleId}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 text-slate-500">
                             {stf.assignedWarehouseId ?? "Global"}
@@ -6631,6 +7276,374 @@ export function EnterpriseAdminClient({
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </div>
+
+              {/* Editor Dinámico de Roles, Permisos, Campos Sensibles y Bodegas (Super Admin OWNER & Admin Pro) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                      🧩 EDITOR DE ROLES, PERMISOS, CAMPOS SENSIBLES Y VISTAS
+                    </span>
+                    <h3 className="mt-1 text-sm font-bold text-slate-900">
+                      Crear, Duplicar, Editar y Archivar Puestos Personalizados sin Tocar Código
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Cada rol nuevo empieza con <strong>0 permisos</strong>. Configura pestañas, acciones (ver, crear, editar, aprobar, anular, exportar), campos sensibles (costo por SKU, ganancias, gastos, PII) y alcance por bodega.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCustomRoleId(null);
+                      setCustomRoleName("");
+                      setCustomRoleDesc("");
+                      setCustomRoleBase("VIEWER");
+                      setCustomRoleModules({});
+                      setCustomRoleFields([]);
+                      setCustomRoleWarehouses([]);
+                    }}
+                    className="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    + Nuevo Rol en Blanco (0 Permisos)
+                  </button>
+                </div>
+
+                {/* Lista de Roles Personalizados Existentes */}
+                <div className="mt-4 grid gap-3 md:grid-cols-3">
+                  {(data.customRoles ?? [])
+                    .filter((cr) => !cr.archived)
+                    .map((cr) => {
+                      const assignedUsers = (data.staffAccounts ?? []).filter(
+                        (s) => s.customRoleId === cr.id,
+                      );
+                      return (
+                        <div
+                          key={cr.id}
+                          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[10px] font-bold text-[#047857]">
+                                {cr.id}
+                              </span>
+                              <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                {assignedUsers.length} usuarios
+                              </span>
+                            </div>
+                            <h4 className="mt-1 font-extrabold text-slate-900">{cr.name}</h4>
+                            <p className="mt-1 text-[11px] text-slate-600">{cr.description}</p>
+                            <p className="mt-2 text-[10px] font-semibold text-slate-500">
+                              Bodegas:{" "}
+                              {cr.allowedWarehouseIds.length === 0
+                                ? "Todas"
+                                : cr.allowedWarehouseIds.join(", ")}
+                            </p>
+                            <p className="mt-0.5 text-[10px] font-semibold text-slate-500">
+                              Campos sensibles:{" "}
+                              {cr.sensitiveFields.length === 0
+                                ? "Ninguno (Costos ocultos)"
+                                : cr.sensitiveFields.join(", ")}
+                            </p>
+                          </div>
+                          <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-200/80 pt-2.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCustomRoleId(cr.id);
+                                setCustomRoleName(cr.name);
+                                setCustomRoleDesc(cr.description);
+                                setCustomRoleBase(cr.baseRole);
+                                setCustomRoleModules(cr.modulePermissions ?? {});
+                                setCustomRoleFields(cr.sensitiveFields ?? []);
+                                setCustomRoleWarehouses(cr.allowedWarehouseIds ?? []);
+                              }}
+                              className="rounded-lg bg-[#047857] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#065F46]"
+                            >
+                              ✎ Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCustomRoleId(null);
+                                setCustomRoleName(`${cr.name} (Copia)`);
+                                setCustomRoleDesc(cr.description);
+                                setCustomRoleBase(cr.baseRole);
+                                setCustomRoleModules(cr.modulePermissions ?? {});
+                                setCustomRoleFields(cr.sensitiveFields ?? []);
+                                setCustomRoleWarehouses(cr.allowedWarehouseIds ?? []);
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              ⧉ Duplicar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                startTransition(async () => {
+                                  try {
+                                    await adminArchiveCustomRoleAction({
+                                      roleId: cr.id,
+                                      reassignToBaseRole: "VIEWER",
+                                    });
+                                    await refreshSnapshot();
+                                    showToast(
+                                      "ok",
+                                      `Rol "${cr.name}" archivado y personal reasignado.`,
+                                    );
+                                  } catch (e) {
+                                    showToast("err", e instanceof Error ? e.message : "Error");
+                                  }
+                                })
+                              }
+                              className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              🗄️ Archivar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {/* Formulario Constructor de Rol Personalizado */}
+                <div className="mt-5 rounded-xl border border-emerald-700/25 bg-[#ECFDF5]/40 p-4 text-xs">
+                  <p className="font-extrabold text-slate-900">
+                    {editingCustomRoleId
+                      ? `✎ Editando Puesto: ${customRoleName} (${editingCustomRoleId})`
+                      : "➕ Crear Nuevo Puesto Personalizado (Inicia con 0 permisos)"}
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Nombre del Puesto *
+                      </label>
+                      <input
+                        value={customRoleName}
+                        onChange={(e) => setCustomRoleName(e.target.value)}
+                        placeholder="Ej. Bodega Bogotá · Operador"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Descripción y Alcance *
+                      </label>
+                      <input
+                        value={customRoleDesc}
+                        onChange={(e) => setCustomRoleDesc(e.target.value)}
+                        placeholder="Ej. Recibe y despacha solo en Bogotá"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Rol Base Técnico
+                      </label>
+                      <select
+                        value={customRoleBase}
+                        onChange={(e) => setCustomRoleBase(e.target.value as UserRole)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <option value="WAREHOUSE_OPERATOR">WAREHOUSE_OPERATOR</option>
+                        <option value="INVENTORY_MANAGER">INVENTORY_MANAGER</option>
+                        <option value="SALES_MANAGER">SALES_MANAGER</option>
+                        <option value="MARKETING">MARKETING</option>
+                        <option value="SUPPORT">SUPPORT</option>
+                        <option value="VIEWER">VIEWER</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Selección de Campos Sensibles y Bodegas */}
+                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div className="rounded-lg border border-slate-200 bg-white p-3">
+                      <p className="text-[11px] font-bold text-slate-800">
+                        🔒 Campos Sensibles Autorizados (Desmarca para ocultar costos y ganancias)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(
+                          [
+                            { id: "field:sku_cost", label: "Costo por SKU" },
+                            { id: "field:profit_and_margin", label: "Ganancias y Márgenes" },
+                            { id: "field:marketing_spend", label: "Gasto de Campañas" },
+                            { id: "field:customer_pii", label: "Datos Personales Clientes" },
+                          ] as Array<{ id: SensitiveFieldPermission; label: string }>
+                        ).map((fld) => {
+                          const checked = customRoleFields.includes(fld.id);
+                          return (
+                            <label
+                              key={fld.id}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setCustomRoleFields((prev) => [...prev, fld.id]);
+                                  } else {
+                                    setCustomRoleFields((prev) =>
+                                      prev.filter((item) => item !== fld.id),
+                                    );
+                                  }
+                                }}
+                              />
+                              <span>{fld.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-white p-3">
+                      <p className="text-[11px] font-bold text-slate-800">
+                        🏢 Alcance por Bodega (Vacío = Todas las bodegas)
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {data.warehouses.map((wh) => {
+                          const checked = customRoleWarehouses.includes(wh.id);
+                          return (
+                            <label
+                              key={wh.id}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setCustomRoleWarehouses((prev) => [...prev, wh.id]);
+                                  } else {
+                                    setCustomRoleWarehouses((prev) =>
+                                      prev.filter((item) => item !== wh.id),
+                                    );
+                                  }
+                                }}
+                              />
+                              <span>
+                                {wh.code} ({wh.city})
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Matriz de Módulos y Acciones */}
+                  <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                    <p className="text-[11px] font-bold text-slate-800">
+                      🗂️ Permisos por Pestaña / Subpestaña y Acción (Ver, Crear, Editar, Aprobar, Anular, Exportar)
+                    </p>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      {(
+                        [
+                          "dashboard",
+                          "products",
+                          "inventory",
+                          "orders",
+                          "shipping",
+                          "returns",
+                          "customers",
+                          "reviews",
+                          "abandoned_carts",
+                          "analytics",
+                          "discounts",
+                          "warehouses",
+                          "purchasing",
+                          "payments",
+                          "settings",
+                          "audit",
+                        ] as AdminModuleId[]
+                      ).map((modId) => {
+                        const activeActs = customRoleModules[modId] ?? [];
+                        return (
+                          <div
+                            key={modId}
+                            className="rounded-lg border border-slate-200 bg-slate-50/70 p-2"
+                          >
+                            <p className="font-mono text-[11px] font-extrabold text-slate-900">
+                              {modId}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {(
+                                ["view", "create", "edit", "approve", "void", "export"] as RoleActionPermission[]
+                              ).map((act) => {
+                                const hasAct = activeActs.includes(act);
+                                return (
+                                  <button
+                                    key={act}
+                                    type="button"
+                                    onClick={() => {
+                                      setCustomRoleModules((prev) => {
+                                        const curr = prev[modId] ?? [];
+                                        const next = curr.includes(act)
+                                          ? curr.filter((a) => a !== act)
+                                          : [...curr, act];
+                                        return { ...prev, [modId]: next };
+                                      });
+                                    }}
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                      hasAct
+                                        ? "bg-[#047857] text-white"
+                                        : "border border-slate-300 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    {act}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Vista Previa de Impacto antes de Guardar */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-700/20 bg-white p-3">
+                    <div className="text-[11px] text-slate-700">
+                      <strong>Vista previa efectiva:</strong>{" "}
+                      {Object.values(customRoleModules).filter((a) => (a?.length ?? 0) > 0).length}{" "}
+                      módulos con acceso · Campos sensibles:{" "}
+                      <strong>{customRoleFields.join(", ") || "Ninguno"}</strong> · Bodegas:{" "}
+                      <strong>{customRoleWarehouses.join(", ") || "Todas"}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            await adminUpsertCustomRoleAction({
+                              id: editingCustomRoleId ?? undefined,
+                              name: customRoleName,
+                              description: customRoleDesc,
+                              baseRole: customRoleBase,
+                              modulePermissions: customRoleModules,
+                              sensitiveFields: customRoleFields,
+                              allowedWarehouseIds: customRoleWarehouses,
+                            });
+                            await refreshSnapshot();
+                            setEditingCustomRoleId(null);
+                            setCustomRoleName("");
+                            setCustomRoleDesc("");
+                            setCustomRoleModules({});
+                            setCustomRoleFields([]);
+                            setCustomRoleWarehouses([]);
+                            showToast("ok", "Puesto personalizado guardado y aplicado.");
+                          } catch (e) {
+                            showToast("err", e instanceof Error ? e.message : "Error guardando rol");
+                          }
+                        })
+                      }
+                      className="rounded-xl bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+                    >
+                      ✓ Guardar Puesto Personalizado
+                    </button>
+                  </div>
                 </div>
               </div>
 

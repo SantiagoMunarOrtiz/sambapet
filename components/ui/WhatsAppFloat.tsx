@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { trackStorefrontTelemetryAction } from "@/app/actions/commerce";
 import { WhatsAppIcon } from "@/components/ui/Icons";
 import { site } from "@/lib/utils/site";
 import { cn } from "@/lib/utils";
@@ -52,6 +53,26 @@ export function WhatsAppFloat() {
         href={site.whatsappUrl}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={() => {
+          try {
+            if (typeof window === "undefined") return;
+            let sid = window.sessionStorage.getItem("videcol_pseudo_session");
+            if (!sid) {
+              sid = `s-${Math.random().toString(36).slice(2, 11)}-${Date.now()}`;
+              window.sessionStorage.setItem("videcol_pseudo_session", sid);
+            }
+            const handleMatch = pathname?.startsWith("/products/")
+              ? pathname.replace("/products/", "").split("/")[0]
+              : "quavite-chrome-pro";
+            void trackStorefrontTelemetryAction({
+              sessionHash: sid,
+              eventType: "WHATSAPP_CLICK",
+              productHandle: handleMatch || "quavite-chrome-pro",
+            });
+          } catch {
+            // Non-blocking
+          }
+        }}
         aria-label="Escribir por WhatsApp a VIDECOL"
         className="group relative flex items-center rounded-full border border-white/25 bg-[#25D366] p-3.5 text-white shadow-[0_10px_28px_rgb(37_211_102/0.38)] transition-all duration-300 hover:scale-[1.05] hover:bg-[#1ebe5d] hover:shadow-[0_14px_36px_rgb(37_211_102/0.5)] active:scale-95"
       >
