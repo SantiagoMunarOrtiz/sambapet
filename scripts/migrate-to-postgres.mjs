@@ -62,6 +62,18 @@ async function main() {
       }
     }
 
+    const eco3 = db.products.find((p) => p.id === "prod-eco-003");
+    if (eco3) {
+      for (const v of eco3.variants) {
+        if (v.id === "var-eco-003-p50" || v.sku === "ECO-003-P50") {
+          v.sellingPrice = 500;
+          v.compareAtPrice = 1500;
+          v.purchaseCost = 200;
+          v.profitMarginPercent = 60;
+        }
+      }
+    }
+
     const filLevels = [
       ["wh-bog-01", 100],
       ["wh-med-01", 30],

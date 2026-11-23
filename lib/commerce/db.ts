@@ -379,6 +379,18 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
           }
         }
       }
+      if (existingProd.id === "prod-eco-003") {
+        for (const v of existingProd.variants) {
+          if (v.id === "var-eco-003-p50" || v.sku === "ECO-003-P50") {
+            if (v.sellingPrice === 22500) {
+              v.sellingPrice = 500;
+              v.compareAtPrice = 1500;
+              v.purchaseCost = 200;
+              v.profitMarginPercent = 60;
+            }
+          }
+        }
+      }
       // Ensure every variant has a professional compareAtPrice ("Antes") offer if not already set
       for (const v of existingProd.variants) {
         const seedVar = seedProd.variants.find((sv) => sv.id === v.id || sv.sku === v.sku);
