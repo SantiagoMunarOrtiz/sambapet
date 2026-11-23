@@ -15,7 +15,12 @@ export const metadata: Metadata = {
 async function AdminShippingContent() {
   await connection();
   const portal = await getAdminPortalStateAction();
-  if (!portal.hostAllowed || !portal.authenticated || !portal.snapshot) {
+  if (
+    !portal.hostAllowed ||
+    !portal.authenticated ||
+    !portal.snapshot ||
+    !portal.snapshot.session.totpConfirmed
+  ) {
     return (
       <AdminLoginGate
         hostAllowed={portal.hostAllowed}
