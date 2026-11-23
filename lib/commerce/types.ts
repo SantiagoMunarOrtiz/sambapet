@@ -106,6 +106,8 @@ export interface StaffAccount {
   recoveryCodeHashes?: string[];
   lastUsedTotpStep?: number;
   sessionVersion?: number;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
   createdAt: string;
   updatedAt: string;
 }

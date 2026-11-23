@@ -7,9 +7,12 @@ import {
   assertWarehouseScope,
   CANONICAL_OWNER_EMAIL,
   CANONICAL_OWNER_ID,
+  decryptTotpSecretAtRest,
+  encryptTotpSecretAtRest,
   generateMfaRecoveryCodes,
   generateMfaTotpSecret,
   generateTotpCode,
+  hashPasswordScrypt,
   hasPermission,
   isAdminProRole,
   isExecutiveAdminRole,
@@ -19,6 +22,7 @@ import {
   signTrackingToken,
   verifyGuestReviewInvitationToken,
   verifyTotpCode,
+  verifyTotpCodeWithReplayProtection,
   verifyTrackingToken,
   type AdminSession,
 } from "./auth";
@@ -6569,13 +6573,15 @@ export async function upsertStaffAccount(input: {
           ? input.assignedWarehouseId
           : existing.assignedWarehouseId;
       if (input.password && input.password.trim().length >= 6) {
-        existing.password = input.password.trim();
+        existing.password = hashPasswordScrypt(input.password.trim());
       }
       if (input.securityPin && input.securityPin.trim().length >= 4) {
         existing.securityPin = input.securityPin.trim();
       }
       if (input.totpSecret !== undefined) {
-        existing.totpSecret = input.totpSecret.trim() || undefined;
+        existing.totpSecret = input.totpSecret.trim()
+          ? encryptTotpSecretAtRest(input.totpSecret.trim())
+          : undefined;
         if (existing.totpSecret) {
           existing.totpConfirmed = input.totpConfirmed ?? true;
         }
@@ -6610,14 +6616,14 @@ export async function upsertStaffAccount(input: {
       active: input.active ?? true,
       sessionVersion: 1,
       ...(input.password && input.password.trim().length >= 6
-        ? { password: input.password.trim() }
+        ? { password: hashPasswordScrypt(input.password.trim()) }
         : {}),
       ...(input.securityPin && input.securityPin.trim().length >= 4
         ? { securityPin: input.securityPin.trim() }
         : {}),
       ...(input.totpSecret && input.totpSecret.trim().length >= 8
         ? {
-            totpSecret: input.totpSecret.trim(),
+            totpSecret: encryptTotpSecretAtRest(input.totpSecret.trim()),
             totpConfirmed: input.totpConfirmed ?? true,
           }
         : { totpConfirmed: false }),
@@ -6765,7 +6771,8 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
     }
 
     if (input.mode === "PREPARE") {
-      const secret = target.totpSecret?.trim() || generateMfaTotpSecret(20);
+      const secret =
+        decryptTotpSecretAtRest(target.totpSecret) || generateMfaTotpSecret(20);
       const otpauthUri = `otpauth://totp/VIDECOL:${encodeURIComponent(
         target.email,
       )}?secret=${secret}&issuer=VIDECOL&algorithm=SHA1&digits=6&period=30`;
@@ -6781,28 +6788,30 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
       };
     }
 
-    const secretToVerify = (
-      input.proposedSecret ||
-      target.totpSecret ||
-      ""
-    ).trim();
+    const secretToVerify = decryptTotpSecretAtRest(
+      input.proposedSecret || target.totpSecret || "",
+    );
     if (!secretToVerify) {
       throw new Error("Genera primero la clave secreta TOTP antes de confirmar.");
     }
-    const codeOk = verifyTotpCode(
+    const totpCheck = verifyTotpCodeWithReplayProtection(
       secretToVerify,
       input.providedTotpCode ?? "",
+      target.lastUsedTotpStep,
       Date.now(),
     );
-    if (!codeOk) {
+    if (!totpCheck.valid) {
       throw new Error(
-        "El código TOTP de 6 dígitos no coincide o expiró. Verifica la hora de tu aplicación autenticadora.",
+        totpCheck.replayed
+          ? "Este código temporal de 6 dígitos ya fue utilizado. Espera los siguientes 30 segundos en Microsoft Authenticator."
+          : "El código TOTP de 6 dígitos no coincide o expiró. Verifica la hora de tu aplicación autenticadora.",
       );
     }
 
     const { plainCodes, hashedCodes } = generateMfaRecoveryCodes(8);
-    target.totpSecret = secretToVerify;
+    target.totpSecret = encryptTotpSecretAtRest(secretToVerify);
     target.totpConfirmed = true;
+    target.lastUsedTotpStep = totpCheck.matchedStep;
     target.recoveryCodeHashes = hashedCodes;
     target.securityPin = undefined; // Retire any static PIN once TOTP is confirmed
     target.sessionVersion = (target.sessionVersion ?? 1) + 1;

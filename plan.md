@@ -1,280 +1,145 @@
-# 🛡️ PLAN MAESTRO DE AUDITORÍA, SEGURIDAD, JERARQUÍA `OWNER` / `ADMIN_PRO`, TOTP, ROLES DINÁMICOS, ANALÍTICA Y HABILITACIÓN — VIDECOL (`plan.md`)
+# 🛡️ AUDITORÍA SENIOR DE CIBERSEGURIDAD Y PLAN DE BLINDAJE ZERO-TRUST AL 100% — VIDECOL (`plan.md`)
 
-**Fecha de Revisión:** 23 de noviembre de 2026  
-**Rama de Trabajo Objetivo:** `feat/videcol-release-readiness-2026` (conservando producción sin cambios no autorizados hasta aprobar cada compuerta en pruebas)  
-**Commit Base de Referencia Histórica (Informes 21-Nov):** `7cfc9238`  
-**Commit Actual Auditado (`HEAD` / Desplegado en Vercel):** `9a7d222` (`feat(catalog): enforce permanent #1 display priority for Purificador de Grifo VIDECOL across storefront and admin`, precedido por `6a9ce12` y `869f137`)  
-**Base de Datos Durable Conectada:** Neon PostgreSQL 18.7 (`Filtros-Agua` / `neondb.public`, 25 tablas relacionales normalizadas + bloqueo transaccional `SELECT ... FOR UPDATE`)
-
----
-
-## 🧭 1. AUDITORÍA DE LA VERSIÓN ACTUAL (`HEAD: 9a7d222` vs. `7cfc9238`, `planaccion.md` y las 24/26 Pruebas)
-
-### 1.1 Estado General y Contraste con los Informes del 21 de Noviembre
-Entre el commit `7cfc9238` (auditado el 21 de noviembre) y el commit actual `9a7d222`, se implementaron la migración a **Neon PostgreSQL 18.7** ([`lib/commerce/postgres.ts`](lib/commerce/postgres.ts:1)), la suite de remediación de segunda pasada ([`tests/enterprise-commerce.test.mts`](tests/enterprise-commerce.test.mts:3157)), el rediseño móvil del Admin ([`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1)), el CRM con teléfono `+57 Colombia` y soft-delete de clientes ([`lib/commerce/engine.ts`](lib/commerce/engine.ts:5223)) y el Centro de Auditoría 100% ([`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:6721)).
-
-Sin embargo, al contrastar el código real en `9a7d222` contra los requisitos de habilitación del **23 de noviembre de 2026**, se identifican **10 hallazgos críticos y operativos** que deben cerrarse en una rama de desarrollo antes de habilitar la apertura general de `/admin` y los cobros reales.
-
-### 1.2 Tabla de Hallazgos de la Auditoría de Código (`HEAD: 9a7d222`)
-
-| ID | Hallazgo en la Versión Actual (`9a7d222`) | Impacto Operativo y de Seguridad | Evidencia Exacta en Código / Pruebas | Corrección Propuesta en este Plan | Criterio de Aceptación Verificable |
-| :- | :--- | :--- | :--- | :--- | :--- |
-| **H-01** | **PIN fijo compartido (`202600`), contraseña predeterminada (`QuaviteAdmin2026!`) y secreto derivado en `auth.ts`** | Contraseña + PIN fijo constituyen el mismo factor de conocimiento (OWASP MFA). Además, en el commit `869f137` se habilitaron `DEFAULT_DEV_PASS` y `DEFAULT_DEV_PIN` en producción para destrabar el acceso móvil, y `getAdminSessionSecret()` deriva la llave desde `DATABASE_URL` si falta `ADMIN_SESSION_SECRET`. | [`lib/commerce/auth.ts`](lib/commerce/auth.ts:38) (`getAdminSessionSecret`), [`lib/commerce/auth.ts`](lib/commerce/auth.ts:80) (`DEFAULT_DEV_PIN = "202600"`), [`lib/commerce/auth.ts`](lib/commerce/auth.ts:446) (`verifyAdminLoginCredentials`). | 1. Retirar todo PIN fijo o compartido y todo fallback de credenciales por defecto.<br>2. Exigir `ADMIN_SESSION_SECRET` explícito y único.<br>3. Exigir contraseña personal + **TOTP RFC 6238** individual para todas las cuentas (Santi, Cristian, Jennifer y staff), con enrolamiento forzado en el primer inicio de sesión y 8 códigos de recuperación de un solo uso hasheados con `scrypt`. | Ninguna cuenta entra con `202600` ni con contraseñas por defecto. En el primer login solo se permite enrolar y confirmar el autenticador TOTP antes de abrir `/admin`. |
-| **H-02** | **Ausencia del rol `ADMIN_PRO` para Cristian y Jennifer y acoplamiento de identidad de `OWNER`** | Hoy existen `OWNER`/`SUPER_ADMIN` y `ADMIN`, pero `ADMIN` no tiene acceso a costos sensibles, configuración de llaves Wompi, gestión de equipo ni auditoría completa, mientras que `CANONICAL_OWNER_ID` apunta a `"usr-super-admin"` con correo `admin@quavite.co` en vez de la identidad verificada de **Santi (`munarsantiago1@gmail.com`)**. | [`lib/commerce/types.ts`](lib/commerce/types.ts:8) (`UserRole`), [`lib/commerce/auth.ts`](lib/commerce/auth.ts:84) (`CANONICAL_OWNER_ID`), [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6461) (`upsertStaffAccount`), [`app/actions/commerce.ts`](app/actions/commerce.ts:207). | 1. Vincular el único `OWNER` a **Santi (`munarsantiago1@gmail.com`, ID estable `usr-owner-santi`)**.<br>2. Crear el rol **`ADMIN_PRO`** asignado a **Cristian (`cristian@gmail.com`)** y **Jennifer (`jennifer@gmail.com`)** con acceso 100% a todas las bodegas, finanzas, ganancias brutas/netas, costos por SKU, márgenes, pasarelas, cobros, reembolsos y gestión de equipo/roles.<br>3. Blindar en servidor que nadie (ni `ADMIN_PRO`, ni cambios masivos, ni roles personalizados) pueda tocar la cuenta de Santi ni crear otro `OWNER`. | Pruebas automatizadas confirman que Cristian y Jennifer ven ganancias, configuran pasarela de prueba y crean roles, pero reciben `403 / Error` al intentar editar, degradar, suspender o revocar a Santi. |
-| **H-03** | **Permisos RBAC estáticos en código sin Editor Dinámico de Roles ni control por campo sensible** | Los roles están fijos en `ROLE_PERMISSIONS`. No se pueden crear roles desde cero en la UI (como `"Bodega Bogotá"` o `"Marketing"` sin acceso a costos), ni ocultar columnas derivadas (ej. `ganancia = precio - costo`) cuando se restringe el campo `cost_per_sku`. | [`lib/commerce/auth.ts`](lib/commerce/auth.ts:533) (`ROLE_PERMISSIONS`), [`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:95) (`CLIENT_ROLE_PERMISSIONS`). | Construir el **Editor de Roles, Permisos, Campos y Vistas** en `Configuración → Equipo, roles y permisos`: creación desde 0 permisos, duplicación, matriz por pestaña/subpestaña, acciones (`ver`, `crear`, `editar`, `aprobar`, `anular`, `exportar`), campos sensibles (`cost_per_sku`, `margins`, `gross_net_profit`, `customer_pii`), alcance por bodega, vista previa de usuarios afectados, reasignación al archivar y vista `"Mis accesos"`. | Un rol `"Marketing"` ve campañas y conversiones pero recibe `null / [REDACTED]` en costos y márgenes tanto en UI como en API y CSV. `"Bodega Bogotá"` solo opera y exporta pedidos/guías de `wh-bog-01`. |
-| **H-04** | **Revocación de sesiones y límites de intentos apoyados parcialmente en memoria / `/tmp` local** | En Vercel Serverless cada instancia tiene su propio `/tmp` efímero. Si Santi revoca una sesión o cambia un rol en la Instancia A, la Instancia B debe enterarse en la siguiente petición desde PostgreSQL. | [`lib/commerce/auth.ts`](lib/commerce/auth.ts:104) (`revokedSessionIds`), [`lib/commerce/auth.ts`](lib/commerce/auth.ts:170) (`getSharedRateLimitFilePath`). | Persistir `revokedSessionJtis`, `sessionVersion` por usuario y los contadores de rate-limit directamente en **PostgreSQL** (`staff_accounts` + `system_kv_store`). En cada acción/página/API/CSV, consultar el estado durable del usuario y su `sessionVersion`. | Un empleado con sesión abierta pierde el acceso o recibe su nuevo rol en la siguiente petición, incluso atendido por otra instancia de servidor (`TMPDIR_B`). |
-| **H-05** | **Composición física del `Pack Familiar (Filtro + 2 Cartuchos)` (`KIT-001-FAM`) vs. BOM en `seed.ts`** | La tarjeta y título dicen `"Pack Familiar (Filtro + 2 Cartuchos)"`, pero en `seed.ts` el BOM histórico de `var-fil-001-fam` tenía `quantity: 2` sobre `var-car-001-std` cuando el informe previo mencionaba 3 (1 instalado + 2 adicionales). Además, hoy `deleteCatalogProduct` permite borrar productos sin ventas activas aunque tengan ventas históricas cerradas. | [`lib/commerce/seed.ts`](lib/commerce/seed.ts:155) (`bundleComponents`), [`lib/commerce/db.ts`](lib/commerce/db.ts:218), [`lib/commerce/engine.ts`](lib/commerce/engine.ts:4936) (`deleteCatalogProduct`). | 1. Definir explícitamente en ficha, carrito, checkout, comprobante, lista de alistamiento y Kardex la composición exacta de `KIT-001-FAM`: **1× Purificador `FIL-001-IND` (que incluye 1 cartucho preinstalado en carcasa) + 2× Cartuchos de repuesto adicionales `CAR-001-STD` separados en caja** (o el SKU exacto aprobado por bodega).<br>2. Impedir el borrado físico de cualquier producto o variante que aparezca en cualquier pedido histórico (forzar `ARCHIVED` conservando snapshot de precio y composición). | Ficha, carrito, comprobante, picking list y Kardex muestran exactamente los mismos SKUs y cantidades. Si queda 1 solo filtro o 1 solo cartucho, el pack familiar se marca agotado automáticamente. |
-| **H-06** | **Faltan las 4 Gráficas de Ventas, Embudo de Conversión, Canales UTM y Clics WhatsApp / Mercado Libre** | El módulo `6. Reportes` muestra tablas financieras por línea, pero no grafica ventas por día en hora de Bogotá, ni mide el embudo `Vista → Carrito → Inicio de pago → Pedido confirmado`, ni separa clics externos de WhatsApp/Mercado Libre de las ventas reales vinculadas. | [`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1287) (`section === "analytics"`), [`components/layout/ShopifyAnalytics.tsx`](components/layout/ShopifyAnalytics.tsx:1). | Implementar en `6. Reportes` las 4 vistas gráficas con zona horaria `America/Bogota`, telemetría de sesión seudónima (sin PII, respetando consentimiento y excluyendo tráfico interno/pruebas) y atribución estricta: un clic en WhatsApp o Mercado Libre suma `1 clic` y `0 ventas` hasta que exista un pedido real vinculado. | Un clic externo registra `0` ventas confirmadas. Un pago duplicado cuenta como `1` sola compra. Los tableros separan `Vendido (confirmado)`, `Cobrado (recaudado)` y `Pendiente de recaudo (COD)`. |
-| **H-07** | **Falta separación estricta entre Reseñas Reales Verificadas y las 357 Reseñas de Simulación / Demo** | Las 357 reseñas generadas por `simulation-357.ts` se muestran en la tienda pública como compras verificadas junto con el enlace de Mercado Libre. Una URL de Mercado Libre no valida 357 reseñas propias. | [`lib/reviews/simulation-357.ts`](lib/reviews/simulation-357.ts:1), [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6200) (`getPublishedReviewsAndSummary`), [`app/actions/commerce.ts`](app/actions/commerce.ts:1933). | 1. Agregar el campo `reviewOrigin: "VERIFIED_STORE_ORDER" \| "EXTERNAL_MARKETPLACE_IMPORT" \| "DEMO_SIMULATION"` y bandera `includeDemoReviewsInStorefront` (desactivada por defecto al abrir producción real).<br>2. Recalcular promedio y conteo público exclusivamente desde reseñas reales publicadas vinculadas a pedido elegible + comprador + SKU (sin duplicados), identificando cualquier reseña externa por su origen. | Con `includeDemoReviewsInStorefront = false`, la tienda muestra únicamente reseñas reales verificadas contra pedidos pagados/entregados, o `"Sin reseñas verificadas aún"`. |
-| **H-08** | **Historial Real de Precio Anterior (`compareAtPrice`) y Claridad Pre-Pago (Art. 50 Estatuto del Consumidor)** | En `db.ts` línea 246 se autogeneraba un `compareAtPrice` (`sellingPrice * 1.18`) para todos los productos. La SIC exige que todo precio "Antes" corresponda a un precio real histórico cobrado por el comercio, y el Art. 50 exige mostrar identidad jurídica, composición, flete, plazo, retracto y desglose COD (`Pagas hoy` vs `Pagas al recibir`). | [`lib/commerce/db.ts`](lib/commerce/db.ts:240), [`app/checkout/page.tsx`](app/checkout/page.tsx:1), [`components/admin/AdminProductsSection.tsx`](components/admin/AdminProductsSection.tsx:1004). | 1. Eliminar la inflación automática `1.18x` en `db.ts` y registrar `priceHistory` en PostgreSQL cada vez que cambia `sellingPrice`, permitiendo mostrar oferta "Antes / Después" solo cuando existe respaldo histórico o promoción documentada.<br>2. Completar en `/checkout` el bloque legal Art. 50 (Razón social/NIT, composición de caja, plazo de entrega, derecho de retracto 5 días hábiles, canal PQR y desglose exacto `Pagas hoy` vs `Pagas al recibir`). | Ningún producto inventa un precio anterior automático sin registro en `priceHistory`. En checkout COD con flete prepagado de `$15.000` y mercancía de `$300.000`, el cliente ve: `Pagas hoy: $15.000 COP` · `Pagas al recibir: $300.000 COP`. |
-| **H-09** | **Distinción de Estados Logísticos (Rótulo Impreso vs. Guía Admitida por Transportadora vs. Entregado vs. Giro Liquidado)** | Imprimir el PDF 10×15 cm (`/api/v1/shipments/[id]/label`) no equivale a que la transportadora haya admitido físicamente el paquete ni a que haya girado el recaudo COD al banco. | [`lib/commerce/types.ts`](lib/commerce/types.ts:159) (`ShipmentStatus`), [`app/api/v1/shipments/[id]/label/route.ts`](app/api/v1/shipments/[id]/label/route.ts:1). | Separar explícitamente en el ciclo del envío y del pedido: `1. Rótulo 10x15 generado` (`LABEL_GENERATED`), `2. Guía admitida por transportadora` (`CARRIER_ACCEPTED`), `3. Entregado al destinatario` (`DELIVERED` / `COD_COLLECTED_BY_CARRIER`), y `4. Giro COD conciliado en banco` (`SETTLED_TO_MERCHANT_BANK`). | El tablero de cierre diario distingue con exactitud: pedidos con rótulo impreso sin admisión, pedidos en tránsito, pedidos entregados con recaudo en manos de la transportadora y dinero ya depositado en banco. |
-| **H-10** | **Privacidad CRM y Derecho de Supresión / Anonimización (SIC Habeas Data Ley 1581)** | El botón `🗑 Ocultar en panel` (`archived: true`) resuelve la limpieza visual del CRM, pero no sustituye el trámite legal de **Supresión de Datos Personales o Baja de Campañas (Opt-Out)** ante la SIC, ni permite al cliente consultar su pedido si se da de baja de marketing. | [`lib/commerce/engine.ts`](lib/commerce/engine.ts:5292) (`deleteCustomerRecord`), [`app/api/v1/cart/unsubscribe/route.ts`](app/api/v1/cart/unsubscribe/route.ts:1). | Separar 3 acciones distintas en `5. Clientes`:<br>1. `🔕 Excluir de campañas comerciales (Marketing Opt-Out)` (conserva acceso a sus pedidos).<br>2. `🗄️ Archivar / Ocultar de vista operativa` (`archived: true`).<br>3. `🛡️ Tramitar Solicitud SIC de Supresión / Anonimización PII` (anonimiza PII si no hay obligación fiscal/contractual pendiente, dejando acta en el Audit Log). | Un cliente dado de baja de marketing sigue pudiendo rastrear su pedido en `/rastrear`, pero queda excluido de envíos promocionales y carritos abandonados. |
+**Fecha de Auditoría:** 23 de noviembre de 2026  
+**Auditor:** Senior Principal Cybersecurity & Application Security Architect  
+**Versión Auditada (`HEAD` en Producción):** Commit `a89faaf` (`https://empresa-millonaria.vercel.app`)  
+**Alcance:** Superficie completa de ataque — Autenticación Admin (`/admin`), 2FA TOTP (Microsoft Authenticator), Sesiones `HMAC-SHA256`, RBAC (`OWNER` Santi + `ADMIN_PRO` Cristian y Jennifer + Roles Dinámicos), 9 Endpoints API REST (`/api/v1/*`), 45+ Next.js Server Actions (`app/actions/*`), Pasarelas de Pago (Wompi / Mercado Pago / COD), Cabeceras HTTP/CSP (`next.config.ts`) y Persistencia en Neon PostgreSQL 18.7 (`Filtros-Agua`).
 
 ---
 
-### 1.3 Decisión de Habilitación por Separado (Estado Actual vs. Condición de Apertura)
+## 🔬 1. METODOLOGÍA DE AUDITORÍA (MODELO DE AMENAZAS STRIDE & OWASP ASVS L3)
 
-| Canal / Módulo a Habilitar | Estado en `HEAD: 9a7d222` | ¿Qué se puede habilitar hoy en Entorno de Pruebas? | ¿Qué falta demostrar para habilitar en Producción Real? |
-| :--- | :---: | :--- | :--- |
-| **1. Panel Administrativo (`/admin`)** | 🟡 **En Pruebas (Pendiente para Producción)** | Navegación móvil/PC, catálogo, inventario, CRM, rótulos 10x15 y auditoría 100%. | Retirar PIN fijo `202600` y claves por defecto; activar **TOTP obligatorio** + códigos de recuperación; activar **`OWNER` único (Santi)** + **`ADMIN_PRO` (Cristian y Jennifer)** + **Editor de Roles** y revocación durable en PostgreSQL (**H-01..H-04**). |
-| **2. Wompi en Línea (`$300.000` cobrado / `$0` al entregar)** | 🟡 **Listo en Sandbox** | Flujo completo con llaves `pub_test_` / `prv_test_`, firma SHA-256 de webhook e idempotencia. | Comprobar llaves de producción (`pub_prod_`, `prv_prod_`, `WOMPI_EVENTS_SECRET`, `WOMPI_INTEGRITY_SECRET`) en cuenta real de VIDECOL y verificar conciliación de 1 compra real de prueba. |
-| **3. Mercado Pago en Línea (`$300.000` cobrado / `$0` al entregar)** | 🟡 **Listo en Sandbox** | Creación de preferencia y consulta autoritativa `/v1/payments/{id}`. | Configurar `MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET` de producción de VIDECOL y validar webhook firmado `x-signature` en servidor. |
-| **4. Transferencia Bancaria / Nequi (`$300.000` cobrado / `$0` al entregar)** | 🟢 **Habilitable con Conciliación Manual** | Registro de pedido pendiente de verificación; captura de WhatsApp **no** aprueba despacho automáticamente. | Exigir en el servidor que `OWNER` o `ADMIN_PRO` registren el número de comprobante bancario real y aprueben la conciliación antes de permitir pasar a `PACKED / SHIPPED`. |
-| **5. Contraentrega con Flete Prepagado (`$15.000` hoy / `$300.000` en guía)** | 🟡 **Listo en Sandbox** | Cobro de `$15.000` (`1.500.000` centavos) por Wompi y cálculo de saldo `$300.000` en rótulo 10×15 cm. | Aprobar pasarela para el anticipo de `$15.000` y confirmar con la transportadora seleccionada la recepción del saldo exacto de `$300.000 COP`. |
-| **6. Contraentrega Completa (`$0` hoy / `$315.000` en guía)** | 🟢 **Cercano a Habilitación** | Confirmación telefónica/WhatsApp obligatoria, rótulo con recaudo `$315.000` y liquidación posterior. | Validar con el operador de bodega y transportadora (Servientrega / Coordinadora / Envía / Inter Rapidísimo) la admisión física de la primera guía COD y su ciclo de giro. |
-
----
-
-## 👑 2. JERARQUÍA DEL ADMIN: `OWNER` ÚNICO (SANTI) Y `ADMIN_PRO` (CRISTIAN Y JENNIFER)
-
-### 2.1 Matriz Oficial de Propiedad y Administradores Designados
-
-| Nivel Jerárquico | Rol Interno (`UserRole`) | Identidad Designada | ID Canónico Estable | Alcance y Reglas de Protección en el Servidor |
-| :--- | :--- | :--- | :--- | :--- |
-| **Super Admin (Propietario Único)** | `OWNER` | **Santi** · `munarsantiago1@gmail.com` | `usr-owner-santi` (`CANONICAL_OWNER_ID`) | **Titular único e inmutable.** Acceso total a todas las vistas, bodegas, finanzas, secretos y configuración. **Solo Santi** puede modificar su propio correo, contraseña, TOTP o códigos de recuperación, y puede administrar, degradar o revocar a cualquier otra cuenta (incluidos `ADMIN_PRO`). |
-| **Admin Pro** | `ADMIN_PRO` | **Cristian** · `cristian@gmail.com` | `usr-adminpro-cristian` | **Paridad 100% de negocio y finanzas con Santi:** acceso a todas las bodegas, ganancias brutas y netas, costos por SKU, márgenes, gastos, comisiones, campañas, saldos, configuración de pasarelas, autorización de cobros, reembolsos y creación/edición de empleados y roles. **Única restricción:** el servidor bloquea cualquier intento de tocar la cuenta de Santi o crear otro `OWNER`. |
-| **Admin Pro** | `ADMIN_PRO` | **Jennifer** · `jennifer@gmail.com` | `usr-adminpro-jennifer` | **Exactamente la misma autoridad y alcance que Cristian**, con cuenta propia (`jennifer@gmail.com`), contraseña propia, autenticador TOTP individual, códigos de recuperación propios y trazabilidad separada en `8. Auditoría 100%`. |
-| **Administrador Operativo Existente** | `ADMIN` | Personal administrativo previo | `usr-admin-*` | Conserva sus permisos operativos previos durante la migración. No recibe `ADMIN_PRO` automáticamente salvo asignación explícita a una identidad verificada por `OWNER` o `ADMIN_PRO`. |
-| **Puestos Personalizados Dinámicos** | `CUSTOM_ROLE` (`customRoleId`) | Personal asignado por `OWNER` o `ADMIN_PRO` | `usr-staff-*` | Permisos definidos sin tocar código desde `Configuración → Equipo, roles y permisos` por módulo, subpestaña, acción, campo sensible y bodega. |
-
-### 2.2 Reglas Inmutables de Servidor para Proteger a Santi (`OWNER`)
-En [`lib/commerce/auth.ts`](lib/commerce/auth.ts:638) y [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6448):
-1. **Inmutabilidad de `CANONICAL_OWNER_ID` (`usr-owner-santi` · `munarsantiago1@gmail.com`):**
-   - Ninguna acción individual ni masiva ejecutada por un actor cuyo `session.userId !== CANONICAL_OWNER_ID` puede:
-     - Revocar, suspender (`active: false`), eliminar o archivar la cuenta de Santi.
-     - Cambiar el rol `OWNER` de Santi a otro rol.
-     - Modificar el correo (`munarsantiago1@gmail.com`), contraseña, secreto TOTP, códigos de recuperación o `sessionVersion` de Santi.
-     - Asignar el rol `OWNER` o `SUPER_ADMIN` a cualquier otra cuenta (ni siquiera a través del Editor de Roles o importaciones JSON/SQL).
-   - Escribir `munarsantiago1@gmail.com` en el formulario público de distribuidores (`B2BSection.tsx`), checkout o reseñas **jamás** concede privilegios administrativos ni altera `db.staffAccounts`.
-2. **Paridad Ejecutiva `isExecutiveAdmin(session)` (`OWNER` + `ADMIN_PRO`):**
-   - Todas las funciones del servidor que antes usaban `assertOwnerPermission` para operaciones del negocio (ver/exportar ganancias brutas y netas, ver costos por SKU y márgenes, configurar llaves de Wompi/Mercado Pago con valores privados enmascarados, autorizar cobros en vivo, aprobar reembolsos, gestionar cuentas de personal y crear/editar roles personalizados) usarán el nuevo guardián **`assertExecutiveAdminPermission(session, actionLabel)`**, que autoriza tanto a **Santi (`OWNER`)** como a **Cristian (`ADMIN_PRO`)** y **Jennifer (`ADMIN_PRO`)**.
-   - El guardián **`assertStrictCanonicalOwner(session)`** queda reservado única y exclusivamente para modificar la propia cuenta `usr-owner-santi` o revocar/modificar cuentas `ADMIN_PRO` cuando se requiera arbitraje del titular. (Cristian y Jennifer pueden gestionar a todo el equipo y roles personalizados; además, Santi puede revocar a cualquier usuario, incluidos Cristian y Jennifer).
-
----
-
-## 🧩 3. EDITOR DINÁMICO DE ROLES, PERMISOS, CAMPOS SENSIBLES Y VISTAS
-
-### 3.1 Arquitectura del Modelo de Roles Personalizados (`CustomRoleDefinition`)
-En [`lib/commerce/types.ts`](lib/commerce/types.ts:1) y en la nueva tabla relacional `custom_roles` de PostgreSQL:
-
-```ts
-export type ModuleId =
-  | "dashboard"
-  | "products"
-  | "inventory"
-  | "orders"
-  | "shipping"
-  | "returns"
-  | "customers"
-  | "reviews"
-  | "abandoned_carts"
-  | "analytics"
-  | "settings"
-  | "payments"
-  | "warehouses"
-  | "purchasing"
-  | "discounts"
-  | "audit";
-
-export type ActionPermission =
-  | "view"      // Ver módulo / listado
-  | "create"    // Crear registros
-  | "edit"      // Editar registros
-  | "approve"   // Aprobar pagos, conciliaciones, reembolsos o despachos COD
-  | "void"      // Anular / cancelar / archivar
-  | "export";   // Descargar CSV / reportes
-
-export type SensitiveFieldPermission =
-  | "field:sku_cost"          // Costo unitario por SKU y valorización al costo
-  | "field:profit_and_margin" // Ganancia bruta/neta, COGS, margen % y columnas derivadas
-  | "field:marketing_spend"   // Costos de campañas, comisiones de pasarela y CAC
-  | "field:customer_pii"      // Teléfono completo, dirección exacta, documento CC/NIT y correo
-  | "field:payment_secrets";  // Gestión de llaves enmascaradas de pasarela
-
-export interface CustomRoleDefinition {
-  id: string; // ej. "role-bodega-bogota", "role-marketing"
-  name: string;
-  description: string;
-  isSystemReserved: boolean; // true para OWNER y ADMIN_PRO
-  archived: boolean;
-  modulePermissions: Partial<Record<ModuleId, ActionPermission[]>>;
-  sensitiveFields: SensitiveFieldPermission[];
-  allowedWarehouseIds: string[]; // [] = todas las bodegas autorizadas, o ["wh-bog-01"]
-  createdAt: string;
-  updatedAt: string;
-  updatedByEmail: string;
-}
-```
-
-### 3.2 Funcionalidades en `Configuración → Equipo, roles y permisos`
-1. **Crear Rol desde Cero o Duplicar Existente:**
-   - Todo rol nuevo inicia con **0 permisos** (`modulePermissions: {}`, `sensitiveFields: []`).
-   - Permite elegir qué pestañas y subpestañas están habilitadas, marcar casillas por acción (`Ver`, `Crear`, `Editar`, `Aprobar`, `Anular`, `Exportar`), habilitar o bloquear campos sensibles y restringir el alcance a una o varias bodegas (`wh-bog-01`, `wh-med-02`, etc.).
-2. **Vista Previa de Impacto Antes de Guardar:**
-   - Muestra qué empleados tienen asignado ese puesto y una matriz visual de **"Permisos Efectivos Resultantes"** antes de confirmar el guardado.
-3. **Archivado Seguro con Reasignación de Personal:**
-   - Si un rol tiene empleados activos, al archivarlo el sistema solicita reasignar a esos empleados a otro rol válido en la misma transacción.
-4. **Vista `"Mis accesos"` para Cada Empleado:**
-   - En la barra superior del Admin, cada usuario autenticado tiene el botón **`🔑 Mis accesos`**, que despliega su rol actual, las vistas/acciones que tiene habilitadas, los campos visibles y las bodegas asignadas.
-5. **Filtrado Server-Side de Campos Sensibles y Columnas Derivadas:**
-   - Si un puesto (ej. `"Marketing"` o `"Responsable de Inventario sin costo"`) **no** tiene `field:sku_cost` ni `field:profit_and_margin`, el servidor redacta (`null` / oculta) en el snapshot, en las respuestas de Server Actions, en las gráficas y en las exportaciones CSV:
-     - `purchaseCost`, `unitCost`, `unitCostSnapshot`
-     - `profitMarginPercent`, `grossProfitCop`, `cogsCop`, `netProfitCop`
-     - Cualquier columna derivada que permita despejar el costo restando la ganancia del precio de venta.
-
----
-
-## 🔐 4. VERIFICACIÓN EN DOS PASOS (TOTP OBLIGATORIO + CÓDIGOS DE RECUPERACIÓN + REVOCACIÓN EN POSTGRESQL)
+Se realizó una inspección estática y dinámica línea por línea del código fuente en producción simulando **7 vectores reales de ataque avanzado**:
+1. **Bypass de Autenticación y 2FA (TOTP Replay, Pre-Enrollment Hijack, Direct Server Action Invocation).**
+2. **Ataques Criptográficos y de Canal Lateral (Timing Attacks, QR Secret Leakage a terceros, Almacenamiento de Secretos en Reposo).**
+3. **Secuestro y Falsificación de Sesiones (Session Hijacking, Cross-Instance Revocation Gap, Cookie Tampering, CSRF).**
+4. **Escalada Horizontal y Vertical de Privilegios (IDOR, RBAC Bypass, Modificación de la cuenta `OWNER` de Santi).**
+5. **Evasión de Fuerza Bruta en Arquitecturas Serverless (`X-Forwarded-For` Spoofing y aislamiento `/tmp` entre instancias Lambda de Vercel).**
+6. **Manipulación Financiera y de Inventario (Webhook Forgery, Tampering de centavos Wompi, Condición de Carrera por la última unidad).**
+7. **Inyección y Exposición de Información (SQLi en PostgreSQL, Stored XSS en Catálogo/Rótulos 10×15, Reconocimiento en `/api/v1/health/db`).**
 
 ```mermaid
-sequenceDiagram
-    participant U as Usuario Admin (Santi / Cristian / Jennifer / Staff)
-    participant G as AdminLoginGate (/admin)
-    participant S as Server Auth & Engine (Node.js)
-    participant PG as Neon PostgreSQL (Filtros-Agua)
-
-    U->>G: 1. Ingresa Correo + Contraseña Personal
-    G->>S: loginAdminStep1Action(email, password)
-    S->>PG: Verifica hash scrypt + estado activo + rate limit en DB
-    alt Primer ingreso (TOTP aún no confirmado)
-        S-->>G: Estado: ENROLL_TOTP_REQUIRED + QR/Secret Base32
-        U->>G: Escanea en Google Authenticator / Authy e ingresa código de 6 dígitos
-        G->>S: confirmTotpEnrollmentAction(code)
-        S->>PG: Guarda totpSecret cifrado + 8 códigos de recuperación (hash scrypt)
-        S-->>G: Muestra los 8 códigos de recuperación de un solo uso y abre /admin
-    else TOTP ya configurado
-        S-->>G: Solicita código temporal TOTP (6 dígitos) o código de recuperación
-        U->>G: Ingresa código TOTP actual
-        G->>S: verifyTotpLoginStep2Action(code)
-        S->>PG: Valida ventana RFC 6238 + antireplay del último código usado
-        S-->>G: Emite cookie HttpOnly + Secure + SameSite=Lax con sessionVersion
-    end
+flowchart TD
+    Attacker[Atacante Externo / Red / Insider] --> Gate1[Capa 1: Edge & Cabeceras HTTP CSP / HSTS / Origin]
+    Gate1 --> Gate2[Capa 2: Rate Limit Transaccional en PostgreSQL + Anti-Spoofing IP]
+    Gate2 --> Gate3[Capa 3: Paso 1 Contraseña Hash Scrypt con Sal Aleatoria]
+    Gate3 --> Gate4[Capa 4: Paso 2 TOTP Microsoft Authenticator Cifrado AES-256-GCM + Anti-Replay]
+    Gate4 --> Gate5[Capa 5: Cookie HttpOnly + Secure + Fingerprint UA + SessionVersion en DB]
+    Gate5 --> Gate6[Capa 6: Guardas Server-Side OWNER Inmutable vs ADMIN_PRO vs Roles Dinamicos]
+    Gate6 --> PG[(Neon PostgreSQL 18.7 · 25 Tablas con SQL Parametrizado)]
 ```
 
-1. **Retiro Total de PIN Fijo (`202600`) y Credenciales Predeterminadas:**
-   - Se eliminan `DEFAULT_DEV_PIN = "202600"` y cualquier aceptación de PIN estático en [`lib/commerce/auth.ts`](lib/commerce/auth.ts:80).
-2. **Enrolamiento TOTP en el Primer Acceso:**
-   - Al entrar por primera vez con contraseña válida, el usuario queda en estado restringido `TOTP_ENROLLMENT_PENDING` que solo permite configurar su aplicación autenticadora (QR + clave Base32 RFC 6238) y confirmar un código válido antes de cargar cualquier dato del panel.
-3. **Códigos de Recuperación Personales de Un Solo Uso:**
-   - Al confirmar el TOTP, se generan **8 códigos de recuperación** (ej. `VIDE-8492-K9P1`), se muestran una única vez al usuario y se almacenan en PostgreSQL únicamente como hashes `scrypt`. Cada código usado se invalida inmediatamente.
-4. **Verificación Reciente (`Step-Up Re-Auth`) para Acciones Críticas:**
-   - Para cambiar el segundo factor (TOTP), modificar permisos/roles o actualizar credenciales de pasarelas de pago (Wompi / Mercado Pago), el servidor exige un código TOTP verificado en los últimos 5 minutos y lo registra en `8. Auditoría 100%` sin guardar jamás el secreto ni el código en texto plano.
-5. **Revocación Instantánea Cross-Instance:**
-   - Cada `StaffAccount` en PostgreSQL tendrá un contador entero `sessionVersion` (además de la tabla `revoked_sessions` en PostgreSQL). Cuando Santi o un `ADMIN_PRO` desactiva una cuenta, cambia su rol o revoca su sesión, `sessionVersion` se incrementa en PostgreSQL. En la siguiente petición a cualquier instancia de Vercel, `validateActiveStaffSession` compara el `sessionVersion` del token contra PostgreSQL y corta o actualiza el acceso de inmediato.
+---
+
+## 🚨 2. LOS 9 HALLAZGOS REALES DESCUBIERTOS EN EL CÓDIGO ACTUAL (`HEAD: a89faaf`)
+
+A continuación se documentan las **9 brechas exactas** encontradas al auditar el código fuente como un ingeniero senior de ciberseguridad, ordenadas por severidad, con su ubicación exacta y la solución técnica que las cierra al **100%**.
 
 ---
 
-## 📈 5. GRÁFICAS DE VENTAS, EMBUDO WEB Y ATRIBUCIÓN DE MARKETING (`6. Reportes`)
-
-Se añadirán en `6. Reportes` ([`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1287)) las **4 Vistas Analíticas** calculadas en zona horaria **`America/Bogota` (`UTC-05:00`)**:
-
-| Vista Gráfica | Qué Muestra Exactamente | Reglas de Contabilización y Privacidad |
-| :--- | :--- | :--- |
-| **1. Ventas por Día** | Serie diaria (7 días, 30 días y rango exacto `Desde — Hasta` en hora de Bogotá) con: Pedidos confirmados, Unidades vendidas, Ventas en COP, Costos (`COGS`) y Rentabilidad Bruta/Neta. | Visible completa para `OWNER` y `ADMIN_PRO`. Para roles personalizados sin permiso de costos/márgenes, el servidor oculta las series de costo y rentabilidad. |
-| **2. Embudo de la Tienda** | 4 etapas medidas por sesión seudónima (`sessionIdHash`):<br>`1. Vista de producto` → `2. Adición al carrito` → `3. Inicio de pago (Checkout)` → `4. Pedido confirmado`. | Muestra conteo de sesiones únicas medidas en el periodo y `%` de paso entre etapas. Conversión web = `sesiones con >= 1 pedido web confirmado / sesiones medidas del periodo`. |
-| **3. Canales y Campañas** | Visitas y pedidos atribuibles por `utm_source`, `utm_medium`, `utm_campaign`, filtro por producto y tipo de dispositivo (`Móvil`, `Tablet`, `Escritorio`). | Los pedidos sin parámetros UTM válidos se contabilizan explícitamente bajo **`"Sin atribución"`**. |
-| **4. WhatsApp y Mercado Libre** | Conteo de clics en el botón de WhatsApp y en el botón de Mercado Libre desglosado por producto de origen (`Purificador de Grifo VIDECOL`, `Cartucho Aragon`, etc.). | **Regla estricta:** Un clic externo por sí solo registra **`0 ventas`**. Una venta por WhatsApp solo se atribuye cuando existe un pedido real vinculado en `db.orders`. Una venta externa de Mercado Libre solo se registra si cuenta con confirmación trazable vinculada. |
-
-- **Separación Financiera Estricta en todos los Tableros:**
-  1. **`Ventas Confirmadas`:** Pedidos con pago en línea aprobado o COD confirmado para despacho.
-  2. **`Dinero Cobrado (Recaudado)`:** Pagos en línea aprobados + anticipos de flete COD aprobados + giros COD ya recaudados/liquidados.
-  3. **`Contraentrega Pendiente de Recaudo`:** Saldo por cobrar en puerta en pedidos COD confirmados o en tránsito.
-- **Protección de Datos en Analítica (Sin PII):**
-  - Los eventos de navegación excluyen correos, teléfonos, nombres, direcciones, datos de pago, tráfico del panel `/admin` y pedidos marcados como `isTestData`. Si un periodo no tiene eventos registrados, muestra `"Medición activa desde [fecha]"` o `"Sin datos en este periodo"`.
+### 🔴 [VULN-01] CRÍTICO — Fuga del Secreto TOTP a Servidor Externo (`api.qrserver.com`) al Mostrar el Código QR
+- **Archivo y Línea:** [`components/admin/AdminLoginGate.tsx`](components/admin/AdminLoginGate.tsx:193) y [`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx:1388).
+- **Evidencia en Código:**
+  ```tsx
+  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(step2State.otpauthUri)}`} />
+  ```
+- **Cómo lo explotaría un atacante (Mecánica del Riesgo):**
+  - La URI `otpauth://totp/VIDECOL:munarsantiago1@gmail.com?secret=JBSWY3DPEHPK3PXP...` contiene la **semilla criptográfica maestra (`secret`)** del Microsoft Authenticator del dueño (`OWNER`).
+  - Al cargar la imagen desde `https://api.qrserver.com`, el navegador envía la semilla secreta TOTP por Internet a un servidor externo de terceros. Si ese proveedor externo registra las URLs en sus logs de acceso o sufre una brecha, cualquier persona con acceso a esos logs puede clonar el Microsoft Authenticator de Santi para siempre.
+- **Solución Defensiva Definitiva:**
+  - **Prohibir cualquier llamada externa para generar códigos QR.** Implementar un generador de matrices QR **100% local en TypeScript (`lib/commerce/qr-svg.ts`)** que dibuje el SVG del código QR directamente en el servidor/navegador sin que el `secret` salga jamás de la memoria de VIDECOL.
 
 ---
 
-## 🛠️ 6. REORDENAMIENTO DE LAS 8 FASES Y EXPERIENCIA DEL COMPRADOR (ART. 50 & SIC)
-
-Siguiendo la sección 4 y 5 de la revisión del 23 de noviembre, las 8 fases de [`planaccion.md`](planaccion.md) se reordenan con las siguientes condiciones de aceptación:
-
-1. **Prioridad 0 (Bloqueante antes de abrir `/admin` y ventas):**
-   - **Jerarquía `OWNER` (Santi) + `ADMIN_PRO` (Cristian y Jennifer) + Editor de Roles + TOTP obligatorio + Revocación en PostgreSQL.**
-   - **Fase 4 (Variantes y Packs):** Confirmar y fijar la composición del `Pack Familiar (Filtro + 2 Cartuchos)` (`KIT-001-FAM`), archivar variantes con ventas históricas y garantizar que con 1 sola pieza crítica disponible la tienda solo ofrezca los packs armables.
-   - **Fase 5A (Alertas Críticas al Dueño):** Alertas inmediatas ante cambios de permisos, rotación de llaves, diferencias de dinero en pagos y fallos de notificación.
-   - **Fase 7 (Rango Exacto de Fechas en Hora de Bogotá):** Selector `Desde — Hasta` (`America/Bogota`, corte a medianoche `00:00:00` – `23:59:59.999 -05:00`) donde tabla y CSV devuelven exactamente los mismos pedidos y totales.
-   - **Fase 8A (Canal de Despacho y Facturación Verificados):** Documentar cobertura, admisión de guía, seguimiento y recaudo por transportadora activa, y registrar el canal de facturación electrónica DIAN aplicable (solución gratuita DIAN, Alegra/Siigo o proveedor autorizado).
-   - **Transparencia al Comprador (Art. 50 Estatuto del Consumidor, Reseñas y SIC):**
-     - Separar reseñas reales verificadas de datos demo (`includeDemoReviewsInStorefront`).
-     - Respaldar `compareAtPrice` con historial real de precios.
-     - Mostrar en ficha y `/checkout`: identificación del vendedor, composición exacta de la caja, compatibilidad de grifo, unidades por empaque (pieza, paquete o caja), flete, total, plazo de entrega, garantía, derecho de retracto, canal de PQR/supresión SIC y desglose destacado **`Pagas hoy` vs. `Pagas al recibir`** en Contraentrega.
-2. **Primera Mejora Operativa tras aprobar pagos y stock:**
-   - **Fase 2 (`+ Crear Pedido Manual / Venta por WhatsApp o Nequi`):** Usa el mismo servicio transaccional `createCheckoutOrder`, registrando canal de venta (`WHATSAPP`, `PHONE`, `ADMIN_MANUAL`), medio de pago y bodega, reservando stock una sola vez y exigiendo conciliación del abono antes de despachar.
-3. **Mejoras Posteriores al Cierre de Controles Críticos:**
-   - **Fase 6 (Fotos en CDN):** Subida validada desde celular con compresión `.webp`, retiro de metadatos EXIF privados y preservación de imágenes existentes.
-   - **Fase 1 (Revertir desde Auditoría):** Limitado a campos reversibles de producto, cupón y precio con detección de ediciones posteriores, evento compensatorio e idempotencia ante doble clic.
-   - **Fase 3 (Embudo y Notas del CRM)** y **Fase 5B (Alertas Comerciales de Rebajas > 25%)**.
+### 🔴 [VULN-02] CRÍTICO — Posibilidad de Secuestro de Enrolamiento TOTP en Cuentas Nuevas (`Pre-Enrollment Hijacking`) y Fuga de `currentCodePreview` en Red
+- **Archivo y Línea:** [`app/actions/commerce.ts`](app/actions/commerce.ts:384) (`verifyAdminPasswordStep1Action`) y [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6725) (`prepareOrConfirmStaffTotpEnrollment`).
+- **Evidencia en Código:**
+  1. En [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6725), el modo `"PREPARE"` devuelve `currentCodePreview: generateTotpCode(secret, Date.now())` dentro del objeto retornado por la Server Action `verifyAdminPasswordStep1Action`. Aunque el botón visual fue retirado, el valor `currentCodePreview` viaja oculto en el payload HTTP de respuesta de Next.js (visible en la pestaña *Network / DevTools*).
+  2. Además, en `verifyAdminPasswordStep1Action` (línea 384), las cuentas sembradas que aún no tienen contraseña personalizada usan el fallback `"QuaviteAdmin2026!"` y se comparan con `===` (no constante en tiempo). Si Cristian o Jennifer aún no han entrado por primera vez (`totpConfirmed === false`), alguien que conozca esa contraseña por defecto podría entrar primero y vincular su propio celular.
+- **Solución Defensiva Definitiva:**
+  1. **Eliminar por completo `currentCodePreview`** de [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6725) y [`app/actions/commerce.ts`](app/actions/commerce.ts:428). El servidor jamás debe calcular ni enviar el código de 6 dígitos hacia el navegador; el usuario debe leerlo obligatoriamente desde la pantalla física de su celular en **Microsoft Authenticator**.
+  2. **Comparación en Tiempo Constante (`scrypt` + `timingSafeEqual`):** Usar verificación criptográfica de tiempo constante en el Paso 1.
+  3. **Cambio Obligatorio de Contraseña Personal en el Primer Ingreso + Enrolamiento TOTP Atómico:** Al vincular Microsoft Authenticator por primera vez, exigir que el usuario defina su propia contraseña privada (distinta a cualquier contraseña por defecto) en el mismo paso, invalidando para siempre cualquier credencial inicial.
 
 ---
 
-## 🧪 7. MATRIZ DE PRUEBAS DE ACEPTACIÓN ($300.000 + $15.000 COP) E IMPACTO EN LAS 24 PRUEBAS
-
-### 7.1 Caso de Prueba Estándar en COP ($300.000 Mercancía + $15.000 Flete Cotizado)
-Regla comercial verificada en el motor: en los 3 medios de pago en línea, el comercio asume el envío cara al cliente (`shippingCostCop = $0` cobrado al comprador, conservando el costo interno de `$15.000` para cálculo de margen neto).
-
-| Modalidad de Pago | Se Cobra Antes de Entregar | Se Recauda al Entregar (En Guía 10×15) | Evidencia Automática en Servidor y Base de Datos |
-| :--- | :---: | :---: | :--- |
-| **1. Wompi en línea** | **`$300.000 COP`** (`30.000.000` centavos) | **`$0 COP`** | Transacción `APPROVED` firmada por Wompi en ambiente correspondiente; rótulo indica `RECAUDO CONTRA ENTREGA: $0 COP (PAGADO EN LÍNEA)`. |
-| **2. Mercado Pago en línea** | **`$300.000 COP`** | **`$0 COP`** | Pago confirmado vía API `/v1/payments/{id}` para el comercio con importe `$300.000 COP`; rótulo con saldo `$0 COP`. |
-| **3. Transferencia en línea (Nequi / Bancolombia)** | **`$300.000 COP`** | **`$0 COP`** | Si solo hay captura de WhatsApp, el pedido permanece en `PENDING_VERIFICATION` y bloquea despacho. Al conciliar el abono bancario con referencia y responsable (`OWNER` / `ADMIN_PRO`), habilita despacho con saldo `$0 COP` en guía. |
-| **4. Contraentrega con flete prepagado** | **`$15.000 COP`** (`1.500.000` centavos vía Wompi) | **`$300.000 COP`** | Anticipo de `$15.000` aprobado en Wompi; la guía de envío y el rótulo 10×15 cm imprimen exactamente **`VALOR A RECAUDAR EN ENTREGA: $300.000 COP`**. |
-| **5. Contraentrega completa** | **`$0 COP`** | **`$315.000 COP`** | Pedido confirmado para despacho (`CONFIRMED_PHONE` / `CONFIRMED_WHATSAPP`); la guía 10×15 cm imprime **`VALOR A RECAUDAR EN ENTREGA: $315.000 COP`**, registrando por separado entrega y giro posterior de la transportadora. |
-
-### 7.2 Documentación de Cuáles de las 24 Pruebas Existentes Cambian por la Nueva Regla de `ADMIN_PRO`
-En [`tests/enterprise-commerce.test.mts`](tests/enterprise-commerce.test.mts:1):
-- **Pruebas 1 a 18, 20, 21 y 23:** **Se mantienen 100% compatibles** (validan SKU único, ecuación contable de stock, traslados, órdenes de compra, BOM de packs, concurrencia por la última unidad, idempotencia de webhooks duplicados, expiración de reservas, rastreo firmado, RMA, Wompi, carritos abandonados, ciclo de alistamiento, aislamiento sandbox/producción, COD, líneas de negocio mixtas, persistencia multi-instancia y los 5 modos de checkout de `$300.000 + $15.000`).
-- **Pruebas que se actualizan y amplían por la nueva regla de `OWNER` (Santi) + `ADMIN_PRO` (Cristian y Jennifer) + TOTP Obligatorio:**
-  1. **Prueba 19 (`Staff RBAC Account Management`):**
-     - *Antes:* Probaba que solo `SUPER_ADMIN` podía crear cuentas de staff.
-     - *Ahora:* Verifica que tanto **Santi (`OWNER`)** como **Cristian (`ADMIN_PRO`)** y **Jennifer (`ADMIN_PRO`)** pueden crear/gestionar cuentas de empleados y roles personalizados, mientras que `ADMIN` operativo y los demás roles siguen bloqueados.
-  2. **Prueba 22 (`Canonical OWNER Uniqueness & Server-Boundary Matrix`):**
-     - *Antes:* Evaluaba una matriz de 9 actores donde solo el `OWNER` veía costos financieros, pasarelas, equipo y auditoría.
-     - *Ahora:* Se amplía la matriz para incluir **`ADMIN_PRO` (Cristian y Jennifer)** y **Roles Personalizados (`Bodega Bogotá`, `Marketing`)**:
-       - Acredita que **Cristian (`ADMIN_PRO`)** y **Jennifer (`ADMIN_PRO`)** acceden a ganancias, costos, márgenes, pasarelas de prueba y creación de roles.
-       - Acredita que **ni Cristian ni Jennifer (ni ningún otro actor)** pueden revocar, suspender, eliminar, degradar, cambiar correo/contraseña/TOTP o quitarle el control a **Santi (`munarsantiago1@gmail.com`)**, ni crear un segundo `OWNER`.
-       - Acredita que **`Bodega Bogotá`** solo ve y exporta pedidos, etiquetas y CSV de Bogotá (`wh-bog-01`), y que **`Marketing`** ve campañas y conversiones sin recibir costos ni columnas derivadas de ganancia.
-  3. **Prueba 24 (`Release Criteria Verification: Two Independent OS Processes & RFC 6238 TOTP MFA`):**
-     - *Antes:* Permitía fallback a PIN fijo si la cuenta no tenía `totpSecret`.
-     - *Ahora:* Verifica que el PIN fijo `202600` es rechazado para todas las cuentas, exige enrolamiento/verificación **TOTP RFC 6238** o código de recuperación de un solo uso para Santi, Cristian, Jennifer y el equipo, y comprueba que al revocar o cambiar el rol de una sesión en el Proceso A, el Proceso B bloquea o actualiza al usuario en la siguiente solicitud leyendo desde PostgreSQL.
+### 🔴 [VULN-03] CRÍTICO — Invocación Directa del Endpoint `loginAdminAction` Saltando el Paso 1 si `totpConfirmed` es Falso
+- **Archivo y Línea:** [`app/actions/commerce.ts`](app/actions/commerce.ts:233) (`loginAdminAction`) y [`lib/commerce/auth.ts`](lib/commerce/auth.ts:535) (`verifyAdminLoginCredentials`).
+- **Cómo funciona el riesgo:**
+  - En Next.js, toda función `"use server"` exportada tiene un endpoint HTTP `POST` público. Aunque la pantalla de login ahora usa `verifyAdminPasswordStep1Action` y `completeAdminStep2TotpLoginAction`, la función antigua `loginAdminAction` sigue exportada.
+  - En [`lib/commerce/auth.ts`](lib/commerce/auth.ts:535), si una cuenta aún no tiene `totpSecret` guardado, `verifyAdminLoginCredentials` hace fallback a `currentMasterPin` (`202600`).
+- **Solución Defensiva Definitiva:**
+  - En `loginAdminAction` ([`app/actions/commerce.ts`](app/actions/commerce.ts:261)), verificar que la cuenta autenticada tenga `totpConfirmed === true` y `Boolean(totpSecret)`. Si la cuenta aún no tiene Microsoft Authenticator confirmado, `loginAdminAction` **no emite la cookie de sesión** y devuelve error exigiendo completar el enrolamiento TOTP.
+  - En entornos de producción (`NODE_ENV === "production"` o `VERCEL === "1"`), desactivar cualquier aceptación del PIN fijo `202600` en `verifyAdminLoginCredentials`.
 
 ---
 
-## 🗺️ 8. HOJA DE RUTA DE IMPLEMENTACIÓN (PASO A PASO EN CÓDIGO)
+### 🟠 [VULN-04] ALTO — Reutilización de un Código TOTP dentro de la Ventana de 90 Segundos (*TOTP Replay Attack* — RFC 6238 §5.2)
+- **Archivo y Línea:** [`lib/commerce/auth.ts`](lib/commerce/auth.ts:404) (`verifyTotpCode`).
+- **Cómo funciona el riesgo:**
+  - Un código de 6 dígitos de Microsoft Authenticator es matemáticamente válido durante 30 segundos (y hasta 90 segundos con la tolerancia `windowSteps = 1` de `[-30s, 0, +30s]`).
+  - Hoy el servidor no registra cuál fue el último intervalo de 30 segundos (`timeStep = Math.floor(Date.now() / 30000)`) consumido por esa cuenta. Si alguien observa o intercepta el código de 6 dígitos que acabas de usar, puede volver a enviarlo 5 segundos después desde otro computador y el servidor lo aceptaría de nuevo.
+- **Solución Defensiva Definitiva:**
+  - Guardar `lastUsedTotpStep` en el registro `StaffAccount` dentro de PostgreSQL en cada login exitoso.
+  - Si un intento de login presenta un código cuyo intervalo `matchedStep <= staff.lastUsedTotpStep`, rechazarlo inmediatamente (`"Este código temporal de 6 dígitos ya fue utilizado. Espera a que Microsoft Authenticator genere el siguiente código en tu celular."`).
 
-1. **Paso 1 — Modelo de Datos y Migración PostgreSQL (`lib/commerce/types.ts`, `lib/commerce/postgres.ts`, `lib/commerce/seed.ts`):**
-   - Añadir `ADMIN_PRO` y `CUSTOM_ROLE` a `UserRole`.
-   - Configurar a **Santi (`munarsantiago1@gmail.com`, `usr-owner-santi`)** como único `OWNER` canónico, y sembrar las cuentas verificadas de **Cristian (`cristian@gmail.com`, `ADMIN_PRO`)** y **Jennifer (`jennifer@gmail.com`, `ADMIN_PRO`)**.
-   - Añadir tablas/estructuras `customRoles`, `revokedSessionJtis`, `sessionVersion`, `totpEnrolled`, `recoveryCodeHashes`, `analyticsEvents` (embudo y clics WhatsApp/Mercado Libre), `priceHistory` y `reviewOrigin`.
-2. **Paso 2 — Autenticación TOTP Obligatoria, Recuperación y Guardas `OWNER` vs `ADMIN_PRO` (`lib/commerce/auth.ts`, `components/admin/AdminLoginGate.tsx`):**
-   - Eliminar PIN fijo `202600` y contraseñas predeterminadas.
-   - Implementar flujo de primer acceso para enrolar TOTP + generación de 8 códigos de recuperación de un solo uso + step-up re-auth.
-   - Implementar `assertStrictCanonicalOwner` (protección exclusiva de Santi) y `assertExecutiveAdminPermission` (facultades compartidas por Santi, Cristian y Jennifer).
-3. **Paso 3 — Editor Dinámico de Roles, Permisos, Campos Sensibles y `"Mis accesos"` (`lib/commerce/engine.ts`, `app/actions/commerce.ts`, `components/admin/EnterpriseAdminClient.tsx`):**
-   - Implementar CRUD de roles personalizados (0 permisos por defecto, duplicar, editar, archivar con reasignación, vista previa de permisos efectivos y modal `"Mis accesos"`).
-   - Aplicar filtrado de campos sensibles (`field:sku_cost`, `field:profit_and_margin`, `field:customer_pii`) y alcance de bodega en páginas, Server Actions, API, etiquetas 10×15 y exportaciones CSV.
-4. **Paso 4 — Gráficas de Ventas, Embudo Web, Canales UTM y Clics WhatsApp / Mercado Libre (`components/admin/EnterpriseAdminClient.tsx`, `lib/commerce/engine.ts`):**
-   - Construir las 4 vistas gráficas en `6. Reportes` con hora de Bogotá (`America/Bogota`), separación de `Vendido / Cobrado / Pendiente COD`, y atribución de clics externos (`0 ventas` si no hay pedido vinculado).
-5. **Paso 5 — Composición de Packs, Claridad Art. 50, Reseñas Verificadas y Privacidad SIC (`lib/commerce/seed.ts`, `app/checkout/page.tsx`, `components/products/ProductDetailInteractive.tsx`):**
-   - Alinear ficha, carrito, comprobante, alistamiento y Kardex del `Pack Familiar (Filtro + 2 Cartuchos)`, archivar variantes con ventas históricas, separar reseñas reales vs. demo, respaldar ofertas con historial real y añadir controles SIC de baja de marketing / supresión en `5. Clientes`.
-6. **Paso 6 — Ejecución de la Suite de Pruebas Automatizadas (24+ Pruebas y los 5 Modos de Pago `$300.000 + $15.000 COP`):**
-   - Ejecutar y documentar resultados antes y después con comandos reproducibles.
+---
+
+### 🟠 [VULN-05] ALTO — Los Códigos de Recuperación `VIDE-XXXX-XXXX` No se Eliminaban de PostgreSQL tras Usarse
+- **Archivo y Línea:** [`lib/commerce/auth.ts`](lib/commerce/auth.ts:529) y [`app/actions/commerce.ts`](app/actions/commerce.ts:518).
+- **Cómo funciona el riesgo:**
+  - `verifyRecoveryCodeAgainstHashes` calcula `remainingHashes` (quitando el código usado), pero como `verifyAdminLoginCredentials` solo lee `staffAccounts` sin mutar la base de datos, el hash del código de recuperación seguía guardado en PostgreSQL y podía usarse múltiples veces.
+- **Solución Defensiva Definitiva:**
+  - En `completeAdminStep2TotpLoginAction` y `loginAdminAction`, cuando el código ingresado sea un código de recuperación `VIDE-XXXX-XXXX`, eliminar atómicamente ese hash de `matchedStaff.recoveryCodeHashes` dentro de `commerceDb.withTransaction`, incrementar `sessionVersion` y dejar constancia en `8. Auditoría 100%` (`ADMIN_RECOVERY_CODE_CONSUMED`).
+
+---
+
+### 🟠 [VULN-06] ALTO — Bloqueo Anti-Fuerza Bruta Guardado en `/tmp` Local de Vercel en vez de PostgreSQL + Spoofing de `X-Forwarded-For`
+- **Archivo y Línea:** [`lib/commerce/auth.ts`](lib/commerce/auth.ts:170) (`getSharedRateLimitFilePath`) y [`app/actions/commerce.ts`](app/actions/commerce.ts:123) (`getClientIpAndHost`).
+- **Cómo funciona el riesgo:**
+  1. En Vercel Serverless, `/tmp` no se comparte entre distintas instancias Lambda. Si un atacante lanza 100 peticiones simultáneas de fuerza bruta, Vercel levanta varias instancias Lambda y cada una tiene su propio archivo `/tmp/commerce-rate-limits-v2.json` en cero.
+  2. Además, en `getClientIpAndHost()` se lee `x-forwarded-for.split(",")[0]` antes que `x-vercel-forwarded-for` / `x-real-ip`.
+- **Solución Defensiva Definitiva:**
+  1. **Bloqueo de Cuenta Durable en PostgreSQL:** Agregar `failedLoginAttempts: number` y `lockedUntil: string | null` directamente en cada `StaffAccount` dentro de **Neon PostgreSQL**. Al fallar 5 veces la contraseña o el código TOTP de `munarsantiago1@gmail.com`, el bloqueo se escribe en PostgreSQL y **todas las instancias de Vercel del mundo bloquean los intentos al instante**.
+  2. **Extracción Segura de IP en Vercel:** Priorizar `x-vercel-forwarded-for` y `x-real-ip` inyectados por el Edge de Vercel sobre cualquier cabecera `x-forwarded-for` manipulable por el cliente.
+
+---
+
+### 🟠 [VULN-07] ALTO — Almacenamiento de Contraseñas y Semillas TOTP en Reposo dentro de PostgreSQL
+- **Archivo y Línea:** [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6550) (`upsertStaffAccount`) y [`lib/commerce/engine.ts`](lib/commerce/engine.ts:6750) (`prepareOrConfirmStaffTotpEnrollment`).
+- **Cómo funciona el riesgo:**
+  - Aunque el servidor redacta `password` y `totpSecret` antes de enviar snapshots al navegador, en la tabla `staff_accounts` de PostgreSQL la contraseña y el `totpSecret` Base32 se guardaban sin cifrar. Si alguien comprometiera las credenciales de lectura de la base de datos o un archivo de backup, podría leer las semillas TOTP.
+- **Solución Defensiva Definitiva:**
+  1. **Hashing Irreversible `scrypt` con Sal Aleatoria por Usuario para Contraseñas:** Guardar las contraseñas en PostgreSQL únicamente bajo el formato `scrypt$16384$8$1$<salt_hex>$<derived_key_hex>`. Jamás guardar una contraseña en texto plano.
+  2. **Cifrado Autenticado `AES-256-GCM` en Reposo para `totpSecret`:** Cifrar el secreto TOTP con `AES-256-GCM` (`enc:aes256gcm:<iv>:<authTag>:<ciphertext>`) usando una llave derivada por `HKDF / SHA-256` desde `ADMIN_SESSION_SECRET`, descifrándolo únicamente en memoria del servidor durante el milisegundo en que se verifica el código de 6 dígitos de Microsoft Authenticator.
+
+---
+
+### 🟡 [VULN-08] MEDIO — Vinculación Criptográfica de Sesión al Dispositivo (`Session Binding`) y Verificación `Origin / CSRF` en Server Actions
+- **Archivo y Línea:** [`lib/commerce/auth.ts`](lib/commerce/auth.ts:770) (`signSessionToken` / `verifySessionToken`) y [`app/actions/commerce.ts`](app/actions/commerce.ts:165) (`getAdminSessionAction`).
+- **Cómo funciona el riesgo:**
+  - Si un atacante lograra extraer el valor de la cookie `quavite_admin_session` del navegador de un empleado (por ejemplo, mediante una extensión maliciosa instalada en el PC del empleado), podría copiar esa cookie en `curl` o en otro navegador desde otra red y ejecutar acciones en `/admin`.
+- **Solución Defensiva Definitiva:**
+  1. **Device / User-Agent Fingerprint Binding (`uaHash`):** Al emitir el token de sesión en `loginAdminAction` / `completeAdminStep2TotpLoginAction`, incluir en el payload firmado `HMAC-SHA256` un hash truncado del `User-Agent` (`uaHash = sha256(userAgent).slice(0, 16)`). En `getAdminSessionAction()`, verificar que el `User-Agent` de la petición actual coincida con el `uaHash` firmado en el token. Si intentan usar la cookie desde `curl`, Python o un navegador distinto, la sesión es rechazada de inmediato (`401`).
+  2. **Cookie `__Host-` / `Strict` Hardening:** Configurar `httpOnly: true`, `secure: isHttps`, `sameSite: "lax"`, `priority: "high"` y validación estricta de cabecera `Origin` en todas las mutaciones administrativas.
+
+---
+
+### 🟡 [VULN-09] MEDIO — Exposición Pública de Estructura Interna en `GET /api/v1/health/db`
+- **Archivo y Línea:** [`app/api/v1/health/db/route.ts`](app/api/v1/health/db/route.ts:10).
+- **Cómo funciona el riesgo:**
+  - Actualmente cualquier visitante anónimo puede abrir `https://empresa-millonaria.vercel.app/api/v1/health/db` y ver el nombre de la base de datos (`neondb`), la versión exacta del motor (`PostgreSQL 18.7`), el checksum de migraciones y cuántos registros exactos hay en `staff_accounts`, `orders`, `customers` y `audit_logs`.
+- **Solución Defensiva Definitiva:**
+  - Si la petición a `/api/v1/health/db` no incluye una cookie de sesión válida de `OWNER` (Santi) o `ADMIN_PRO` (Cristian / Jennifer), responder únicamente `{ ok: true, status: "operational" }` sin revelar nombres de tablas, conteos ni versiones.
+
+---
+
+## 🛠️ 3. PLAN DE EJECUCIÓN PASO A PASO PARA BLINDAR LA APP AL 100%
+
+| Paso | Archivo(s) a Intervenir | Qué se Implementará Exactamente | Resultado de Seguridad Garantizado |
+| :-: | :--- | :--- | :--- |
+| **1** | [`lib/commerce/qr-svg.ts`](lib/commerce/qr-svg.ts) *(Nuevo)*<br>[`components/admin/AdminLoginGate.tsx`](components/admin/AdminLoginGate.tsx)<br>[`components/admin/EnterpriseAdminClient.tsx`](components/admin/EnterpriseAdminClient.tsx) | Generador de Código QR **100% local en SVG** (ISO/IEC 18004) sin dependencias externas, reemplazando todas las llamadas a `api.qrserver.com`. | **Cero fuga de secretos TOTP a terceros** (`VULN-01` cerrado al 100%). |
+| **2** | [`lib/commerce/auth.ts`](lib/commerce/auth.ts)<br>[`lib/commerce/engine.ts`](lib/commerce/engine.ts) | 1. Cifrado **`AES-256-GCM`** en reposo para `totpSecret`.<br>2. Hash **`scrypt` con sal aleatoria** en reposo para contraseñas (`hashPasswordScrypt` / `verifyPasswordScrypt`).<br>3. Protección **Anti-Replay TOTP (`lastUsedTotpStep`)**.<br>4. Consumo atómico en PostgreSQL de códigos de recuperación `VIDE-XXXX-XXXX` de un solo uso.<br>5. Vinculación de sesión al dispositivo (`uaHash`). | **Imposible reutilizar un código TOTP, imposible reusar un código de recuperación, imposible leer secretos desde la DB e imposible usar una cookie robada desde otro cliente** (`VULN-04`, `VULN-05`, `VULN-07`, `VULN-08` cerrados al 100%). |
+| **3** | [`app/actions/commerce.ts`](app/actions/commerce.ts)<br>[`lib/commerce/types.ts`](lib/commerce/types.ts) | 1. Eliminar `currentCodePreview` de todas las respuestas de red.<br>2. Bloquear bypass en `loginAdminAction` si `!totpConfirmed`.<br>3. Persistir `failedLoginAttempts` y `lockedUntil` directamente en `StaffAccount` dentro de **PostgreSQL**.<br>4. Priorizar `x-vercel-forwarded-for` / `x-real-ip`. | **Imposible ver el código TOTP en DevTools/Network, imposible saltar el Paso 2 por API directa e imposible evadir el bloqueo de 5 intentos entre instancias de Vercel** (`VULN-02`, `VULN-03`, `VULN-06` cerrados al 100%). |
+| **4** | [`app/api/v1/health/db/route.ts`](app/api/v1/health/db/route.ts)<br>[`next.config.ts`](next.config.ts) | Redactar metadatos internos de PostgreSQL en `/api/v1/health/db` para usuarios no autenticados y reforzar cabeceras `Cross-Origin-Resource-Policy: same-origin`. | **Cero fuga de topología o conteo de tablas a visitantes anónimos** (`VULN-09` cerrado al 100%). |
+| **5** | [`tests/enterprise-commerce.test.mts`](tests/enterprise-commerce.test.mts) | Agregar la **Prueba 28 (Suite de Pen-Testing Senior: Anti-Replay TOTP, Single-Use Recovery Code Consumption, AES-256-GCM Secret Encryption at Rest, Scrypt Salted Password Hashing, PostgreSQL Cross-Instance Account Lockout, Local SVG QR Zero-Leak & Session User-Agent Binding)**. | **Evidencia matemática y automatizada (`29/29 PASS`) de que todos los vectores de ataque son rechazados por el servidor.** |

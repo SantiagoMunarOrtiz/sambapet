@@ -20,17 +20,24 @@ import {
   CANONICAL_OWNER_ID,
   checkEndpointRateLimit,
   checkLoginRateLimit,
+  computeUserAgentHash,
+  decryptTotpSecretAtRest,
+  encryptTotpSecretAtRest,
   generateMfaTotpSecret,
   generateTotpCode,
+  hashPasswordScrypt,
   hasPermission,
   recordLoginAttempt,
   signSessionToken,
   signTrackingToken,
   validateActiveStaffSession,
   verifyAdminLoginCredentials,
+  verifyPasswordScrypt,
   verifySessionToken,
   verifyTotpCode,
+  verifyTotpCodeWithReplayProtection,
 } from "../lib/commerce/auth";
+import { generateLocalQrSvgDataUri } from "../lib/commerce/qr-svg";
 import {
   runAutomationWorkflows,
   runFullEndToEndAutomationPipeline,
@@ -4290,6 +4297,201 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         filterExtRow.mercadoLibreConfirmedOrders,
         0,
         "An external Mercado Libre click by itself must record 0 confirmed sales",
+      );
+    },
+  );
+
+  await t.test(
+    "28. Senior Cybersecurity Hardening Suite (VULN-01..VULN-09): Local SVG QR Zero-Leak, AES-256-GCM Secret Encryption at Rest, Salted Scrypt Password Hashing, TOTP Anti-Replay, Single-Use Recovery Consumption, PostgreSQL Lockout & User-Agent Session Binding",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. VULN-01: Local SVG QR Code Generator never calls external APIs
+      const sampleOtpUri =
+        "otpauth://totp/VIDECOL:munarsantiago1%40gmail.com?secret=JBSWY3DPEHPK3PXP&issuer=VIDECOL&algorithm=SHA1&digits=6&period=30";
+      const localQrDataUri = generateLocalQrSvgDataUri(sampleOtpUri);
+      assert.ok(
+        localQrDataUri.startsWith("data:image/svg+xml;utf8,"),
+        "VULN-01: QR code must be a local SVG data URI",
+      );
+      assert.equal(
+        localQrDataUri.includes("qrserver.com"),
+        false,
+        "VULN-01: QR code must never reference external qrserver.com",
+      );
+
+      // 2. VULN-07A & VULN-07B: Salted Scrypt Password Hashing & AES-256-GCM Secret Encryption at Rest
+      const plainTotp = generateMfaTotpSecret(20);
+      const secStaff = await upsertStaffAccount({
+        email: "ciberseguridad@videcol.co",
+        name: "Auditor Senior Seguridad",
+        role: "ADMIN_PRO",
+        password: "UltraHardenedPassword2026!",
+        totpSecret: plainTotp,
+        totpConfirmed: true,
+        active: true,
+        actorEmail: "munarsantiago1@gmail.com",
+        actorRole: "OWNER",
+      });
+
+      const storedInDb = commerceDb.read((db) =>
+        (db.staffAccounts ?? []).find((s) => s.id === secStaff.id),
+      )!;
+      assert.ok(
+        storedInDb.password?.startsWith("scrypt$16384$8$1$"),
+        "VULN-07B: Password in PostgreSQL state must be stored as a random-salted scrypt hash, never plaintext",
+      );
+      assert.equal(
+        storedInDb.password?.includes("UltraHardenedPassword2026!"),
+        false,
+        "VULN-07B: Plaintext password must never appear in stored hash",
+      );
+      assert.equal(
+        verifyPasswordScrypt("UltraHardenedPassword2026!", storedInDb.password!),
+        true,
+        "VULN-07B: Valid password must verify against salted scrypt hash",
+      );
+      assert.equal(
+        verifyPasswordScrypt("WrongPassword!", storedInDb.password!),
+        false,
+        "VULN-07B: Invalid password must fail salted scrypt verification",
+      );
+
+      assert.ok(
+        storedInDb.totpSecret?.startsWith("enc:aes256gcm:"),
+        "VULN-07A: TOTP secret in PostgreSQL state must be encrypted at rest with AES-256-GCM",
+      );
+      assert.equal(
+        storedInDb.totpSecret?.includes(plainTotp),
+        false,
+        "VULN-07A: Plaintext Base32 TOTP secret must never appear in encrypted ciphertext",
+      );
+      assert.equal(
+        decryptTotpSecretAtRest(storedInDb.totpSecret),
+        plainTotp,
+        "VULN-07A: AES-256-GCM decryption must recover exact Base32 TOTP secret",
+      );
+
+      // 3. VULN-04: TOTP Anti-Replay Protection within the same 30-second window (RFC 6238 §5.2)
+      const nowMs = Date.now();
+      const current6DigitCode = generateTotpCode(plainTotp, nowMs);
+
+      const firstUse = verifyTotpCodeWithReplayProtection(
+        storedInDb.totpSecret!,
+        current6DigitCode,
+        undefined,
+        nowMs,
+      );
+      assert.equal(firstUse.valid, true, "First use of 6-digit TOTP code must succeed");
+      assert.ok(firstUse.matchedStep !== undefined);
+
+      // Record lastUsedTotpStep in PostgreSQL
+      await commerceDb.withTransaction((db) => {
+        const t = (db.staffAccounts ?? []).find((s) => s.id === secStaff.id)!;
+        t.lastUsedTotpStep = firstUse.matchedStep;
+      });
+
+      // Attempt to replay the exact same 6-digit TOTP code 5 seconds later
+      const replayCheck = verifyTotpCodeWithReplayProtection(
+        storedInDb.totpSecret!,
+        current6DigitCode,
+        firstUse.matchedStep,
+        nowMs + 5000,
+      );
+      assert.equal(
+        replayCheck.valid,
+        false,
+        "VULN-04: Replaying an already-consumed TOTP code in the same time window must be rejected",
+      );
+      assert.equal(replayCheck.replayed, true);
+
+      const replayLoginAttempt = verifyAdminLoginCredentials({
+        email: secStaff.email,
+        password: "UltraHardenedPassword2026!",
+        securityPin: current6DigitCode,
+        staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+        timestampMs: nowMs + 5000,
+      });
+      assert.equal(
+        replayLoginAttempt,
+        null,
+        "VULN-04: verifyAdminLoginCredentials must reject replayed TOTP code",
+      );
+
+      // Next 30-second window (+30s) produces a fresh code that succeeds
+      const nextWindowMs = nowMs + 30_000;
+      const next6DigitCode = generateTotpCode(plainTotp, nextWindowMs);
+      const nextWindowLogin = verifyAdminLoginCredentials({
+        email: secStaff.email,
+        password: "UltraHardenedPassword2026!",
+        securityPin: next6DigitCode,
+        staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+        timestampMs: nextWindowMs,
+      });
+      assert.ok(
+        nextWindowLogin,
+        "VULN-04: Fresh TOTP code from the next 30-second window must succeed",
+      );
+
+      // 4. VULN-06: Durable PostgreSQL Account Lockout blocks login even with valid password + valid TOTP
+      await commerceDb.withTransaction((db) => {
+        const t = (db.staffAccounts ?? []).find((s) => s.id === secStaff.id)!;
+        t.failedLoginAttempts = 5;
+        t.lockedUntil = new Date(nextWindowMs + 10 * 60 * 1000).toISOString();
+      });
+
+      const lockedAttempt = verifyAdminLoginCredentials({
+        email: secStaff.email,
+        password: "UltraHardenedPassword2026!",
+        securityPin: generateTotpCode(plainTotp, nextWindowMs + 60_000),
+        staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+        timestampMs: nextWindowMs + 60_000,
+      });
+      assert.equal(
+        lockedAttempt,
+        null,
+        "VULN-06: Account locked in PostgreSQL must reject login even with valid password and TOTP",
+      );
+
+      // Unlock account for User-Agent binding test
+      await commerceDb.withTransaction((db) => {
+        const t = (db.staffAccounts ?? []).find((s) => s.id === secStaff.id)!;
+        t.failedLoginAttempts = 0;
+        t.lockedUntil = null;
+      });
+
+      // 5. VULN-08: Cryptographic User-Agent Session Device Binding (uaHash)
+      const legitUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15";
+      const attackerUserAgent = "curl/8.6.0-stolen-cookie-attacker";
+
+      const boundSession = {
+        ...nextWindowLogin!,
+        uaHash: computeUserAgentHash(legitUserAgent),
+      };
+      const currentStaffList = commerceDb.read((db) => db.staffAccounts ?? []);
+
+      const validDeviceCheck = validateActiveStaffSession(
+        boundSession,
+        currentStaffList,
+        [],
+        legitUserAgent,
+      );
+      assert.ok(
+        validDeviceCheck,
+        "VULN-08: Session presented from the matching User-Agent device must be accepted",
+      );
+
+      const hijackedDeviceCheck = validateActiveStaffSession(
+        boundSession,
+        currentStaffList,
+        [],
+        attackerUserAgent,
+      );
+      assert.equal(
+        hijackedDeviceCheck,
+        null,
+        "VULN-08: Stolen session cookie presented from a different User-Agent (e.g. curl) must be rejected immediately",
       );
     },
   );

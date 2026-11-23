@@ -79,6 +79,7 @@ import {
   type InventoryStatusFilter,
 } from "./AdminInventorySection";
 import { AdminProductsSection } from "./AdminProductsSection";
+import { generateLocalQrSvgDataUri } from "@/lib/commerce/qr-svg";
 
 export type AdminSection =
   | "dashboard"
@@ -1385,10 +1386,8 @@ export function EnterpriseAdminClient({
                         <div className="shrink-0 rounded-lg border border-slate-200 bg-white p-1.5">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&margin=2&data=${encodeURIComponent(
-                              totpSelfSetup.otpauthUri,
-                            )}`}
-                            alt="QR Microsoft Authenticator"
+                            src={generateLocalQrSvgDataUri(totpSelfSetup.otpauthUri)}
+                            alt="QR Local Zero-Trust Microsoft Authenticator"
                             width={104}
                             height={104}
                             className="size-24 rounded"

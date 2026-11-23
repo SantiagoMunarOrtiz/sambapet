@@ -12,6 +12,7 @@ import {
   type AdminSection,
   EnterpriseAdminClient,
 } from "@/components/admin/EnterpriseAdminClient";
+import { generateLocalQrSvgDataUri } from "@/lib/commerce/qr-svg";
 
 type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 
@@ -204,10 +205,8 @@ export function AdminLoginGate({
                   <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-md">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(
-                        step2State.otpauthUri,
-                      )}`}
-                      alt="Código QR para Microsoft Authenticator"
+                      src={generateLocalQrSvgDataUri(step2State.otpauthUri)}
+                      alt="Código QR Local Zero-Trust para Microsoft Authenticator"
                       width={150}
                       height={150}
                       className="size-36 rounded"

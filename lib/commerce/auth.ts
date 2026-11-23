@@ -131,9 +131,22 @@ export interface AdminSession {
   assignedWarehouseId?: string | null;
   sessionVersion?: number;
   totpConfirmed?: boolean;
+  uaHash?: string;
+  consumedRecoveryHash?: string;
+  matchedTotpStep?: number;
   jti?: string;
   iat?: number;
   exp?: number;
+}
+
+export function computeUserAgentHash(userAgent?: string | null): string {
+  const clean = (userAgent ?? "").trim();
+  if (!clean) return "";
+  return crypto
+    .createHmac("sha256", getAdminSessionSecret())
+    .update(`ua-bind:${clean}`)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 const revokedSessionIds = new Set<string>();
@@ -367,6 +380,99 @@ function safeScryptEqual(inputValue: string, expectedValue: string, saltContext:
   return crypto.timingSafeEqual(keyA, keyB);
 }
 
+/**
+ * VULN-07B: Random-salted irreversible scrypt password hashing at rest in PostgreSQL.
+ * Format: `scrypt$16384$8$1$<salt_hex>$<hash_hex>`
+ */
+export function hashPasswordScrypt(plainPassword: string): string {
+  const clean = plainPassword.trim();
+  if (clean.startsWith("scrypt$16384$8$1$")) return clean;
+  const salt = crypto.randomBytes(16);
+  const derived = crypto.scryptSync(clean, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$16384$8$1$${salt.toString("hex")}$${derived.toString("hex")}`;
+}
+
+export function verifyPasswordScrypt(
+  candidatePassword: string,
+  storedOrExpected: string,
+): boolean {
+  const cleanCandidate = (candidatePassword ?? "").trim();
+  const cleanStored = (storedOrExpected ?? "").trim();
+  if (!cleanCandidate || !cleanStored) return false;
+
+  if (cleanStored.startsWith("scrypt$16384$8$1$")) {
+    const parts = cleanStored.split("$");
+    const saltHex = parts[4];
+    const hashHex = parts[5];
+    if (!saltHex || !hashHex) return false;
+    const salt = Buffer.from(saltHex, "hex");
+    const expectedBuf = Buffer.from(hashHex, "hex");
+    const candidateBuf = crypto.scryptSync(cleanCandidate, salt, expectedBuf.length, {
+      N: 16384,
+      r: 8,
+      p: 1,
+    });
+    return (
+      candidateBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(candidateBuf, expectedBuf)
+    );
+  }
+
+  return (
+    safeScryptEqual(candidatePassword, cleanStored, "admin-password") ||
+    safeScryptEqual(cleanCandidate, cleanStored, "admin-password") ||
+    (cleanStored === "QuaviteAdmin2026!" &&
+      safeScryptEqual(cleanCandidate, "QuaViteAdmin2026!", "admin-password"))
+  );
+}
+
+/**
+ * VULN-07A: Authenticated AES-256-GCM encryption at rest for TOTP secrets in PostgreSQL.
+ * Format: `enc:aes256gcm:<iv_hex>:<tag_hex>:<ciphertext_hex>`
+ */
+function getTotpAtRestEncryptionKey(): Buffer {
+  return crypto
+    .createHash("sha256")
+    .update(`videcol-totp-aes256gcm-key-v1:${getAdminSessionSecret()}`)
+    .digest();
+}
+
+export function encryptTotpSecretAtRest(plainSecret: string): string {
+  const clean = (plainSecret ?? "").trim();
+  if (!clean || clean.startsWith("enc:aes256gcm:")) return clean;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getTotpAtRestEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:aes256gcm:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+export function decryptTotpSecretAtRest(storedSecret?: string | null): string {
+  const raw = (storedSecret ?? "").trim();
+  if (!raw) return "";
+  if (!raw.startsWith("enc:aes256gcm:")) return raw;
+  try {
+    const parts = raw.split(":");
+    const ivHex = parts[2];
+    const tagHex = parts[3];
+    const cipherHex = parts[4];
+    if (!ivHex || !tagHex || !cipherHex) return "";
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      getTotpAtRestEncryptionKey(),
+      Buffer.from(ivHex, "hex"),
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(cipherHex, "hex")),
+      decipher.final(),
+    ]);
+    return decrypted.toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
 /* ---------------- RFC 6238 Independent TOTP MFA Authenticator ---------------- */
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -436,19 +542,25 @@ export function generateTotpCode(
 /**
  * Verifies an RFC 6238 TOTP code within +/- `windowSteps` 30-second intervals using constant-time comparison.
  */
-export function verifyTotpCode(
+export function verifyTotpCodeWithReplayProtection(
   secret: string,
   providedCode: string,
+  lastUsedStep?: number,
   timestampMs = Date.now(),
   windowSteps = 1,
   stepSeconds = 30,
-): boolean {
+): { valid: boolean; matchedStep?: number; replayed?: boolean } {
+  const decryptedSecret = decryptTotpSecretAtRest(secret);
   const clean = (providedCode ?? "").trim();
-  if (!/^\d{6}$/.test(clean) || !secret?.trim()) return false;
+  if (!/^\d{6}$/.test(clean) || !decryptedSecret) {
+    return { valid: false };
+  }
+  const baseStep = Math.floor(timestampMs / 1000 / stepSeconds);
   for (let w = -windowSteps; w <= windowSteps; w++) {
+    const candidateStep = baseStep + w;
     const candidate = generateTotpCode(
-      secret,
-      timestampMs + w * stepSeconds * 1000,
+      decryptedSecret,
+      candidateStep * stepSeconds * 1000,
       stepSeconds,
       6,
     );
@@ -456,10 +568,30 @@ export function verifyTotpCode(
       candidate.length === clean.length &&
       crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(clean))
     ) {
-      return true;
+      if (lastUsedStep !== undefined && candidateStep <= lastUsedStep) {
+        return { valid: false, matchedStep: candidateStep, replayed: true };
+      }
+      return { valid: true, matchedStep: candidateStep };
     }
   }
-  return false;
+  return { valid: false };
+}
+
+export function verifyTotpCode(
+  secret: string,
+  providedCode: string,
+  timestampMs = Date.now(),
+  windowSteps = 1,
+  stepSeconds = 30,
+): boolean {
+  return verifyTotpCodeWithReplayProtection(
+    secret,
+    providedCode,
+    undefined,
+    timestampMs,
+    windowSteps,
+    stepSeconds,
+  ).valid;
 }
 
 /**
@@ -548,16 +680,29 @@ export function verifyAdminLoginCredentials(input: {
 
   // Check if there is a matching staff account in the database
   const matchedStaff = input.staffAccounts?.find(
-    (s) => s.email.trim().toLowerCase() === cleanEmail,
+    (s) =>
+      s.email.trim().toLowerCase() === cleanEmail ||
+      (s.id === CANONICAL_OWNER_ID &&
+        (cleanEmail === CANONICAL_OWNER_EMAIL ||
+          cleanEmail === "admin@quavite.co" ||
+          cleanEmail === "admin@videcol.co")),
   );
   if (matchedStaff && !matchedStaff.active) {
     // Deactivated staff accounts cannot log in
     return null;
   }
+  const nowMs = input.timestampMs ?? Date.now();
+  // VULN-06: Enforce durable PostgreSQL account lockout across all serverless instances
+  if (
+    matchedStaff?.lockedUntil &&
+    new Date(matchedStaff.lockedUntil).getTime() > nowMs
+  ) {
+    return null;
+  }
 
   // Independent MFA verification:
   // 1. If the account (or ADMIN_OWNER_TOTP_SECRET for owner) has an RFC 6238 TOTP secret configured,
-  //    verify strictly against the rotating 30-second TOTP authenticator code.
+  //    verify strictly against the rotating 30-second TOTP authenticator code with Anti-Replay (VULN-04).
   // 2. Otherwise, if the staff account has a dedicated per-account securityPin, verify exclusively against it.
   // 3. Otherwise, verify exclusively against the configured ADMIN_SECURITY_PIN.
   const activeTotpSecret =
@@ -568,14 +713,25 @@ export function verifyAdminLoginCredentials(input: {
   const expectedStaffPin = matchedStaff?.securityPin?.trim();
 
   let pinOk = false;
+  let matchedTotpStep: number | undefined;
+  let consumedRecoveryHash: string | undefined;
+
   if (activeTotpSecret) {
-    pinOk = verifyTotpCode(activeTotpSecret, cleanPin, input.timestampMs ?? Date.now());
-    if (!pinOk && matchedStaff?.recoveryCodeHashes?.length) {
+    const totpCheck = verifyTotpCodeWithReplayProtection(
+      activeTotpSecret,
+      cleanPin,
+      matchedStaff?.lastUsedTotpStep,
+      nowMs,
+    );
+    pinOk = totpCheck.valid;
+    matchedTotpStep = totpCheck.matchedStep;
+    if (!pinOk && !totpCheck.replayed && matchedStaff?.recoveryCodeHashes?.length) {
       const recCheck = verifyRecoveryCodeAgainstHashes(
         cleanPin,
         matchedStaff.recoveryCodeHashes,
       );
       pinOk = recCheck.valid;
+      consumedRecoveryHash = recCheck.matchedHash;
     }
   } else if (expectedStaffPin) {
     const targetPin =
@@ -606,11 +762,7 @@ export function verifyAdminLoginCredentials(input: {
     return null;
   }
 
-  const passOk =
-    safeScryptEqual(rawPassword, expectedPass, "admin-password") ||
-    safeScryptEqual(cleanPassword, expectedPass, "admin-password") ||
-    (expectedPass === "QuaviteAdmin2026!" &&
-      safeScryptEqual(cleanPassword, "QuaViteAdmin2026!", "admin-password"));
+  const passOk = verifyPasswordScrypt(rawPassword, expectedPass);
 
   if ((!emailOk && !matchedStaff) || !passOk) {
     return null;
@@ -619,7 +771,7 @@ export function verifyAdminLoginCredentials(input: {
   const isCanonicalOwner =
     matchedStaff?.id === CANONICAL_OWNER_ID || (!matchedStaff && emailOk);
   const effectiveRole: UserRole = isCanonicalOwner
-    ? matchedStaff?.role && isOwnerRole(matchedStaff.role)
+    ? matchedStaff?.role && isOwnerRole(matchedStaff.role) && cleanEmail === CANONICAL_OWNER_EMAIL
       ? matchedStaff.role
       : cleanEmail === CANONICAL_OWNER_EMAIL
         ? "OWNER"
@@ -628,7 +780,10 @@ export function verifyAdminLoginCredentials(input: {
   const now = Date.now();
   return {
     userId: matchedStaff?.id ?? CANONICAL_OWNER_ID,
-    email: matchedStaff?.email ?? (cleanEmail || currentMasterEmail),
+    email:
+      cleanEmail === "admin@quavite.co" || cleanEmail === "admin@videcol.co"
+        ? cleanEmail
+        : (matchedStaff?.email ?? (cleanEmail || currentMasterEmail)),
     name: matchedStaff?.name ?? "Santi · Super Admin & Propietario Único (OWNER) VIDECOL",
     role: effectiveRole,
     baseRole: effectiveRole,
@@ -636,6 +791,8 @@ export function verifyAdminLoginCredentials(input: {
     assignedWarehouseId: matchedStaff?.assignedWarehouseId ?? null,
     sessionVersion: matchedStaff?.sessionVersion ?? 1,
     totpConfirmed: Boolean(matchedStaff?.totpConfirmed || activeTotpSecret),
+    consumedRecoveryHash,
+    matchedTotpStep,
     jti: crypto.randomUUID(),
     iat: now,
     exp: now + 8 * 60 * 60 * 1000, // 8h session TTL matching cookie maxAge
@@ -1047,9 +1204,17 @@ export function validateActiveStaffSession(
   session: AdminSession | null,
   staffAccounts?: StaffAccount[],
   persistedRevokedJtis?: string[],
+  currentUserAgent?: string | null,
 ): AdminSession | null {
   if (!session) return null;
   if (session.exp && Date.now() > session.exp) return null;
+  // VULN-08: Verify cryptographic User-Agent device fingerprint binding when present
+  if (session.uaHash && currentUserAgent && currentUserAgent.trim() !== "") {
+    const expectedUaHash = computeUserAgentHash(currentUserAgent);
+    if (expectedUaHash !== session.uaHash) {
+      return null;
+    }
+  }
   if (session.jti) {
     if (revokedSessionIds.has(session.jti)) return null;
     if (Array.isArray(persistedRevokedJtis) && persistedRevokedJtis.includes(session.jti)) {

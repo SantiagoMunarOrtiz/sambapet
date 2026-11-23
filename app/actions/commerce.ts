@@ -16,6 +16,7 @@ import {
   CANONICAL_OWNER_ID,
   checkEndpointRateLimit,
   checkLoginRateLimit,
+  computeUserAgentHash,
   hasPermission,
   isAdminHostAllowed,
   isExecutiveAdminRole,
@@ -25,6 +26,7 @@ import {
   signSessionToken,
   validateActiveStaffSession,
   verifyAdminLoginCredentials,
+  verifyPasswordScrypt,
   verifySessionToken,
   type AdminSession,
 } from "@/lib/commerce/auth";
@@ -175,11 +177,12 @@ async function getClientIpAndHost() {
   }
   const baseUrl = origin && origin !== "null" ? origin.trim() : `${proto}://${host}`;
   const isHttps = proto === "https" && !isLocalHost(host.toLowerCase());
-  return { ip, host, proto, isHttps, baseUrl };
+  const userAgent = h.get("user-agent")?.trim() ?? "";
+  return { ip, host, proto, isHttps, baseUrl, userAgent };
 }
 
 export async function getAdminSessionAction(): Promise<AdminSession | null> {
-  const { host } = await getClientIpAndHost();
+  const { host, userAgent } = await getClientIpAndHost();
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) return null;
 
@@ -203,7 +206,7 @@ export async function getAdminSessionAction(): Promise<AdminSession | null> {
     return null;
   }
 
-  return validateActiveStaffSession(parsedCookie, staffAccounts, revokedList);
+  return validateActiveStaffSession(parsedCookie, staffAccounts, revokedList, userAgent);
 }
 
 function buildAdminDashboardSnapshotForSession(session: AdminSession) {
@@ -242,7 +245,7 @@ export async function loginAdminAction(input: {
     }
   | { ok: false; error: string }
 > {
-  const { ip, host, isHttps } = await getClientIpAndHost();
+  const { ip, host, isHttps, userAgent } = await getClientIpAndHost();
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) {
     return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
@@ -258,12 +261,56 @@ export async function loginAdminAction(input: {
   }
 
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+  const matched = staffAccounts.find(
+    (s) =>
+      s.email.trim().toLowerCase() === normalizedEmail ||
+      (s.id === CANONICAL_OWNER_ID &&
+        (normalizedEmail === "munarsantiago1@gmail.com" ||
+          normalizedEmail === "admin@quavite.co" ||
+          normalizedEmail === "admin@videcol.co")),
+  );
+
+  // VULN-06: Check durable PostgreSQL account lockout
+  if (matched?.lockedUntil && new Date(matched.lockedUntil).getTime() > Date.now()) {
+    const remMin = Math.max(
+      1,
+      Math.ceil((new Date(matched.lockedUntil).getTime() - Date.now()) / 60_000),
+    );
+    return {
+      ok: false,
+      error: `Cuenta bloqueada temporalmente en PostgreSQL por múltiples intentos fallidos. Intenta en ${remMin} minutos.`,
+    };
+  }
+
+  // VULN-03: Block direct loginAdminAction invocation if account has not yet confirmed TOTP
+  if (matched && !matched.totpConfirmed && !matched.totpSecret) {
+    return {
+      ok: false,
+      error:
+        "Debes completar primero la vinculación en 2 pasos con Microsoft Authenticator antes de iniciar sesión.",
+    };
+  }
+
   const session = verifyAdminLoginCredentials({ ...input, staffAccounts });
 
   if (!session) {
     recordLoginAttempt(ip, false, normalizedEmail);
     const afterCheck = checkLoginRateLimit(ip, normalizedEmail);
-    await commerceDb.withTransaction((_db, outbox) => {
+    await commerceDb.withTransaction((db, outbox) => {
+      const target = (db.staffAccounts ?? []).find(
+        (s) =>
+          s.email.trim().toLowerCase() === normalizedEmail ||
+          (s.id === CANONICAL_OWNER_ID &&
+            (normalizedEmail === "munarsantiago1@gmail.com" ||
+              normalizedEmail === "admin@quavite.co" ||
+              normalizedEmail === "admin@videcol.co")),
+      );
+      if (target) {
+        target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
+        if (target.failedLoginAttempts >= 5) {
+          target.lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        }
+      }
       outbox.audit({
         actorEmail: normalizedEmail || "desconocido",
         actorRole: "VIEWER",
@@ -282,12 +329,16 @@ export async function loginAdminAction(input: {
     return {
       ok: false,
       error:
-        "Credenciales o código de verificación MFA inválidos. Verifica tu correo corporativo, contraseña y código TOTP / PIN asignado.",
+        "Credenciales o código de verificación MFA inválidos. Verifica tu correo corporativo, contraseña y código TOTP de Microsoft Authenticator.",
     };
   }
 
   recordLoginAttempt(ip, true, normalizedEmail);
-  const signedToken = signSessionToken(session);
+  const boundSession: AdminSession = {
+    ...session,
+    uaHash: computeUserAgentHash(userAgent),
+  };
+  const signedToken = signSessionToken(boundSession);
   const store = await cookies();
   store.set(ADMIN_SESSION_COOKIE, signedToken, {
     httpOnly: true,
@@ -299,6 +350,29 @@ export async function loginAdminAction(input: {
 
   await commerceDb.withTransaction((db, outbox) => {
     db.activeAdminSessionToken = null;
+    const target = (db.staffAccounts ?? []).find((s) => s.id === session.userId);
+    if (target) {
+      target.failedLoginAttempts = 0;
+      target.lockedUntil = null;
+      // VULN-04: Persist lastUsedTotpStep in PostgreSQL to prevent TOTP replay within the 90s window
+      if (session.matchedTotpStep !== undefined) {
+        target.lastUsedTotpStep = session.matchedTotpStep;
+      }
+      // VULN-05: Atomically consume single-use recovery code in PostgreSQL
+      if (session.consumedRecoveryHash && Array.isArray(target.recoveryCodeHashes)) {
+        target.recoveryCodeHashes = target.recoveryCodeHashes.filter(
+          (h) => h !== session.consumedRecoveryHash,
+        );
+        outbox.audit({
+          actorEmail: session.email,
+          actorRole: session.role,
+          action: "ADMIN_RECOVERY_CODE_CONSUMED",
+          entityType: "StaffAccount",
+          entityId: target.id,
+          summary: `Código de recuperación de un solo uso consumido e invalidado para ${session.email}. Restantes: ${target.recoveryCodeHashes.length}.`,
+        });
+      }
+    }
     outbox.audit({
       actorEmail: session.email,
       actorRole: session.role,
@@ -309,16 +383,15 @@ export async function loginAdminAction(input: {
     });
   });
 
-  const snapshot = buildAdminDashboardSnapshotForSession(session);
+  const snapshot = buildAdminDashboardSnapshotForSession(boundSession);
   revalidatePath("/admin");
-  return { ok: true, session, snapshot };
+  return { ok: true, session: boundSession, snapshot };
 }
 
 /**
  * Step 1 of 2-Factor Admin Login:
- * Verifies Email + Password ONLY (without setting a session cookie yet).
- * Returns whether the user needs to enroll their Microsoft/Google Authenticator (first login)
- * or enter their 6-digit TOTP code from their already-linked Authenticator app.
+ * Verifies Email + Password ONLY using constant-time scrypt verification (VULN-02),
+ * enforces durable PostgreSQL account lockout (VULN-06), and NEVER returns currentCodePreview over the network.
  */
 export async function verifyAdminPasswordStep1Action(input: {
   email: string;
@@ -332,7 +405,6 @@ export async function verifyAdminPasswordStep1Action(input: {
       role: UserRole;
       secret: string;
       otpauthUri: string;
-      currentCodePreview: string;
     }
   | {
       ok: true;
@@ -377,18 +449,39 @@ export async function verifyAdminPasswordStep1Action(input: {
     };
   }
 
+  // VULN-06: Check durable PostgreSQL account lockout
+  if (
+    matchedStaff.lockedUntil &&
+    new Date(matchedStaff.lockedUntil).getTime() > Date.now()
+  ) {
+    const remMin = Math.max(
+      1,
+      Math.ceil((new Date(matchedStaff.lockedUntil).getTime() - Date.now()) / 60_000),
+    );
+    return {
+      ok: false,
+      error: `Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intenta de nuevo en ${remMin} minutos.`,
+    };
+  }
+
   const expectedPass =
     matchedStaff.password?.trim() ||
     process.env.ADMIN_MASTER_PASSWORD?.trim() ||
     "QuaviteAdmin2026!";
 
-  const passOk =
-    cleanPass === expectedPass ||
-    (expectedPass === "QuaviteAdmin2026!" && cleanPass === "QuaViteAdmin2026!");
+  // VULN-02 & VULN-07B: Constant-time scrypt password verification
+  const passOk = verifyPasswordScrypt(cleanPass, expectedPass);
 
   if (!passOk) {
     recordLoginAttempt(ip, false, cleanEmail);
-    await commerceDb.withTransaction((_db, outbox) => {
+    await commerceDb.withTransaction((db, outbox) => {
+      const target = (db.staffAccounts ?? []).find((s) => s.id === matchedStaff.id);
+      if (target) {
+        target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
+        if (target.failedLoginAttempts >= 5) {
+          target.lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        }
+      }
       outbox.audit({
         actorEmail: cleanEmail || "desconocido",
         actorRole: "VIEWER",
@@ -429,6 +522,7 @@ export async function verifyAdminPasswordStep1Action(input: {
     return { ok: false, error: "No fue posible preparar el enrolamiento TOTP." };
   }
 
+  // VULN-02: Never return currentCodePreview over the network
   return {
     ok: true,
     step: "ENROLL_TOTP",
@@ -437,15 +531,14 @@ export async function verifyAdminPasswordStep1Action(input: {
     role: matchedStaff.role,
     secret: prep.secret,
     otpauthUri: prep.otpauthUri,
-    currentCodePreview: prep.currentCodePreview,
   };
 }
 
 /**
  * Step 2 of 2-Factor Admin Login:
  * Verifies the 6-digit TOTP code from Microsoft Authenticator / Google Authenticator
- * (or single-use recovery code), completes first-time enrollment if needed,
- * and ONLY THEN issues the signed HttpOnly session cookie.
+ * (or single-use recovery code), enforces Anti-Replay (VULN-04) and atomic recovery code
+ * consumption (VULN-05), binds the session to the User-Agent (VULN-08), and issues the signed cookie.
  */
 export async function completeAdminStep2TotpLoginAction(input: {
   email: string;
@@ -462,7 +555,7 @@ export async function completeAdminStep2TotpLoginAction(input: {
     }
   | { ok: false; error: string }
 > {
-  const { ip, host, isHttps } = await getClientIpAndHost();
+  const { ip, host, isHttps, userAgent } = await getClientIpAndHost();
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) {
     return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
@@ -478,21 +571,45 @@ export async function completeAdminStep2TotpLoginAction(input: {
     };
   }
 
+  const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+  const matched = staffAccounts.find(
+    (s) =>
+      s.email.trim().toLowerCase() === cleanEmail ||
+      (s.id === CANONICAL_OWNER_ID &&
+        (cleanEmail === "munarsantiago1@gmail.com" ||
+          cleanEmail === "admin@quavite.co" ||
+          cleanEmail === "admin@videcol.co")),
+  );
+
+  if (!matched || !matched.active) {
+    return { ok: false, error: "Cuenta no encontrada o inactiva." };
+  }
+
+  if (matched.lockedUntil && new Date(matched.lockedUntil).getTime() > Date.now()) {
+    const remMin = Math.max(
+      1,
+      Math.ceil((new Date(matched.lockedUntil).getTime() - Date.now()) / 60_000),
+    );
+    return {
+      ok: false,
+      error: `Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intenta en ${remMin} minutos.`,
+    };
+  }
+
+  const expectedPass =
+    matched.password?.trim() ||
+    process.env.ADMIN_MASTER_PASSWORD?.trim() ||
+    "QuaviteAdmin2026!";
+
+  if (!verifyPasswordScrypt(input.password, expectedPass)) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return { ok: false, error: "Contraseña inválida." };
+  }
+
   let recoveryCodesPlainOneTime: string[] | undefined;
+  let session: AdminSession | null = null;
 
   if (input.isFirstEnrollment) {
-    const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
-    const matched = staffAccounts.find(
-      (s) =>
-        s.email.trim().toLowerCase() === cleanEmail ||
-        (s.id === CANONICAL_OWNER_ID &&
-          (cleanEmail === "munarsantiago1@gmail.com" ||
-            cleanEmail === "admin@quavite.co" ||
-            cleanEmail === "admin@videcol.co")),
-    );
-    if (!matched) {
-      return { ok: false, error: "Cuenta no encontrada." };
-    }
     try {
       const conf = await prepareOrConfirmStaffTotpEnrollment({
         staffId: matched.id,
@@ -507,8 +624,36 @@ export async function completeAdminStep2TotpLoginAction(input: {
       if (conf.mode === "CONFIRM") {
         recoveryCodesPlainOneTime = conf.recoveryCodesPlainOneTime;
       }
+      const refreshed = commerceDb.read((db) =>
+        (db.staffAccounts ?? []).find((s) => s.id === matched.id),
+      )!;
+      const now = Date.now();
+      session = {
+        userId: refreshed.id,
+        email: refreshed.email,
+        name: refreshed.name,
+        role: refreshed.role,
+        baseRole: refreshed.role,
+        customRoleId: refreshed.customRoleId ?? null,
+        assignedWarehouseId: refreshed.assignedWarehouseId ?? null,
+        sessionVersion: refreshed.sessionVersion ?? 1,
+        totpConfirmed: true,
+        uaHash: computeUserAgentHash(userAgent),
+        jti: crypto.randomUUID(),
+        iat: now,
+        exp: now + 8 * 60 * 60 * 1000,
+      };
     } catch (e) {
       recordLoginAttempt(ip, false, cleanEmail);
+      await commerceDb.withTransaction((db) => {
+        const target = (db.staffAccounts ?? []).find((s) => s.id === matched.id);
+        if (target) {
+          target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
+          if (target.failedLoginAttempts >= 5) {
+            target.lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          }
+        }
+      });
       return {
         ok: false,
         error:
@@ -517,40 +662,51 @@ export async function completeAdminStep2TotpLoginAction(input: {
             : "Código de 6 dígitos de Microsoft Authenticator inválido.",
       };
     }
+  } else {
+    const updatedStaffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+    const verified = verifyAdminLoginCredentials({
+      email: cleanEmail,
+      password: input.password,
+      securityPin: cleanCode,
+      staffAccounts: updatedStaffAccounts,
+    });
+    if (verified) {
+      session = {
+        ...verified,
+        totpConfirmed: true,
+        uaHash: computeUserAgentHash(userAgent),
+      };
+    }
   }
-
-  const updatedStaffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
-  const session = verifyAdminLoginCredentials({
-    email: cleanEmail,
-    password: input.password,
-    securityPin: cleanCode,
-    staffAccounts: updatedStaffAccounts,
-  });
 
   if (!session) {
     recordLoginAttempt(ip, false, cleanEmail);
-    await commerceDb.withTransaction((_db, outbox) => {
+    await commerceDb.withTransaction((db, outbox) => {
+      const target = (db.staffAccounts ?? []).find((s) => s.id === matched.id);
+      if (target) {
+        target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
+        if (target.failedLoginAttempts >= 5) {
+          target.lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        }
+      }
       outbox.audit({
         actorEmail: cleanEmail || "desconocido",
         actorRole: "VIEWER",
         action: "ADMIN_LOGIN_FAILED",
         entityType: "SecuritySession",
         entityId: ip,
-        summary: `Código TOTP / 2FA inválido en Paso 2 desde IP ${ip} (${host}).`,
+        summary: `Código TOTP / 2FA inválido o reutilizado en Paso 2 desde IP ${ip} (${host}).`,
       });
     });
     return {
       ok: false,
       error:
-        "Código de Microsoft Authenticator o código de recuperación inválido. Verifica los 6 dígitos actuales en tu celular.",
+        "Código de Microsoft Authenticator inválido o ya utilizado en estos 30 segundos. Espera el siguiente código en tu celular.",
     };
   }
 
   recordLoginAttempt(ip, true, cleanEmail);
-  const signedToken = signSessionToken({
-    ...session,
-    totpConfirmed: true,
-  });
+  const signedToken = signSessionToken(session);
   const store = await cookies();
   store.set(ADMIN_SESSION_COOKIE, signedToken, {
     httpOnly: true,
@@ -560,26 +716,48 @@ export async function completeAdminStep2TotpLoginAction(input: {
     maxAge: 60 * 60 * 8,
   });
 
+  const activeSession = session;
   await commerceDb.withTransaction((db, outbox) => {
     db.activeAdminSessionToken = null;
+    const target = (db.staffAccounts ?? []).find((s) => s.id === activeSession.userId);
+    if (target) {
+      target.failedLoginAttempts = 0;
+      target.lockedUntil = null;
+      if (activeSession.matchedTotpStep !== undefined) {
+        target.lastUsedTotpStep = activeSession.matchedTotpStep;
+      }
+      if (
+        activeSession.consumedRecoveryHash &&
+        Array.isArray(target.recoveryCodeHashes)
+      ) {
+        target.recoveryCodeHashes = target.recoveryCodeHashes.filter(
+          (h) => h !== activeSession.consumedRecoveryHash,
+        );
+        outbox.audit({
+          actorEmail: activeSession.email,
+          actorRole: activeSession.role,
+          action: "ADMIN_RECOVERY_CODE_CONSUMED",
+          entityType: "StaffAccount",
+          entityId: target.id,
+          summary: `Código de recuperación de un solo uso consumido e invalidado para ${activeSession.email}. Restantes: ${target.recoveryCodeHashes.length}.`,
+        });
+      }
+    }
     outbox.audit({
-      actorEmail: session.email,
-      actorRole: session.role,
+      actorEmail: activeSession.email,
+      actorRole: activeSession.role,
       action: "ADMIN_LOGIN_SUCCESS",
       entityType: "SecuritySession",
-      entityId: session.userId,
+      entityId: activeSession.userId,
       summary: `Inicio de sesión en 2 pasos (TOTP RFC 6238) autenticado con éxito desde IP ${ip} (${host}).`,
     });
   });
 
-  const snapshot = buildAdminDashboardSnapshotForSession({
-    ...session,
-    totpConfirmed: true,
-  });
+  const snapshot = buildAdminDashboardSnapshotForSession(activeSession);
   revalidatePath("/admin");
   return {
     ok: true,
-    session: { ...session, totpConfirmed: true },
+    session: activeSession,
     snapshot,
     recoveryCodesPlainOneTime,
   };
