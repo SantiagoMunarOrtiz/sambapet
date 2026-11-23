@@ -146,18 +146,26 @@ export function BrandStorySection() {
 
           <div data-story-card className="flex h-auto flex-col justify-between gap-5 lg:col-span-5">
             <figure className="relative h-auto flex-1 overflow-hidden rounded-2xl border border-line bg-bone-2">
-              <div className="relative aspect-[16/10] w-full overflow-hidden">
-                <div data-story-parallax className="absolute -inset-y-5 inset-x-0">
-                  <Image
-                    src="/images/imagenes/iamgen3.jpeg?v=2"
-                    alt="Especialista técnico de Quavite verificando el cuerpo cromado Geyser Euro y sus adaptadores"
-                    fill
-                    loading="lazy"
-                    decoding="async"
-                    sizes="(min-width: 1024px) 40vw, 100vw"
-                    className="object-cover object-center"
-                  />
-                </div>
+              <div className="relative aspect-[4/4] w-full overflow-hidden bg-char sm:aspect-[4/3]">
+                <Image
+                  src="/images/imagenes/iamgen3.jpeg?v=2"
+                  alt=""
+                  aria-hidden
+                  fill
+                  loading="lazy"
+                  decoding="async"
+                  sizes="(min-width: 1024px) 40vw, 100vw"
+                  className="scale-110 object-cover object-center opacity-35 blur-xl"
+                />
+                <Image
+                  src="/images/imagenes/iamgen3.jpeg?v=2"
+                  alt="Especialista técnico de Quavite verificando el cuerpo cromado Geyser Euro y sus adaptadores"
+                  fill
+                  loading="lazy"
+                  decoding="async"
+                  sizes="(min-width: 1024px) 40vw, 100vw"
+                  className="object-contain object-center"
+                />
               </div>
               <figcaption className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-mute sm:px-6 sm:py-4">
                 <span className="eyebrow text-ink">Respaldo Técnico</span>

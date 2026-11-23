@@ -264,18 +264,29 @@ export function QualitySection() {
               </div>
 
               {/* Visor Principal de Imagen con Pista Deslizante Fluida */}
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-char sm:aspect-[16/10]">
+              <div className="relative aspect-[4/5] w-full overflow-hidden bg-char sm:aspect-[4/3]">
                 <div
                   style={{
                     transform: `translate3d(-${activeSlide * 100}%, 0, 0)`,
                   }}
                   className="flex h-full w-full transition-transform duration-500 ease-[var(--ease-out-expo)] will-change-transform"
                 >
-                  {QUALITY_SLIDES.map((slide) => (
+                  {QUALITY_SLIDES.map((slide, idx) => (
                     <div
                       key={slide.id}
-                      className="relative h-full w-full shrink-0"
+                      className="relative h-full w-full shrink-0 overflow-hidden bg-char"
                     >
+                      {/* Fondo ambiental desenfocado para llenar bordes sin recortar la foto vertical */}
+                      <Image
+                        src={slide.src}
+                        alt=""
+                        aria-hidden
+                        fill
+                        loading="lazy"
+                        decoding="async"
+                        sizes="(min-width: 1024px) 48vw, 96vw"
+                        className="scale-110 object-cover object-center opacity-35 blur-xl"
+                      />
                       <Image
                         src={slide.src}
                         alt={slide.alt}
@@ -283,7 +294,11 @@ export function QualitySection() {
                         loading="lazy"
                         decoding="async"
                         sizes="(min-width: 1024px) 48vw, 96vw"
-                        className="object-cover object-center"
+                        className={
+                          idx === 1
+                            ? "object-contain object-center"
+                            : "object-cover object-center"
+                        }
                       />
                       <div
                         aria-hidden
