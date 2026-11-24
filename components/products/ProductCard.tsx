@@ -43,11 +43,25 @@ export function ProductCard({
   const [couponActive, setCouponActive] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
 
+  const activeVariant =
+    product.variants[selectedVariantIdx] ??
+    product.variants.find((v) => v.availableForSale) ??
+    product.variants[0];
+
+  const isFilterVariantForCoupon =
+    activeVariant?.id === "var-fil-001-ind" ||
+    (product.handle === "quavite-chrome-pro" && !activeVariant?.id?.includes("fam"));
+
   useEffect(() => {
     const syncCoupon = () => {
       try {
-        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
-        setCouponActive(saved.trim().toUpperCase() === "VIDECOL5");
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1");
+        // Predeterminado activo para el filtro de agua (FIL-001-IND)
+        if (saved === null && isFilterVariantForCoupon) {
+          setCouponActive(true);
+        } else {
+          setCouponActive((saved ?? "").trim().toUpperCase() === "VIDECOL5");
+        }
       } catch {
         // Ignore storage error
       }
@@ -58,12 +72,7 @@ export function ProductCard({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("videcol-coupon-change", syncCoupon);
     };
-  }, []);
-
-  const activeVariant =
-    product.variants[selectedVariantIdx] ??
-    product.variants.find((v) => v.availableForSale) ??
-    product.variants[0];
+  }, [isFilterVariantForCoupon]);
 
   const galleryImages =
     product.images.length > 0
@@ -121,10 +130,7 @@ export function ProductCard({
 
   const handleQuickAdd = async () => {
     if (!activeVariant || !isAvailable || adding || buyingNow) return;
-    if (
-      activeVariant.id === "var-fil-001-ind" ||
-      activeVariant.id === "var-car-001-uni"
-    ) {
+    if (isFilterVariantForCoupon) {
       try {
         window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
         window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
@@ -143,10 +149,7 @@ export function ProductCard({
 
   const handleBuyNow = async () => {
     if (!activeVariant || !isAvailable || adding || buyingNow) return;
-    if (
-      activeVariant.id === "var-fil-001-ind" ||
-      activeVariant.id === "var-car-001-uni"
-    ) {
+    if (isFilterVariantForCoupon) {
       try {
         window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
         window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
@@ -162,8 +165,7 @@ export function ProductCard({
     }
   };
 
-  const isEligibleForVidecol5Card =
-    activeVariant?.id === "var-fil-001-ind" || activeVariant?.id === "var-car-001-uni";
+  const isEligibleForVidecol5Card = isFilterVariantForCoupon;
   const videcol5CardDiscount = isEligibleForVidecol5Card
     ? Math.round(currentPriceNum * 0.05)
     : 0;

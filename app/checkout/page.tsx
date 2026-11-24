@@ -313,24 +313,24 @@ export default function CheckoutPage() {
 
   const subtotalCop = Number(cart.cost.subtotalAmount.amount) || 0;
 
-  // Auto-apply saved VIDECOL5 coupon from sessionStorage ONLY when cart contains an eligible water filter/cartridge SKU
+  // Auto-apply saved VIDECOL5 coupon from sessionStorage ONLY when cart contains the Water Filter (var-fil-001-ind)
   useEffect(() => {
     if (cart.lines.length === 0) return;
     const rafId = window.requestAnimationFrame(() => {
       try {
-        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
-        if (!savedCoupon || !savedCoupon.trim()) return;
-        const cleanCode = savedCoupon.trim().toUpperCase();
-        const hasEligibleForVidecol5 = cart.lines.some(
-          (l) =>
-            l.merchandise.id === "var-fil-001-ind" ||
-            l.merchandise.id === "var-car-001-uni",
+        const hasFilterInCart = cart.lines.some(
+          (l) => l.merchandise.id === "var-fil-001-ind",
         );
-        if (cleanCode === "VIDECOL5" && !hasEligibleForVidecol5) {
-          return;
+        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
+        const cleanCode = (savedCoupon ?? "").trim().toUpperCase();
+        if (hasFilterInCart) {
+          const codeToUse = cleanCode || "VIDECOL5";
+          setDiscountInput((prev) => prev || codeToUse);
+          setAppliedDiscountCode((prev) => prev || codeToUse);
+        } else if (cleanCode && cleanCode !== "VIDECOL5") {
+          setDiscountInput((prev) => prev || cleanCode);
+          setAppliedDiscountCode((prev) => prev || cleanCode);
         }
-        setDiscountInput((prev) => prev || cleanCode);
-        setAppliedDiscountCode((prev) => prev || cleanCode);
       } catch {
         // Ignore storage error
       }

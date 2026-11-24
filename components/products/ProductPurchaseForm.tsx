@@ -24,20 +24,6 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
   const [crossSellAdded, setCrossSellAdded] = useState(false);
   const [couponApplied, setCouponApplied] = useState(false);
 
-  useEffect(() => {
-    const rafId = window.requestAnimationFrame(() => {
-      try {
-        const saved = window.sessionStorage.getItem(ACTIVE_COUPON_STORAGE_KEY);
-        if (saved && saved.toUpperCase() === "VIDECOL5") {
-          setCouponApplied(true);
-        }
-      } catch {
-        // Ignore storage error
-      }
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, []);
-
   const selectedVariant: ProductVariant | undefined =
     product.variants.find((v) => v.id === selectedVariantId) ?? product.variants[0];
 
@@ -54,8 +40,25 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
   const isPackOfThree =
     variantId === "var-car-001-anu" ||
     (product.handle === "cartucho-aragon-multietapa" && variantId.includes("anu"));
-  const isEligibleForVidecol5 = isIndividualFilter || isIndividualCartridge;
+  // El bono VIDECOL5 solo sale predeterminado en el Filtro de Agua (FIL-001-IND)
+  const isEligibleForVidecol5 = isIndividualFilter;
   const isEcological = product.businessLine === "ECOLOGICAL_PRODUCTS";
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        if (isIndividualFilter) {
+          window.sessionStorage.setItem(ACTIVE_COUPON_STORAGE_KEY, "VIDECOL5");
+          setCouponApplied(true);
+        } else {
+          setCouponApplied(false);
+        }
+      } catch {
+        // Ignore storage error
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isIndividualFilter]);
 
   const basePriceCop = Number(
     selectedVariant?.price.amount ?? product.priceRange.minVariantPrice.amount,

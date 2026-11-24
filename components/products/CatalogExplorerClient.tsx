@@ -188,13 +188,14 @@ export function CatalogExplorerClient({
 
   return (
     <div className="space-y-6">
-      {/* Banner Interactivo de Bono VIDECOL5 en el Catálogo */}
+      {/* Banner Interactivo de Bono VIDECOL5 en el Catálogo (Solo visible cuando no está en Desechables Ecológicos) */}
+      {selectedLine !== "ECOLOGICAL_PRODUCTS" && (
       <div className="mt-3 rounded-2xl border-2 border-[#047857] bg-gradient-to-r from-[#ECFDF5] via-white to-[#ECFDF5] p-4 shadow-sm sm:mt-4 sm:p-5">
         <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white">
-                🎟️ Bono Oficial en Filtros y Cartuchos
+                🎟️ Bono Exclusivo en Filtro de Agua
               </span>
               <span className="rounded-lg border border-dashed border-[#047857] bg-white px-2.5 py-0.5 font-mono text-xs font-black text-[#047857]">
                 VIDECOL5
@@ -202,8 +203,8 @@ export function CatalogExplorerClient({
             </div>
             <p className="mt-1 text-sm font-bold text-ink">
               {couponApplied
-                ? "✓ Bono VIDECOL5 activo: Purificador a $303.999 COP (-$16.000) y Cartucho a $42.749 COP (-$2.250)"
-                : "Aplica el código VIDECOL5 aquí para ver y comprar tu Filtro Purificador a $303.999 COP (Antes $319.999)"}
+                ? "✓ Bono VIDECOL5 activo en el Purificador de Grifo: queda en $303.999 COP (ahorras -$16.000 COP)"
+                : "Aplica el código VIDECOL5 aquí para comprar tu Filtro Purificador a $303.999 COP (Antes $319.999)"}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -244,6 +245,7 @@ export function CatalogExplorerClient({
           </div>
         </div>
       </div>
+      )}
 
       {/* Panel Consolidado de Búsqueda, Líneas, Categorías, Precios y Ordenamiento */}
       <div className="mt-3 rounded-2xl border border-[#047857]/20 bg-white p-4 shadow-2xs sm:mt-4 sm:p-5">

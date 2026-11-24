@@ -31,11 +31,17 @@ export function ProductsSection({
   useEffect(() => {
     const syncCoupon = () => {
       try {
-        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
-        const isVidecol5 = saved.trim().toUpperCase() === "VIDECOL5";
-        setCouponApplied(isVidecol5);
-        if (isVidecol5) {
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1");
+        if (saved === null) {
+          window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+          setCouponApplied(true);
           setCouponInput("VIDECOL5");
+        } else {
+          const isVidecol5 = saved.trim().toUpperCase() === "VIDECOL5";
+          setCouponApplied(isVidecol5);
+          if (isVidecol5) {
+            setCouponInput("VIDECOL5");
+          }
         }
       } catch {
         // Ignore storage error
@@ -170,13 +176,14 @@ export function ProductsSection({
           </div>
         </div>
 
-        {/* Banner Interactivo de Bono de Descuento en Página Principal */}
+        {/* Banner Interactivo de Bono de Descuento (Solo visible para la línea de Filtros de Agua) */}
+        {selectedLine !== "ECOLOGICAL_PRODUCTS" && (
         <div className="mt-6 rounded-2xl border-2 border-[#047857] bg-gradient-to-r from-[#ECFDF5] via-white to-[#ECFDF5] p-4 shadow-sm sm:p-5">
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white">
-                  🎟️ Bono Oficial en Filtros de Agua
+                  🎟️ Bono Exclusivo en Filtro de Agua
                 </span>
                 <span className="rounded-lg border border-dashed border-[#047857] bg-white px-2.5 py-0.5 font-mono text-xs font-black text-[#047857]">
                   VIDECOL5
@@ -184,11 +191,11 @@ export function ProductsSection({
               </div>
               <p className="text-sm font-bold text-ink sm:text-base">
                 {couponApplied
-                  ? "✓ Bono VIDECOL5 aplicado en la tienda: Filtro a $303.999 COP (ahorras $16.000) y Cartucho a $42.749 COP"
+                  ? "✓ Bono VIDECOL5 activo en tu Filtro Purificador: queda en $303.999 COP (ahorras -$16.000 COP)"
                   : "Aplica el bono VIDECOL5 aquí y lleva el Purificador Geyser Euro a $303.999 COP (Precio sin bono $319.999)"}
               </p>
               <p className="text-xs text-mute">
-                5% de descuento directo en el Filtro Individual (FIL-001-IND) y Cartucho Aragon Individual (CAR-001-UNI) + Envío GRATIS pagando en línea.
+                5% de descuento directo exclusivo para el Purificador de Grifo Individual (FIL-001-IND) + Envío GRATIS pagando en línea.
               </p>
             </div>
 
@@ -243,6 +250,7 @@ export function ProductsSection({
             </p>
           )}
         </div>
+        )}
 
         {/* Selector Deslizable de Línea de Negocio (Optimizado para Mobile, Tablet y Desktop) */}
         <div className="mt-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center">

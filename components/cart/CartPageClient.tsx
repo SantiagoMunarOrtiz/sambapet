@@ -31,9 +31,8 @@ export function CartPageClient() {
   }, []);
 
   const eligibleSubtotalForVidecol5 = cart.lines.reduce((sum, l) => {
-    const isIndivEligible =
-      l.merchandise.id === "var-fil-001-ind" || l.merchandise.id === "var-car-001-uni";
-    return isIndivEligible ? sum + Number(l.cost.totalAmount.amount) : sum;
+    const isFilterIndiv = l.merchandise.id === "var-fil-001-ind";
+    return isFilterIndiv ? sum + Number(l.cost.totalAmount.amount) : sum;
   }, 0);
   const videcol5DiscountCop =
     activeCouponCode === "VIDECOL5" && eligibleSubtotalForVidecol5 > 0
@@ -199,7 +198,8 @@ export function CartPageClient() {
           </div>
         )}
 
-        {/* Bloque Aplicar Bono VIDECOL5 en /cart */}
+        {/* Bloque Aplicar Bono VIDECOL5 en /cart (Solo cuando el carrito contiene el Filtro de Agua) */}
+        {eligibleSubtotalForVidecol5 > 0 && (
         <div className="mt-5 rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3.5 text-xs">
           {videcol5DiscountCop > 0 ? (
             <div className="flex items-center justify-between gap-2">
@@ -208,7 +208,7 @@ export function CartPageClient() {
                   ✓ Bono VIDECOL5 aplicado. Ahorraste ${videcol5DiscountCop.toLocaleString("es-CO")} COP
                 </p>
                 <p className="mt-0.5 text-[11px] text-mute">
-                  5% de descuento sobre tus unidades individuales elegibles.
+                  5% de descuento sobre tu Filtro Purificador Individual.
                 </p>
               </div>
               <button
@@ -227,10 +227,10 @@ export function CartPageClient() {
                 Quitar
               </button>
             </div>
-          ) : eligibleSubtotalForVidecol5 > 0 ? (
+          ) : (
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="font-bold text-ink">Bono piloto VIDECOL5 (-5%)</p>
+                <p className="font-bold text-ink">Bono Exclusivo Filtro VIDECOL5 (-5%)</p>
                 <p className="mt-0.5 text-[11px] text-mute">
                   Ahorra ${Math.round(eligibleSubtotalForVidecol5 * 0.05).toLocaleString("es-CO")} COP en tu pedido.
                 </p>
@@ -253,12 +253,9 @@ export function CartPageClient() {
                 Aplicar bono
               </button>
             </div>
-          ) : (
-            <p className="text-[11px] text-mute">
-              El bono <strong>VIDECOL5</strong> (-5%) aplica sobre las unidades individuales FIL-001-IND y CAR-001-UNI; no es acumulable con packs ni tarifas mayoristas.
-            </p>
           )}
         </div>
+        )}
 
         <div className="mt-5 space-y-2 border-t border-line pt-4 text-sm">
           <div className="flex items-baseline justify-between">

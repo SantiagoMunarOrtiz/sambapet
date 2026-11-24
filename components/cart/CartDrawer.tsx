@@ -56,9 +56,8 @@ export function CartDrawer() {
   }, []);
 
   const eligibleSubtotalForVidecol5 = cart.lines.reduce((sum, l) => {
-    const isIndivEligible =
-      l.merchandise.id === "var-fil-001-ind" || l.merchandise.id === "var-car-001-uni";
-    return isIndivEligible ? sum + Number(l.cost.totalAmount.amount) : sum;
+    const isFilterIndiv = l.merchandise.id === "var-fil-001-ind";
+    return isFilterIndiv ? sum + Number(l.cost.totalAmount.amount) : sum;
   }, 0);
   const videcol5DiscountCop =
     activeCouponCode === "VIDECOL5" && eligibleSubtotalForVidecol5 > 0
@@ -71,10 +70,18 @@ export function CartDrawer() {
     (l) => l.merchandise.id === "var-car-001-uni" || l.merchandise.id === "var-car-001-anu",
   );
 
+  // Solo mostrar el bono flotante en la portada, en la ficha del filtro o si el cliente tiene el filtro en su carrito
+  const isEcologicalProductRoute =
+    (pathname?.startsWith("/products/") &&
+      !pathname.startsWith("/products/quavite-chrome-pro")) ||
+    pathname?.startsWith("/collections/ecological-products") ||
+    pathname?.startsWith("/collections/compostable");
+
   const isCheckoutOrAdmin =
     pathname?.startsWith("/checkout") ||
     pathname?.startsWith("/admin") ||
-    pathname?.startsWith("/cart");
+    pathname?.startsWith("/cart") ||
+    (isEcologicalProductRoute && !hasFilterInCart);
 
   // Recordatorio en el título de la pestaña del navegador cuando el usuario cambia de pestaña con productos en el carrito
   useEffect(() => {
@@ -383,7 +390,8 @@ export function CartDrawer() {
                 </div>
               )}
 
-              {/* Botón Directo Aplicar Bono VIDECOL5 en Carrito */}
+              {/* Botón Directo Aplicar Bono VIDECOL5 en Carrito (Solo cuando el carrito contiene el Filtro de Agua) */}
+              {eligibleSubtotalForVidecol5 > 0 && (
               <div className="rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3 text-xs">
                 {videcol5DiscountCop > 0 ? (
                   <div className="flex items-center justify-between gap-2">
@@ -392,7 +400,7 @@ export function CartDrawer() {
                         ✓ Bono VIDECOL5 aplicado. Ahorraste ${videcol5DiscountCop.toLocaleString("es-CO")} COP
                       </p>
                       <p className="text-[11px] text-mute">
-                        5% aplicado sobre tus unidades individuales elegibles.
+                        5% aplicado sobre tu Filtro Purificador Individual.
                       </p>
                     </div>
                     <button
@@ -411,12 +419,12 @@ export function CartDrawer() {
                       Quitar
                     </button>
                   </div>
-                ) : eligibleSubtotalForVidecol5 > 0 ? (
+                ) : (
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="font-bold text-ink">Bono piloto VIDECOL5 (-5%)</p>
+                      <p className="font-bold text-ink">Bono Exclusivo Filtro VIDECOL5 (-5%)</p>
                       <p className="text-[11px] text-mute">
-                        Ahorra ${Math.round(eligibleSubtotalForVidecol5 * 0.05).toLocaleString("es-CO")} COP en tu pedido.
+                        Ahorra ${Math.round(eligibleSubtotalForVidecol5 * 0.05).toLocaleString("es-CO")} COP en tu purificador.
                       </p>
                     </div>
                     <button
@@ -437,12 +445,9 @@ export function CartDrawer() {
                       Aplicar bono
                     </button>
                   </div>
-                ) : (
-                  <p className="text-[11px] text-mute">
-                    El bono minorista <strong>VIDECOL5</strong> (-5%) aplica únicamente a unidades individuales de filtro (FIL-001-IND) y cartucho (CAR-001-UNI); no es acumulable con packs ni tarifas mayoristas.
-                  </p>
                 )}
               </div>
+              )}
 
               <div className="space-y-1.5 text-xs">
                 <div className="flex items-baseline justify-between">
