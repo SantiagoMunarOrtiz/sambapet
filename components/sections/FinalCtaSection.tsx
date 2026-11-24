@@ -58,23 +58,23 @@ export function FinalCtaSection() {
                   decoding="async"
                   className="size-10"
                 />
-                <span className="eyebrow text-sand">Quavite</span>
+                <span className="eyebrow text-sand">VIDECOL</span>
               </div>
 
               <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-3.5 text-bone sm:mt-5">
-                Agua pura en tu grifo hoy. Pagas al recibir en casa.
+                Filtro de agua para tu grifo, con cartucho reemplazable.
               </h2>
 
               <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
-                Instala en 3 minutos sin herramientas. Envío rápido a toda Colombia con Pago Contra Entrega, Wompi o Mercado Pago.
+                Envío gratis pagando en línea (Wompi, Mercado Pago o Nequi / Llave / DaviPlata / Bancolombia). En contraentrega pagas el envío hoy y los productos al recibir en casa.
               </p>
 
               <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">
-                <Link href="/products" className="btn btn-light arrow-link w-full md:w-auto">
-                  Pedir Mi Purificador Ahora <ArrowRight />
+                <Link href="/products/quavite-chrome-pro" className="btn btn-light arrow-link w-full md:w-auto">
+                  Ver el filtro <ArrowRight />
                 </Link>
-                <Link href="/#contact" className="btn btn-ghost-light w-full md:w-auto">
-                  Cotizar Mayorista / B2B
+                <Link href="/distribuidores" className="btn btn-ghost-light w-full md:w-auto">
+                  Cotizar por volumen / B2B
                 </Link>
               </div>
             </div>

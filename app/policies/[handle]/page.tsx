@@ -8,70 +8,70 @@ const POLICIES: Record<
   { title: string; subtitle: string; sections: Array<{ heading: string; body: string }> }
 > = {
   privacy: {
-    title: "Política de Privacidad",
-    subtitle: "Cómo Quavite protege los datos de clientes, analíticas y solicitudes corporativas B2B.",
+    title: "Política de Privacidad · VIDECOL",
+    subtitle: "Cómo VIDECOL PRODUCTOS ECOLÓGICOS SAS protege los datos personales (Ley 1581 de 2012 y Ley 2300 de 2023).",
     sections: [
       {
         heading: "1. Información que Recopilamos",
-        body: "Cuando exploras nuestro catálogo de purificadores, agregas productos al carrito o envías una solicitud comercial B2B, recopilamos únicamente los datos necesarios para atender tu pedido — como la cookie de sesión del carrito, los datos de contacto suministrados en el formulario B2B y la información de pago procesada directamente por Shopify.",
+        body: "Cuando exploras nuestro catálogo de purificadores y productos ecológicos, agregas productos al carrito o envías una solicitud comercial B2B, recopilamos únicamente los datos necesarios para atender tu pedido y gestionar el despacho nacional.",
       },
       {
-        heading: "2. Cookies y Analíticas de Shopify",
-        body: "Las cookies esenciales mantienen activo tu carrito entre páginas. Los eventos de analítica solo se envían a Shopify cuando otorgas tu consentimiento expreso.",
+        heading: "2. Consentimiento Separado para Recordatorios de Carrito",
+        body: "Las notificaciones operativas del estado de tu pedido y guía de transporte son independientes de los recordatorios comerciales. Solo enviamos recordatorios de carrito abandonado por correo electrónico si marcas voluntariamente la casilla opcional de autorización y únicamente dentro del horario permitido en Colombia (Ley 2300 de 2023), con enlace de cancelación inmediata en cada mensaje.",
       },
       {
         heading: "3. Protección de Datos",
-        body: "Quavite no vende información personal. Todas las transacciones comerciales y cuentas de usuario se procesan en la infraestructura segura de Shopify.",
+        body: "VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642) no vende información personal. Todas las transacciones se procesan bajo cifrado seguro.",
       },
     ],
   },
   terms: {
-    title: "Términos del Servicio",
-    subtitle: "Condiciones aplicables a compras de purificadores al detal y solicitudes corporativas en Quavite.",
+    title: "Términos del Servicio · VIDECOL",
+    subtitle: "Condiciones aplicables a compras al detal, promociones con incentivos (Circular Única SIC Título II) y solicitudes corporativas en VIDECOL.",
     sections: [
       {
-        heading: "1. Productos y Especificaciones",
-        body: "Todas las descripciones de sistemas de filtración, cartuchos de recambio Aragon y precios se administran a través de Shopify. Nos reservamos el derecho de actualizar la disponibilidad según inventario.",
+        heading: "1. Productos, Especificaciones y Bono Piloto VIDECOL5",
+        body: "Los precios están expresados en pesos colombianos (COP) con IVA incluido. El bono promocional VIDECOL5 otorga un 5 % de descuento exclusivamente sobre las referencias individuales elegibles FIL-001-IND ($300.000 -> $285.000 COP) y CAR-001-UNI ($40.000 -> $38.000 COP) durante su vigencia publicada (24 de noviembre de 2026 al 31 de enero de 2027 o hasta agotar existencias). Un uso por pedido; no aplica ni es acumulable con packs (CAR-002-PACK3, KIT-001-FAM), tarifas mayoristas B2B, flete ni otros cupones.",
       },
       {
         heading: "2. Pago y Checkout",
-        body: "Todos los pedidos de tienda se completan a través del checkout cifrado y alojado por Shopify.",
+        body: "Cada pedido muestra por separado cuánto pagas hoy ('Pagas hoy') y cuánto pagas al recibir ('Pagas al recibir') antes de confirmar la orden.",
       },
       {
         heading: "3. Proyectos Corporativos y B2B",
-        body: "Las órdenes de dotación empresarial, HORECA o distribución mayorista se rigen por acuerdos comerciales directos con nuestro equipo de ingeniería comercial.",
+        body: "Las órdenes de dotación empresarial, HORECA o distribución mayorista se cotizan por volumen en /distribuidores de manera independiente de los bonos minoristas.",
       },
     ],
   },
   shipping: {
     title: "Política de Envíos · VIDECOL",
-    subtitle: "Envío GRATIS ($0 COP) en todo pedido que no sea Contra Entrega a nivel nacional en Colombia.",
+    subtitle: "Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir.",
     sections: [
       {
-        heading: "1. Todo Envío que No Sea Contra Entrega es GRATIS ($0 COP)",
-        body: "Todos los pedidos pagados mediante Wompi (PSE, Nequi, Botón Bancolombia, Tarjetas Débito o Crédito), Mercado Pago o Transferencia Bancaria tienen Envío 100% GRATIS ($0 COP) a cualquier municipio o ciudad de Colombia, sin monto mínimo de compra.",
+        heading: "1. Envío Gratis Pagando en Línea ($0 COP)",
+        body: "Todos los pedidos pagados 100% en línea mediante Wompi Bancolombia (PSE, Nequi, Botón Bancolombia, Tarjetas Débito o Crédito), Mercado Pago o transferencia directa verificada por Nequi, Llave (Bre-B / Transfiya), DaviPlata o Bancolombia tienen Envío 100% GRATIS ($0 COP) a cualquier municipio o ciudad de Colombia.",
       },
       {
         heading: "2. Envíos con Pago Contra Entrega (Coordinadora)",
-        body: "Si eliges la modalidad de Pago Contra Entrega, el sistema calcula y muestra de manera transparente la tarifa de envío y recaudo de la transportadora (Coordinadora Mercantil) antes de confirmar tu pedido. También puedes elegir la opción 'Paga el envío ahora y los productos al recibir' para despacho prioritario.",
+        body: "En contraentrega con Coordinadora Mercantil pagas el envío hoy (según la cotización vigente de tu ciudad o municipio mostrada en el checkout) para confirmar tu despacho y pagas el valor de los productos en efectivo al recibir el paquete en tu dirección.",
       },
       {
         heading: "3. Despachos Mayoristas para Distribuidores",
-        body: "Los envíos por volumen para nuestra red de distribuidores autorizados VIDECOL se despachan desde nuestras bodegas principales en Bogotá y Medellín con seguimiento en tiempo real en /rastrear.",
+        body: "Los envíos por volumen para nuestra red de distribuidores autorizados VIDECOL se despachan desde nuestras bodegas principales en Bogotá con seguimiento en tiempo real en /rastrear.",
       },
     ],
   },
   returns: {
-    title: "Política de Devoluciones y Garantía",
-    subtitle: "Garantía de calidad hidráulica y atención de novedades en tu pedido Quavite.",
+    title: "Política de Devoluciones y Garantía · VIDECOL",
+    subtitle: "Garantía de calidad hidráulica y atención de novedades en tu pedido VIDECOL.",
     sections: [
       {
         heading: "1. Compromiso de Calidad y Garantía",
-        body: "Cada sistema Quavite y sus sellos hidrostáticos son verificados antes del despacho. Si algún componente presenta defectos de fábrica o daños durante el transporte, contáctanos con tu número de pedido para gestionar el cambio o garantía.",
+        body: "Cada sistema VIDECOL (Tecnología Geyser Euro Ref. 61005) y sus sellos hidrostáticos son verificados antes del despacho. Si algún componente presenta defectos de fábrica o daños durante el transporte, contáctanos con tu número de pedido para gestionar el cambio o garantía. Todo reembolso respeta el precio realmente pagado por línea y el dinero efectivamente recibido por el medio de pago correspondiente.",
       },
       {
         heading: "2. Lineamientos de Higiene Hidráulica",
-        body: "Por razones de higiene y seguridad sanitaria del agua, los cartuchos purificadores Aragon cuyo sello termoencogible haya sido abierto o usado no pueden reingresar a inventario. Nuestro equipo técnico está disponible para asesorarte en la instalación con los adaptadores incluidos.",
+        body: "Por razones de higiene y seguridad sanitaria del agua, los cartuchos purificadores Aragon cuyo sello termoencogible haya sido abierto o usado no pueden reingresar a inventario disponible.",
       },
     ],
   },
@@ -104,7 +104,7 @@ async function PolicyContent({ params }: Props) {
   return (
     <div className="container-x">
       <div className="mx-auto max-w-3xl">
-        <p className="eyebrow text-sage-deep">Legal y Garantía Quavite</p>
+        <p className="eyebrow text-sage-deep">Legal y Garantía VIDECOL</p>
         <h1 className="display-l mt-2.5 text-ink sm:mt-3">{policy.title}</h1>
         <p className="lede mt-3 text-mute sm:mt-4">{policy.subtitle}</p>
 

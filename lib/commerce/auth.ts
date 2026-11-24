@@ -1260,6 +1260,61 @@ export function assertEffectiveModuleAction(
 }
 
 /**
+ * Enforces that a payment or bank-transfer reconciliation action is executed ONLY by an account
+ * with explicit financial/reconciliation authorization:
+ * - Canonical OWNER (Santi)
+ * - ADMIN_PRO (Cristian & Jennifer)
+ * - Operational ADMIN or SALES_MANAGER (unless restricted by a custom role without 'approve')
+ * - Custom role explicitly granted `payments: ["approve"]` or `orders: ["approve"]`
+ * Blocks WAREHOUSE_OPERATOR, SUPPORT, MARKETING, VIEWER, and custom roles lacking approval permission.
+ */
+export function assertPaymentReconciliationPermission(
+  session: AdminSession | null,
+  customRoles?: CustomRoleDefinition[],
+  targetWarehouseId?: string | null,
+): { session: AdminSession; effectiveAccess: EffectiveRoleAccessSummary } {
+  if (!session) {
+    throw new Error(
+      "No autorizado: Debes iniciar sesión para conciliar o confirmar abonos bancarios.",
+    );
+  }
+  const effectiveAccess = resolveEffectiveRolePermissions(session, customRoles);
+  if (effectiveAccess.isExecutive) {
+    return { session, effectiveAccess };
+  }
+
+  const activeCustomRole =
+    session.customRoleId && Array.isArray(customRoles)
+      ? customRoles.find((r) => r.id === session.customRoleId && !r.archived)
+      : undefined;
+
+  if (activeCustomRole) {
+    const canApprovePayment =
+      Boolean(effectiveAccess.modulePermissions.payments?.includes("approve")) ||
+      Boolean(effectiveAccess.modulePermissions.orders?.includes("approve"));
+    if (!canApprovePayment) {
+      throw new Error(
+        `Acceso denegado (Permiso de Conciliación Requerido): El puesto personalizado '${effectiveAccess.roleName}' no tiene permiso financiero ('approve' en pagos/pedidos) para confirmar abonos en cuenta.`,
+      );
+    }
+  } else {
+    const canStandardRoleReconcile =
+      session.role === "ADMIN" || session.role === "SALES_MANAGER";
+    if (!canStandardRoleReconcile) {
+      throw new Error(
+        `Acceso denegado (Permiso de Conciliación Requerido): El rol '${session.role}' no tiene autorización financiera para confirmar abonos ni conciliar transferencias.`,
+      );
+    }
+  }
+
+  if (targetWarehouseId) {
+    assertWarehouseScope(session, targetWarehouseId, effectiveAccess.allowedWarehouseIds);
+  }
+
+  return { session, effectiveAccess };
+}
+
+/**
  * Verifies that an authenticated session's underlying staff account has not been
  * suspended, deleted, or downgraded in persistent storage since the token was issued,
  * and checks cross-instance session revocation (`revokedSessionIds`).

@@ -46,9 +46,9 @@ const PROCESS_STEPS: ProcessStep[] = [
   },
   {
     number: "06",
-    title: "Flujo Instantáneo 2 L/min",
-    summary: "3.000 L de capacidad real",
-    detail: "Agua pura al abrir el grifo con aviso automático de recambio.",
+    title: "Caudal Óptimo hasta 0,5 L/min",
+    summary: "3.000 L de capacidad (Ref. 61005)",
+    detail: "Filtración certificada Geyser Euro al abrir el grifo con auto-indicación de recambio.",
   },
 ];
 

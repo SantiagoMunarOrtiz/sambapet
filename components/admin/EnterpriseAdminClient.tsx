@@ -359,6 +359,12 @@ export function EnterpriseAdminClient({
   const [mpAccessTokenInput, setMpAccessTokenInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedWarehouseFilter, setSelectedWarehouseFilter] = useState<string>("ALL");
+  const [transferChannelFilter, setTransferChannelFilter] = useState<
+    "ALL" | "NEQUI" | "LLAVE_BREB" | "DAVIPLATA" | "BANCOLOMBIA"
+  >("ALL");
+  const [transferReconcileInputs, setTransferReconcileInputs] = useState<
+    Record<string, { amountCop: string; bankRef: string }>
+  >({});
 
   // Inventory adjustment form state
   const [adjVariantId, setAdjVariantId] = useState(
@@ -810,7 +816,8 @@ export function EnterpriseAdminClient({
         o.fulfillmentLifecycleStatus !== "DELIVERED" &&
         o.fulfillmentLifecycleStatus !== "SHIPPED";
       const isManualTransferPending =
-        o.paymentProvider === "MANUAL_TRANSFER" && o.paymentStatus === "pending";
+        o.paymentProvider === "MANUAL_TRANSFER" &&
+        (o.paymentStatus === "pending" || o.paymentStatus === "on_hold");
       return needsCodConfirm || needsShipment || isManualTransferPending;
     });
   }, [data.orders]);
@@ -2219,18 +2226,29 @@ export function EnterpriseAdminClient({
                       >
                         <div>
                           <span className="rounded bg-amber-200 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-950">
-                            PEDIDO POR ATENDER
+                            {ord.paymentProvider === "MANUAL_TRANSFER" &&
+                            (ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold")
+                              ? "Transferencia pendiente de verificación"
+                              : "PEDIDO POR ATENDER"}
                           </span>
                           <strong className="ml-2 text-slate-900">
                             {ord.orderNumber} — {ord.customerName} ({cop(ord.total)})
                           </strong>
                           <p className="mt-1 text-slate-700">
-                            {ord.paymentProvider === "CASH_ON_DELIVERY" &&
-                            ord.codControl?.confirmationStatus === "AWAITING_CONFIRMATION"
-                              ? "Contra Entrega: falta confirmar teléfono y dirección con el cliente antes de despachar."
-                              : ord.paymentStatus === "pending"
-                                ? "Pago pendiente de confirmación."
-                                : "Listo para preparar paquete y generar guía de envío."}
+                            {ord.paymentProvider === "MANUAL_TRANSFER" &&
+                            (ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold")
+                              ? `Transferencia pendiente de verificación (${
+                                  ord.transferReconciliation?.channelLabel ??
+                                  ord.paymentMethodLabel
+                                }) · Pagas hoy: ${cop(ord.amountDueNowCop ?? ord.total)} · Pagas al recibir: ${cop(
+                                  ord.remainingBalanceOnDeliveryCop ?? 0,
+                                )}`
+                              : ord.paymentProvider === "CASH_ON_DELIVERY" &&
+                                  ord.codControl?.confirmationStatus === "AWAITING_CONFIRMATION"
+                                ? "Contra Entrega: falta confirmar teléfono y dirección con el cliente antes de despachar."
+                                : ord.paymentStatus === "pending"
+                                  ? "Pago pendiente de confirmación."
+                                  : "Listo para preparar paquete y generar guía de envío."}
                           </p>
                         </div>
                         <button
@@ -2601,7 +2619,7 @@ export function EnterpriseAdminClient({
                         : "border border-slate-300 bg-slate-50 text-slate-700"
                     }`}
                   >
-                    ✓ Pedidos Reales y Nequi/Llave ({confirmedAndTransferOrders.length})
+                    ✓ Pedidos y Nequi / Llave / DaviPlata / Bancolombia ({confirmedAndTransferOrders.length})
                   </button>
                   <button
                     type="button"
@@ -2629,7 +2647,7 @@ export function EnterpriseAdminClient({
                         : "border border-slate-300 bg-slate-50 text-slate-600"
                     }`}
                   >
-                    ⏳ Intentos en Pasarela sin Pagar ({uncompletedGatewayAttempts.length})
+                    ⏳ Intentos en pasarela sin pagar ({uncompletedGatewayAttempts.length})
                   </button>
                   <button
                     type="button"
@@ -2642,9 +2660,14 @@ export function EnterpriseAdminClient({
                           "Cliente",
                           "Documento",
                           "Ciudad",
+                          "Modalidad / Canal",
                           "Estado Pedido",
                           "Estado Pago",
                           "Estado Envío",
+                          "Pagas hoy COP",
+                          "Pagas al recibir COP",
+                          "Abono Verificado COP",
+                          "Liquidación Transportadora",
                           "Total COP",
                         ],
                         confirmedAndTransferOrders.map((o) => [
@@ -2653,9 +2676,14 @@ export function EnterpriseAdminClient({
                           o.customerName,
                           o.customerDocument,
                           o.shippingAddress.city,
+                          o.transferReconciliation?.channelLabel ?? o.paymentMethodLabel,
                           o.status,
                           o.paymentStatus,
                           o.fulfillmentStatus,
+                          o.amountDueNowCop ?? o.total,
+                          o.remainingBalanceOnDeliveryCop ?? 0,
+                          o.paidAmountCop ?? (o.paymentStatus === "paid" ? o.total : 0),
+                          o.codControl?.carrierSettlementStatus ?? "NOT_APPLICABLE",
                           o.total,
                         ]),
                       )
@@ -2665,6 +2693,33 @@ export function EnterpriseAdminClient({
                     ↓ Exportar Pedidos CSV
                   </button>
                 </div>
+              </div>
+
+              {/* Filtro Rápido por Canal de Transferencia (Nequi, Llave, DaviPlata, Bancolombia) */}
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
+                <span className="font-bold text-slate-700">Filtrar canal transferencia:</span>
+                {(
+                  [
+                    { id: "ALL", label: "Todos los canales" },
+                    { id: "NEQUI", label: "Nequi" },
+                    { id: "LLAVE_BREB", label: "Llave (Bre-B / Transfiya)" },
+                    { id: "DAVIPLATA", label: "DaviPlata" },
+                    { id: "BANCOLOMBIA", label: "Bancolombia" },
+                  ] as const
+                ).map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => setTransferChannelFilter(ch.id)}
+                    className={`rounded-lg px-2.5 py-1 font-semibold ${
+                      transferChannelFilter === ch.id
+                        ? "bg-[#047857] text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {ch.label}
+                  </button>
+                ))}
               </div>
 
               {/* Configuración Global de Contra Entrega (Coordinadora) y Controles de Pedidos Rechazados */}
@@ -2690,33 +2745,9 @@ export function EnterpriseAdminClient({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-2xs">
-                      <input
-                        type="checkbox"
-                        checked={data.codSettings?.allowFullCodWithoutAdvance ?? true}
-                        onChange={(e) => {
-                          const nextVal = e.target.checked;
-                          startTransition(async () => {
-                            try {
-                              await adminUpdateCodSettingsAction({
-                                allowFullCodWithoutAdvance: nextVal,
-                              });
-                              await refreshSnapshot();
-                              showToast(
-                                "ok",
-                                nextVal
-                                  ? "Habilitado Pago Contra Entrega total sin anticipo de envío."
-                                  : "Ahora todos los pedidos Contra Entrega requieren pagar el envío por adelantado.",
-                              );
-                            } catch (err) {
-                              showToast("err", err instanceof Error ? err.message : "Error");
-                            }
-                          });
-                        }}
-                        className="size-4 accent-[#047857]"
-                      />
-                      <span>Permitir Contra Entrega total sin anticipo</span>
-                    </label>
+                    <span className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs">
+                      🔒 Contra Entrega total sin anticipo (COD_FULL_ON_DELIVERY): Bloqueado para pedidos nuevos (solo consulta histórica)
+                    </span>
                   </div>
                 </div>
               </div>
@@ -2737,7 +2768,7 @@ export function EnterpriseAdminClient({
                     <p className="mt-1">
                       {showUncompletedGatewayAttempts
                         ? "Aquí solo se listan las sesiones donde alguien abrió Wompi o Mercado Pago y cerró la ventana sin pagar (su reserva temporal expira a los 30 minutos)."
-                        : "Cuando un cliente complete su pago en Wompi/Mercado Pago o registre su transferencia por Nequi / Llave / DaviPlata, aparecerá aquí al instante."}
+                        : "Cuando un cliente complete su pago en Wompi/Mercado Pago o registre su transferencia por Nequi / Llave / DaviPlata / Bancolombia, aparecerá aquí al instante."}
                     </p>
                   </div>
                 ) : (
@@ -2747,13 +2778,17 @@ export function EnterpriseAdminClient({
                       ? ordersRequiringAttention
                       : confirmedAndTransferOrders
                   )
-                    .filter(
-                      (o) =>
-                        !searchQuery.trim() ||
-                        `${o.orderNumber} ${o.customerName} ${o.customerEmail} ${o.shippingAddress.city}`
-                          .toLowerCase()
-                          .includes(searchQuery.toLowerCase()),
-                    )
+                    .filter((o) => {
+                      if (transferChannelFilter !== "ALL") {
+                        const ch =
+                          o.transferChannel ?? o.transferReconciliation?.channel;
+                        if (ch !== transferChannelFilter) return false;
+                      }
+                      if (!searchQuery.trim()) return true;
+                      return `${o.orderNumber} ${o.customerName} ${o.customerEmail} ${o.shippingAddress.city} ${o.paymentMethodLabel} ${o.transferReconciliation?.channelLabel ?? ""}`
+                        .toLowerCase()
+                        .includes(searchQuery.toLowerCase());
+                    })
                     .map((ord) => (
                     <div
                       key={ord.id}
@@ -2781,8 +2816,11 @@ export function EnterpriseAdminClient({
                                         : "bg-amber-100 text-amber-800"
                               }`}
                             >
-                              {ord.paymentProvider === "MANUAL_TRANSFER" && ord.paymentStatus === "pending"
-                                ? `📲 NEQUI / LLAVE / DAVIPLATA · PENDIENTE VERIFICAR COMPROBANTE (${ord.paymentMethodLabel})`
+                              {ord.paymentProvider === "MANUAL_TRANSFER" &&
+                              (ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold")
+                                ? `Transferencia pendiente de verificación · ${
+                                    ord.transferReconciliation?.channelLabel ?? ord.paymentMethodLabel
+                                  }`
                                 : isUncompletedGatewayAttempt(ord)
                                   ? `⏳ EN PASARELA ${ord.paymentProvider} · COMPRA NO COMPLETADA AÚN`
                                   : ord.paymentProvider === "CASH_ON_DELIVERY" && ord.paymentStatus !== "paid"
@@ -2846,37 +2884,108 @@ export function EnterpriseAdminClient({
                                   </button>
                                 ),
                               )}
-                            {ord.paymentStatus === "pending" &&
+                            {(ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold") &&
                               ord.status !== "cancelled" &&
                               (ord.paymentProvider === "MANUAL_TRANSFER" ||
                                 ord.paymentProvider === "CASH_ON_DELIVERY") && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startTransition(async () => {
-                                    try {
-                                      await adminUpdateOrderStatusAction({
-                                        orderId: ord.id,
-                                        action: "CONFIRM_PAYMENT",
-                                      });
-                                      await refreshSnapshot();
-                                      showToast(
-                                        "ok",
-                                        ord.paymentProvider === "CASH_ON_DELIVERY"
-                                          ? `Recaudo Contra Entrega confirmado para ${ord.orderNumber}.`
-                                          : `Pago por Nequi / Llave / DaviPlata confirmado para ${ord.orderNumber}. Stock pasó de Reservado a Comprometido.`,
-                                      );
-                                    } catch (e) {
-                                      showToast("err", e instanceof Error ? e.message : "Error");
-                                    }
-                                  })
-                                }
-                                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                              >
-                                {ord.paymentProvider === "CASH_ON_DELIVERY"
-                                  ? "✓ Confirmar Recaudo Contra Entrega"
-                                  : "✓ Confirmar Pago Nequi / Llave / DaviPlata"}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {ord.paymentProvider === "MANUAL_TRANSFER" && (
+                                  <>
+                                    <input
+                                      type="number"
+                                      placeholder="Monto COP"
+                                      value={
+                                        transferReconcileInputs[ord.id]?.amountCop ??
+                                        String(ord.amountDueNowCop ?? ord.total)
+                                      }
+                                      onChange={(e) =>
+                                        setTransferReconcileInputs((prev) => ({
+                                          ...prev,
+                                          [ord.id]: {
+                                            amountCop: e.target.value,
+                                            bankRef:
+                                              prev[ord.id]?.bankRef ??
+                                              `REF-${ord.orderNumber}`,
+                                          },
+                                        }))
+                                      }
+                                      className="h-8 w-28 rounded-lg border border-slate-300 px-2 font-mono text-xs text-slate-900"
+                                    />
+                                    <input
+                                      type="text"
+                                      placeholder="Ref. bancaria (Nequi/Llave/DaviPlata/Bancolombia)"
+                                      value={
+                                        transferReconcileInputs[ord.id]?.bankRef ??
+                                        `REF-${ord.orderNumber}`
+                                      }
+                                      onChange={(e) =>
+                                        setTransferReconcileInputs((prev) => ({
+                                          ...prev,
+                                          [ord.id]: {
+                                            amountCop:
+                                              prev[ord.id]?.amountCop ??
+                                              String(ord.amountDueNowCop ?? ord.total),
+                                            bankRef: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="h-8 w-44 rounded-lg border border-slate-300 px-2 font-mono text-xs text-slate-900"
+                                    />
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startTransition(async () => {
+                                      try {
+                                        const enteredCop = Number(
+                                          transferReconcileInputs[ord.id]?.amountCop ??
+                                            (ord.amountDueNowCop ?? ord.total),
+                                        );
+                                        const enteredRef =
+                                          transferReconcileInputs[ord.id]?.bankRef ??
+                                          `REF-${ord.orderNumber}`;
+                                        const updated = await adminUpdateOrderStatusAction({
+                                          orderId: ord.id,
+                                          action: "CONFIRM_PAYMENT",
+                                          confirmedAmountCop:
+                                            ord.paymentProvider === "MANUAL_TRANSFER"
+                                              ? enteredCop
+                                              : undefined,
+                                          bankMovementReference:
+                                            ord.paymentProvider === "MANUAL_TRANSFER"
+                                              ? enteredRef
+                                              : undefined,
+                                        });
+                                        await refreshSnapshot();
+                                        if (updated.paymentStatus === "on_hold") {
+                                          showToast(
+                                            "err",
+                                            `Pedido ${ord.orderNumber} retenido en revisión: ${
+                                              updated.transferReconciliation?.reviewReason ??
+                                              "Discrepancia en monto o referencia bancaria."
+                                            }`,
+                                          );
+                                        } else {
+                                          showToast(
+                                            "ok",
+                                            ord.paymentProvider === "CASH_ON_DELIVERY"
+                                              ? `Recaudo Contra Entrega confirmado para ${ord.orderNumber}.`
+                                              : `Pago por Nequi / Llave / DaviPlata / Bancolombia confirmado para ${ord.orderNumber}. Stock pasó de Reservado a Comprometido.`,
+                                          );
+                                        }
+                                      } catch (e) {
+                                        showToast("err", e instanceof Error ? e.message : "Error");
+                                      }
+                                    })
+                                  }
+                                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  {ord.paymentProvider === "CASH_ON_DELIVERY"
+                                    ? "✓ Confirmar Recaudo Contra Entrega"
+                                    : "✓ Confirmar Pago Nequi / Llave / DaviPlata / Bancolombia"}
+                                </button>
+                              </div>
                             )}
 
                             {(ord.paymentStatus === "paid" ||
@@ -3037,13 +3146,56 @@ export function EnterpriseAdminClient({
                           </div>
                           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                             <span className="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-900">
-                              Pagado Online: {cop(ord.paidAmountCop ?? (ord.paymentStatus === "paid" ? ord.total : 0))}
+                              Pagas hoy: {cop(ord.amountDueNowCop ?? ord.total)}
                             </span>
                             <span className="rounded bg-amber-100 px-2 py-0.5 font-bold text-amber-900">
-                              Saldo al Recibir: {cop(ord.remainingBalanceOnDeliveryCop ?? 0)}
+                              Pagas al recibir: {cop(ord.remainingBalanceOnDeliveryCop ?? 0)}
+                            </span>
+                            <span className="rounded bg-slate-200 px-2 py-0.5 font-bold text-slate-900">
+                              Recaudado Online: {cop(ord.paidAmountCop ?? (ord.paymentStatus === "paid" ? ord.total : 0))}
                             </span>
                           </div>
                         </div>
+
+                        {ord.transferReconciliation && (
+                          <div className="mt-2.5 rounded-lg border border-purple-200 bg-purple-50/70 p-2.5 text-[11px] text-purple-950">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                <strong>Canal Transferencia:</strong>{" "}
+                                {ord.transferReconciliation.channelLabel} ·{" "}
+                                <strong>Destinatario:</strong>{" "}
+                                {ord.transferReconciliation.recipientName} (NIT{" "}
+                                {ord.transferReconciliation.recipientNit})
+                              </span>
+                              <span className="font-mono font-bold">
+                                Estado Conciliación: {ord.transferReconciliation.status}
+                              </span>
+                            </div>
+                            {ord.transferReconciliation.confirmedAt && (
+                              <p className="mt-1 font-mono text-emerald-900">
+                                ✓ Abono verificado por{" "}
+                                <strong>{ord.transferReconciliation.confirmedByEmail}</strong> el{" "}
+                                {new Date(
+                                  ord.transferReconciliation.confirmedAt,
+                                ).toLocaleString("es-CO")}{" "}
+                                · Importe:{" "}
+                                <strong>
+                                  {cop(ord.transferReconciliation.confirmedAmountCop ?? 0)}
+                                </strong>{" "}
+                                · Ref. Bancaria:{" "}
+                                <strong>
+                                  {ord.transferReconciliation.bankMovementReference}
+                                </strong>
+                              </p>
+                            )}
+                            {ord.transferReconciliation.reviewReason && (
+                              <p className="mt-1 font-bold text-red-700">
+                                ⚠ En revisión financiera (Guía bloqueada):{" "}
+                                {ord.transferReconciliation.reviewReason}
+                              </p>
+                            )}
+                          </div>
+                        )}
 
                         {ord.codControl && (
                           <div className="mt-3 grid gap-3 lg:grid-cols-3">

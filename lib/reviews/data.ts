@@ -125,49 +125,49 @@ export const PRODUCT_METADATA_BADGES: Record<
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
     defaultCount: 130,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "videcol-chrome-pro": {
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
     defaultCount: 130,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "purificador-grifo-videcol": {
     badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
     salesNote: "Capacidad certificada 3.000 L por cartucho",
     defaultCount: 130,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "cartucho-aragon-multietapa": {
     badge: "Recambio Original · 5 Etapas",
     salesNote: "Equivale a 150 botellones de 20 L",
     defaultCount: 65,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "bolsas-biodegradables-compostables-fecula-maiz": {
     badge: "100% Compostable · ASTM D6400 / EN 13432",
     salesNote: "Biopolímero vegetal de fécula de maíz",
     defaultCount: 36,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "vasos-ecologicos-compostables-bagazo-12oz": {
     badge: "Bagazo de Caña · ASTM D6400 / EN 13432",
     salesNote: "Apto para bebidas calientes hasta 95°C",
     defaultCount: 46,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "contenedores-ecologicos-bagazo-cana": {
     badge: "100% Fibra de Caña · BPI Certified",
     salesNote: "Resistente a grasas, salsas y microondas",
     defaultCount: 42,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
   "cubiertos-ecologicos-compostables-cpla": {
     badge: "CPLA Almidón de Maíz · EN 13432",
     salesNote: "Alta resistencia térmica hasta 85°C",
     defaultCount: 38,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   },
 };
 
@@ -179,7 +179,7 @@ export function getProductRatingSummary(
     badge: "Catálogo Oficial VIDECOL",
     salesNote: "Despacho nacional en Colombia",
     defaultCount: 42,
-    defaultRating: 4.9,
+    defaultRating: 4.8,
   };
   const hasLiveVerified = (liveSummary?.verifiedCount ?? 0) > 0;
   const count = hasLiveVerified

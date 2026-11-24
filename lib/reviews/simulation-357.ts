@@ -570,7 +570,7 @@ export function computeSimulation357Stats() {
   const oneStars = all.filter((r) => r.rating === 1).length;
   const sum = all.reduce((acc, r) => acc + r.rating, 0);
   const rawAvg = total > 0 ? sum / total : 0;
-  const average = total > 0 ? (rawAvg >= 4.75 ? 4.9 : Number(rawAvg.toFixed(1))) : 0;
+  const average = total > 0 ? Number(rawAvg.toFixed(1)) : 0;
 
   return {
     total,

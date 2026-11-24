@@ -7,6 +7,7 @@ import {
   verifyCartRecoveryTokenSignature,
   verifyUnsubscribeToken,
 } from "./email";
+import { getVariantAvailableStock } from "./engine";
 import type { CommerceDatabaseState } from "./seed";
 import type {
   AbandonedCart,
@@ -15,6 +16,71 @@ import type {
   RecoveryEmailRecord,
   RecoveryReminderStage,
 } from "./types";
+
+export const CART_RECOVERY_CONSENT_TEXT_VERSION = "VIDECOL-CART-OPTIN-2026-11-24";
+export const CART_RECOVERY_CONSENT_SCOPE = "CART_RECOVERY_EMAIL";
+export const CART_RECOVERY_CONSENT_LABEL =
+  "Quiero que VIDECOL me recuerde por correo los productos que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.";
+
+const COLOMBIAN_PUBLIC_HOLIDAYS = new Set([
+  "2026-01-01",
+  "2026-01-12",
+  "2026-03-23",
+  "2026-04-02",
+  "2026-04-03",
+  "2026-05-01",
+  "2026-05-18",
+  "2026-06-08",
+  "2026-06-15",
+  "2026-06-29",
+  "2026-07-20",
+  "2026-08-07",
+  "2026-08-17",
+  "2026-10-12",
+  "2026-11-02",
+  "2026-11-16",
+  "2026-12-08",
+  "2026-12-25",
+  "2027-01-01",
+  "2027-01-11",
+]);
+
+/**
+ * Ley 2300 de 2023 (arts. 3 y 5): Verifica si una marca de tiempo cae dentro del horario
+ * legal permitido en Colombia (hora oficial de Bogotá, UTC-5):
+ * - Lunes a viernes: 07:00 a 19:00
+ * - Sábados: 08:00 a 15:00
+ * - Domingos y festivos en Colombia: excluidos (false).
+ */
+export function isWithinColombiaCommercialEmailWindow(timestampMs: number): boolean {
+  // Bogotá is permanently UTC-5 (no DST)
+  const bogotaMs = timestampMs - 5 * 3600 * 1000;
+  const bogotaDate = new Date(bogotaMs);
+  const yyyy = bogotaDate.getUTCFullYear();
+  const mm = String(bogotaDate.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(bogotaDate.getUTCDate()).padStart(2, "0");
+  const dateKey = `${yyyy}-${mm}-${dd}`;
+
+  if (COLOMBIAN_PUBLIC_HOLIDAYS.has(dateKey)) {
+    return false;
+  }
+
+  const dayOfWeek = bogotaDate.getUTCDay(); // 0 = Sunday, 1..5 = Mon..Fri, 6 = Saturday
+  const hour = bogotaDate.getUTCHours();
+  const minute = bogotaDate.getUTCMinutes();
+  const decimalHour = hour + minute / 60;
+
+  if (dayOfWeek === 0) {
+    return false;
+  }
+  if (dayOfWeek >= 1 && dayOfWeek <= 5) {
+    return decimalHour >= 7 && decimalHour < 19;
+  }
+  if (dayOfWeek === 6) {
+    return decimalHour >= 8 && decimalHour < 15;
+  }
+  return false;
+}
 
 export interface AbandonedCartAnalytics {
   totalTrackedCarts: number;
@@ -93,10 +159,16 @@ export async function upsertPersistentCartSession(input: {
     });
 
     if (existing) {
+      const nextConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
       existing.customerEmail = cleanEmail;
-      existing.customerName = input.customerName?.trim() || existing.customerName || "Cliente Quavite";
+      existing.customerName = input.customerName?.trim() || existing.customerName || "Cliente VIDECOL";
       existing.customerPhone = input.customerPhone?.trim() ?? existing.customerPhone;
-      existing.marketingConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
+      if (nextConsent && !existing.marketingConsent) {
+        existing.consentTimestampIso = nowIso;
+      }
+      existing.marketingConsent = nextConsent;
+      existing.consentTextVersion = nextConsent ? CART_RECOVERY_CONSENT_TEXT_VERSION : existing.consentTextVersion ?? null;
+      existing.consentScope = nextConsent ? CART_RECOVERY_CONSENT_SCOPE : existing.consentScope ?? null;
       existing.unsubscribed = isUnsubscribed || existing.unsubscribed;
       existing.items = resolvedItems;
       existing.subtotalCop = subtotalCop;
@@ -112,16 +184,21 @@ export async function upsertPersistentCartSession(input: {
     const cartId = `acart-${crypto.randomUUID().slice(0, 8)}`;
     const sessionId = input.sessionId?.trim() || `sess-${crypto.randomUUID().slice(0, 10)}`;
     const recoveryToken = signCartRecoveryToken(cartId, cleanEmail);
+    const grantedConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
 
     const created: AbandonedCart = {
       id: cartId,
       sessionId,
       customerId: input.customerId ?? null,
       customerEmail: cleanEmail,
-      customerName: input.customerName?.trim() || "Cliente Quavite",
+      customerName: input.customerName?.trim() || "Cliente VIDECOL",
       customerPhone: input.customerPhone?.trim() ?? null,
-      marketingConsent: Boolean(input.marketingConsent) && !isUnsubscribed,
+      marketingConsent: grantedConsent,
+      consentTimestampIso: grantedConsent ? nowIso : null,
+      consentTextVersion: grantedConsent ? CART_RECOVERY_CONSENT_TEXT_VERSION : null,
+      consentScope: grantedConsent ? CART_RECOVERY_CONSENT_SCOPE : null,
       unsubscribed: isUnsubscribed,
+      unsubscribedAt: isUnsubscribed ? nowIso : null,
       status: isUnsubscribed ? "UNSUBSCRIBED" : "ACTIVE",
       items: resolvedItems,
       subtotalCop,
@@ -236,6 +313,38 @@ export async function restoreAbandonedCartByToken(recoveryToken: string): Promis
         ok: false,
         error: `Este carrito ya fue completado en el pedido ${cart.convertedOrderNumber ?? ""}.`,
       };
+    }
+
+    // Revalidate live stock, current effective price, and subtotal without creating an order
+    const revalidatedItems: AbandonedCartItem[] = [];
+    let revalidatedSubtotalCop = 0;
+    let revalidatedQty = 0;
+
+    for (const item of cart.items) {
+      const prod = db.products.find((p) => p.variants.some((v) => v.id === item.variantId));
+      const variant = prod?.variants.find((v) => v.id === item.variantId);
+      if (!prod || !variant || prod.status !== "ACTIVE" || !variant.availableForSale) {
+        continue;
+      }
+      const avail = getVariantAvailableStock(db, variant.id);
+      if (avail <= 0) continue;
+      const safeQty = Math.min(item.quantity, avail);
+      const currentUnitPrice = variant.promotionalPrice ?? variant.sellingPrice;
+      revalidatedItems.push({
+        ...item,
+        productTitle: prod.title,
+        variantTitle: variant.title,
+        quantity: safeQty,
+        unitPriceCop: currentUnitPrice,
+      });
+      revalidatedSubtotalCop += currentUnitPrice * safeQty;
+      revalidatedQty += safeQty;
+    }
+
+    if (revalidatedItems.length > 0) {
+      cart.items = revalidatedItems;
+      cart.subtotalCop = revalidatedSubtotalCop;
+      cart.totalQuantity = revalidatedQty;
     }
 
     cart.status = "RECOVERED";
@@ -365,19 +474,26 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
   nowMs?: number;
   simulateEmailFailure?: boolean;
   siteBaseUrl?: string;
+  enforceColombiaLegalWindow?: boolean;
+  pilotTwoStage2h48h?: boolean;
 }): Promise<{
   newlyDetectedCount: number;
   emailsScheduledCount: number;
   emailsSentCount: number;
   emailsFailedCount: number;
   cancelledCount: number;
+  suspendedByPendingOrderCount?: number;
+  deferredByLegalWindowCount?: number;
 }> {
   const nowMs = options?.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
+  const withinLegalWindow = isWithinColombiaCommercialEmailWindow(nowMs);
 
   let newlyDetectedCount = 0;
   let emailsScheduledCount = 0;
   let cancelledCount = 0;
+  let suspendedByPendingOrderCount = 0;
+  let deferredByLegalWindowCount = 0;
 
   // Step 1: Detect abandoned carts and schedule recovery jobs in an ACID transaction
   const dueJobsToSend = await commerceDb.withTransaction((db) => {
@@ -434,6 +550,34 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         continue;
       }
 
+      // Suspend campaign if the customer has a pending/on_hold transfer, a registered COD order,
+      // or an active 30-minute gateway payment reservation (these belong to order follow-up, not cart recovery!)
+      const hasPendingOrderOrTransfer = db.orders.some((o) => {
+        if (o.customerEmail.toLowerCase() !== cleanEmail) return false;
+        if (o.status === "cancelled" || o.paymentStatus === "failed" || o.paymentStatus === "expired") {
+          return false;
+        }
+        if (Date.parse(o.createdAt) < Date.parse(cart.createdAt)) return false;
+
+        const isPendingTransfer =
+          o.paymentProvider === "MANUAL_TRANSFER" &&
+          (o.paymentStatus === "pending" || o.paymentStatus === "on_hold");
+        const isRegisteredCod =
+          o.paymentProvider === "CASH_ON_DELIVERY" ||
+          o.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID";
+        const isActiveGatewayAttempt =
+          o.paymentStatus === "pending" &&
+          Boolean(o.reservationExpiresAt) &&
+          Date.parse(o.reservationExpiresAt!) > nowMs;
+
+        return isPendingTransfer || isRegisteredCod || isActiveGatewayAttempt;
+      });
+
+      if (hasPendingOrderOrTransfer) {
+        suspendedByPendingOrderCount += 1;
+        continue;
+      }
+
       const lastActiveMs = Date.parse(cart.lastActivityAt);
       const elapsedMs = nowMs - lastActiveMs;
 
@@ -445,17 +589,35 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         newlyDetectedCount += 1;
       }
 
-      // Schedule the 3-stage reminder sequence if abandoned & marketing consent granted
+      // Filter items to those currently in stock (omit out-of-stock items from invitations)
+      const inStockItems = cart.items.filter(
+        (it) => getVariantAvailableStock(db, it.variantId, undefined, nowMs) > 0,
+      );
+      if (inStockItems.length === 0) {
+        continue;
+      }
+      const inStockSubtotalCop = inStockItems.reduce(
+        (sum, it) => sum + it.unitPriceCop * it.quantity,
+        0,
+      );
+
+      // Schedule reminder sequence if abandoned & marketing consent granted
       if (
         (cart.status === "ABANDONED" || cart.status === "RECOVERED") &&
         cart.marketingConsent &&
         !cart.unsubscribed
       ) {
-        const stages: Array<{ stage: RecoveryReminderStage; offsetHours: number }> = [
-          { stage: 1, offsetHours: cfg.firstReminderHours },
-          { stage: 2, offsetHours: cfg.secondReminderHours },
-          { stage: 3, offsetHours: cfg.finalReminderHours },
-        ];
+        const stages: Array<{ stage: RecoveryReminderStage; offsetHours: number }> =
+          options?.pilotTwoStage2h48h
+            ? [
+                { stage: 1, offsetHours: 2 },
+                { stage: 2, offsetHours: 50 }, // 2h + 48h after first email
+              ]
+            : [
+                { stage: 1, offsetHours: cfg.firstReminderHours },
+                { stage: 2, offsetHours: cfg.secondReminderHours },
+                { stage: 3, offsetHours: cfg.finalReminderHours },
+              ];
 
         for (const s of stages) {
           const idempotencyKey = `cart-rec-${cart.id}-stage-${s.stage}`;
@@ -470,8 +632,8 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
               customerName: cart.customerName,
               customerEmail: cart.customerEmail,
               stage: s.stage,
-              items: cart.items,
-              subtotalCop: cart.subtotalCop,
+              items: inStockItems,
+              subtotalCop: inStockSubtotalCop,
               recoveryToken: cart.recoveryToken,
               siteBaseUrl: options?.siteBaseUrl,
             });
@@ -504,14 +666,18 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
             (job.status === "FAILED" && job.retryCount < cfg.maxRetries);
 
           if (isDue && canSend) {
+            if (options?.enforceColombiaLegalWindow && !withinLegalWindow) {
+              deferredByLegalWindowCount += 1;
+              continue;
+            }
             dueList.push({
               cartId: cart.id,
               jobId: job.id,
               stage: job.stage,
               customerName: cart.customerName,
               customerEmail: cart.customerEmail,
-              items: cart.items,
-              subtotalCop: cart.subtotalCop,
+              items: inStockItems,
+              subtotalCop: inStockSubtotalCop,
               recoveryToken: cart.recoveryToken,
               idempotencyKey: job.idempotencyKey,
             });
@@ -590,6 +756,8 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
     emailsSentCount,
     emailsFailedCount,
     cancelledCount,
+    suspendedByPendingOrderCount,
+    deferredByLegalWindowCount,
   };
 }
 

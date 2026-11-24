@@ -332,14 +332,18 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.brand = seedProd.brand;
         existingProd.seoTitle = seedProd.seoTitle;
       }
-      if (!existingProd.description) {
+      if (!existingProd.description || existingProd.description.includes("2 L/min")) {
         existingProd.description = seedProd.description;
         existingProd.descriptionHtml = seedProd.descriptionHtml;
       }
       existingProd.technicalSpecs =
         existingProd.technicalSpecs ?? seedProd.technicalSpecs;
-      existingProd.installationGuide =
-        existingProd.installationGuide ?? seedProd.installationGuide;
+      if (
+        !existingProd.installationGuide ||
+        existingProd.installationGuide.includes("2 L/min")
+      ) {
+        existingProd.installationGuide = seedProd.installationGuide;
+      }
       existingProd.capacityInfo =
         existingProd.capacityInfo ?? seedProd.capacityInfo;
       existingProd.warrantyInfo =
@@ -348,6 +352,44 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.sustainability ?? seedProd.sustainability;
       if (!Array.isArray(existingProd.images) || existingProd.images.length === 0) {
         existingProd.images = seedProd.images;
+      }
+      // Reconcile variant titles and pack pricing fixes from the Marketing Audit
+      for (const seedVar of seedProd.variants) {
+        const existingVar = existingProd.variants.find(
+          (v) => v.id === seedVar.id || v.sku === seedVar.sku,
+        );
+        if (!existingVar) continue;
+        if (
+          existingVar.sku === "CAR-002-PACK3" &&
+          existingVar.sellingPrice === 130000
+        ) {
+          existingVar.sellingPrice = 109900;
+          existingVar.compareAtPrice = 120000;
+          existingVar.title = seedVar.title;
+          existingVar.selectedOptions = seedVar.selectedOptions;
+        }
+        if (
+          existingVar.sku === "KIT-001-FAM" &&
+          existingVar.title === "Pack Familiar (Filtro + 2 Cartuchos)"
+        ) {
+          existingVar.title = seedVar.title;
+          existingVar.selectedOptions = seedVar.selectedOptions;
+        }
+        if (existingVar.sku === "FIL-001-IND" && existingVar.title === "Kit Individual (Filtro + Cartucho Aragon)") {
+          existingVar.title = seedVar.title;
+          existingVar.selectedOptions = seedVar.selectedOptions;
+        }
+        if (
+          existingVar.sku === "ECO-003-P50" &&
+          existingVar.sellingPrice === 500
+        ) {
+          existingVar.sellingPrice = 25000;
+          existingVar.purchaseCost = 10000;
+          existingVar.compareAtPrice = 29500;
+          existingVar.title = seedVar.title;
+          existingVar.selectedOptions = seedVar.selectedOptions;
+          existingVar.stockUnitLabel = seedVar.stockUnitLabel;
+        }
       }
       existingProd.options = [
         {
@@ -460,6 +502,22 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Sistemas de Grifo";
         item.presentationSnapshot = item.presentationSnapshot ?? item.variantTitle;
       }
+    }
+  }
+  parsed.discounts = Array.isArray(parsed.discounts) ? parsed.discounts : [];
+  for (const seedDisc of seedRef.discounts) {
+    const existingDisc = parsed.discounts.find(
+      (d) => d.code.toUpperCase() === seedDisc.code.toUpperCase(),
+    );
+    const wasDiscDeleted = (parsed.auditLogs ?? []).some(
+      (a) => a.action === "DISCOUNT_DELETED" && a.entityId === seedDisc.id,
+    );
+    if (!existingDisc && !wasDiscDeleted) {
+      parsed.discounts.unshift({ ...seedDisc });
+    } else if (existingDisc && seedDisc.code === "VIDECOL5") {
+      existingDisc.eligibleSkus = seedDisc.eligibleSkus;
+      existingDisc.excludePacksAndBundles = seedDisc.excludePacksAndBundles;
+      existingDisc.excludeWholesale = seedDisc.excludeWholesale;
     }
   }
   return parsed;

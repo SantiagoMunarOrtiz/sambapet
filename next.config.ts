@@ -23,6 +23,20 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "cdn.shopify.com", pathname: "/**" },
     ],
   },
+  async redirects() {
+    return [
+      {
+        source: "/product/filtro-de-agua",
+        destination: "/products/quavite-chrome-pro",
+        permanent: true,
+      },
+      {
+        source: "/products/filtro-de-agua",
+        destination: "/products/quavite-chrome-pro",
+        permanent: true,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

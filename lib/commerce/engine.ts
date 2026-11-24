@@ -4,6 +4,7 @@ import {
   markAbandonedCartConvertedInTx,
 } from "./abandoned-carts";
 import {
+  assertPaymentReconciliationPermission,
   assertWarehouseScope,
   CANONICAL_OWNER_EMAIL,
   CANONICAL_OWNER_ID,
@@ -67,6 +68,7 @@ import type {
   OrderCodControlInfo,
   OrderFulfillmentLifecycleStatus,
   OrderItem,
+  OrderTransferReconciliationInfo,
   PaymentLifecycleStatus,
   PaymentTransaction,
   ProductCardVisualConfig,
@@ -83,10 +85,95 @@ import type {
   StockTransfer,
   StorefrontTelemetryEvent,
   TelemetryEventType,
+  TransferChannelCode,
   UserRole,
   WebhookEventLog,
 } from "./types";
 import type { Collection as StorefrontCollection, Product as StorefrontProduct } from "../shopify/types";
+
+export const VIDECOL_TRANSFER_CHANNELS: Record<
+  TransferChannelCode,
+  {
+    code: TransferChannelCode;
+    label: string;
+    recipientName: string;
+    recipientNit: string;
+    accountLabel: string;
+    accountIdentifier: string;
+    instructions: string;
+  }
+> = {
+  NEQUI: {
+    code: "NEQUI",
+    label: "Nequi",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    recipientNit: "901.674.642",
+    accountLabel: "Billetera Nequi Corporativa VIDECOL",
+    accountIdentifier:
+      process.env.VIDECOL_NEQUI_NUMBER?.trim() || "Nequi VIDECOL · NIT 901.674.642",
+    instructions:
+      "Envía el importe exacto en COP desde tu app Nequi al destinatario oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS e incluye tu número de orden en la referencia.",
+  },
+  LLAVE_BREB: {
+    code: "LLAVE_BREB",
+    label: "Llave (Bre-B / Transfiya)",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    recipientNit: "901.674.642",
+    accountLabel: "Llave Bre-B / Transfiya Oficial VIDECOL",
+    accountIdentifier:
+      process.env.VIDECOL_BREB_KEY?.trim() || "@videcol901674642 (Llave Bre-B Oficial)",
+    instructions:
+      "Desde cualquier banco o billetera elige Transferir con Llave (Bre-B / Transfiya), ingresa la llave oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS y transfiere el valor exacto en COP.",
+  },
+  DAVIPLATA: {
+    code: "DAVIPLATA",
+    label: "DaviPlata",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    recipientNit: "901.674.642",
+    accountLabel: "Billetera DaviPlata Oficial VIDECOL",
+    accountIdentifier:
+      process.env.VIDECOL_DAVIPLATA_NUMBER?.trim() || "DaviPlata VIDECOL · NIT 901.674.642",
+    instructions:
+      "Abre tu app DaviPlata → Pasar Plata → Ingresa el destinatario oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS por el importe exacto en COP.",
+  },
+  BANCOLOMBIA: {
+    code: "BANCOLOMBIA",
+    label: "Bancolombia",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    recipientNit: "901.674.642",
+    accountLabel: "Cuenta de Ahorros / QR Bancolombia VIDECOL",
+    accountIdentifier:
+      process.env.VIDECOL_BANCOLOMBIA_ACCOUNT?.trim() ||
+      "Bancolombia Ahorros · VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642)",
+    instructions:
+      "Desde la App Mi Bancolombia o Sucursal Virtual transfiere el importe exacto en COP a la cuenta oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642).",
+  },
+};
+
+export function resolveTransferChannelFromInput(
+  explicitChannel?: TransferChannelCode | null,
+  paymentMethodLabel?: string | null,
+): TransferChannelCode {
+  if (
+    explicitChannel === "NEQUI" ||
+    explicitChannel === "LLAVE_BREB" ||
+    explicitChannel === "DAVIPLATA" ||
+    explicitChannel === "BANCOLOMBIA"
+  ) {
+    return explicitChannel;
+  }
+  const upper = (paymentMethodLabel ?? "").toUpperCase();
+  if (upper.includes("LLAVE") || upper.includes("BRE-B") || upper.includes("TRANSFIYA")) {
+    return "LLAVE_BREB";
+  }
+  if (upper.includes("DAVIPLATA") || upper.includes("DAVIVIENDA")) {
+    return "DAVIPLATA";
+  }
+  if (upper.includes("BANCOLOMBIA")) {
+    return "BANCOLOMBIA";
+  }
+  return "NEQUI";
+}
 
 /**
  * Enforces the fundamental Shopify-level inventory accounting equation:
@@ -191,12 +278,14 @@ export function expandVariantToPhysicalComponents(
 }
 
 /**
- * Calculates real-time available stock for a variant (including dynamic BOM bundle calculation).
+ * Calculates real-time effective available stock for a variant (including dynamic BOM bundle calculation
+ * and autonomous 30-minute reservation expiration evaluation at `nowMs` even before `/admin` is opened).
  */
 export function getVariantAvailableStock(
   db: CommerceDatabaseState,
   variantId: string,
   warehouseId?: string,
+  nowMs = Date.now(),
 ): number {
   const components = expandVariantToPhysicalComponents(db, variantId, 1);
 
@@ -206,7 +295,19 @@ export function getVariantAvailableStock(
         l.variantId === comp.variantId &&
         (!warehouseId || l.warehouseId === warehouseId),
     );
-    const totalCompAvailable = levels.reduce((sum, l) => sum + l.available, 0);
+    const totalCompAvailable = levels.reduce((sum, l) => {
+      const expiredStillActiveInWh = (db.reservations ?? [])
+        .filter(
+          (r) =>
+            r.status === "ACTIVE" &&
+            r.variantId === l.variantId &&
+            r.warehouseId === l.warehouseId &&
+            Date.parse(r.expiresAt) <= nowMs,
+        )
+        .reduce((rSum, r) => rSum + r.quantity, 0);
+      const effectiveLevelAvail = l.available + Math.min(l.reserved, expiredStillActiveInWh);
+      return sum + effectiveLevelAvail;
+    }, 0);
     return Math.floor(totalCompAvailable / comp.quantityRequired);
   });
 
@@ -1551,7 +1652,7 @@ export async function createCatalogProduct(input: {
 }
 
 /**
- * 5. DISCOUNT VALIDATION ENGINE
+ * 5. DISCOUNT VALIDATION ENGINE (SINGLE AUTHORITATIVE SERVER PRICING RULE)
  */
 export function evaluateDiscountCode(
   db: CommerceDatabaseState,
@@ -1559,7 +1660,19 @@ export function evaluateDiscountCode(
   subtotalCop: number,
   totalQuantity: number,
   isWholesaleCustomer = false,
-): { discount: Discount | null; discountAmountCop: number; error: string | null } {
+  items?: Array<{
+    variantId?: string;
+    sku?: string;
+    quantity: number;
+    lineTotal?: number;
+  }>,
+): {
+  discount: Discount | null;
+  discountAmountCop: number;
+  eligibleSubtotalCop?: number;
+  lineDiscountsByVariantId?: Record<string, number>;
+  error: string | null;
+} {
   if (!code || !code.trim()) {
     return { discount: null, discountAmountCop: 0, error: null };
   }
@@ -1597,18 +1710,11 @@ export function evaluateDiscountCode(
       error: `El código '${normalized}' ha alcanzado su límite máximo de usos.`,
     };
   }
-  if (subtotalCop < disc.minPurchaseAmountCop) {
+  if (disc.excludeWholesale && isWholesaleCustomer) {
     return {
       discount: null,
       discountAmountCop: 0,
-      error: `El código '${normalized}' requiere una compra mínima de $${disc.minPurchaseAmountCop.toLocaleString("es-CO")} COP.`,
-    };
-  }
-  if (totalQuantity < disc.minQuantity) {
-    return {
-      discount: null,
-      discountAmountCop: 0,
-      error: `El código '${normalized}' requiere mínimo ${disc.minQuantity} unidades.`,
+      error: `El bono '${normalized}' es exclusivo para compra minorista y no es acumulable con tarifas mayoristas (NIT / B2B).`,
     };
   }
   if (disc.customerEligibility === "WHOLESALE_ONLY" && !isWholesaleCustomer) {
@@ -1619,16 +1725,124 @@ export function evaluateDiscountCode(
     };
   }
 
+  // Evaluate SKU / Pack eligibility when items or eligibleSkus are configured
+  const hasSkuFilter = Boolean(disc.eligibleSkus && disc.eligibleSkus.length > 0);
+  const eligibleSkuSet = new Set(
+    (disc.eligibleSkus ?? []).map((s) => s.trim().toUpperCase()),
+  );
+  let effectiveBaseCop = subtotalCop;
+  let effectiveQty = totalQuantity;
+  const lineDiscountsByVariantId: Record<string, number> = {};
+
+  if ((hasSkuFilter || disc.excludePacksAndBundles) && items && items.length > 0) {
+    effectiveBaseCop = 0;
+    effectiveQty = 0;
+
+    for (const line of items) {
+      const qty = Math.max(0, Math.floor(line.quantity));
+      if (qty <= 0) continue;
+
+      let matchedProduct: EnterpriseProduct | undefined;
+      let matchedVariant: EnterpriseVariant | undefined;
+
+      for (const p of db.products) {
+        const v = p.variants.find(
+          (cand) =>
+            (line.variantId && cand.id === line.variantId) ||
+            (line.sku && cand.sku.toUpperCase() === line.sku.trim().toUpperCase()),
+        );
+        if (v) {
+          matchedProduct = p;
+          matchedVariant = v;
+          break;
+        }
+      }
+
+      if (!matchedVariant || !matchedProduct) continue;
+
+      const isPackOrBundle =
+        matchedProduct.bundleComponents.some(
+          (b) => b.bundleVariantId === matchedVariant!.id,
+        ) ||
+        (matchedVariant.unitsPerPack ?? 1) > 1 ||
+        /PACK|CAJA|PACA|FAM/i.test(matchedVariant.sku);
+
+      if (disc.excludePacksAndBundles && isPackOrBundle) {
+        lineDiscountsByVariantId[matchedVariant.id] = 0;
+        continue;
+      }
+
+      if (hasSkuFilter && !eligibleSkuSet.has(matchedVariant.sku.toUpperCase())) {
+        lineDiscountsByVariantId[matchedVariant.id] = 0;
+        continue;
+      }
+
+      const unitPrice = matchedVariant.promotionalPrice ?? matchedVariant.sellingPrice;
+      const lineSub =
+        typeof line.lineTotal === "number" && line.lineTotal >= 0
+          ? line.lineTotal
+          : unitPrice * qty;
+
+      effectiveBaseCop += lineSub;
+      effectiveQty += qty;
+
+      if (disc.type === "PERCENTAGE" || disc.type === "WHOLESALE" || disc.type === "BUNDLE_PROMOTION") {
+        lineDiscountsByVariantId[matchedVariant.id] =
+          (lineDiscountsByVariantId[matchedVariant.id] ?? 0) +
+          Math.round((lineSub * disc.value) / 100);
+      }
+    }
+
+    if (effectiveBaseCop <= 0) {
+      return {
+        discount: null,
+        discountAmountCop: 0,
+        eligibleSubtotalCop: 0,
+        lineDiscountsByVariantId,
+        error: `El bono '${normalized}' aplica exclusivamente a las referencias individuales elegibles (${(disc.eligibleSkus ?? []).join(", ")}) y no es acumulable con packs ni tarifas mayoristas.`,
+      };
+    }
+  }
+
+  if (effectiveBaseCop < disc.minPurchaseAmountCop) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      eligibleSubtotalCop: effectiveBaseCop,
+      error: `El código '${normalized}' requiere una compra mínima elegible de $${disc.minPurchaseAmountCop.toLocaleString("es-CO")} COP.`,
+    };
+  }
+  if (effectiveQty < disc.minQuantity) {
+    return {
+      discount: null,
+      discountAmountCop: 0,
+      eligibleSubtotalCop: effectiveBaseCop,
+      error: `El código '${normalized}' requiere mínimo ${disc.minQuantity} unidades elegibles.`,
+    };
+  }
+
   let amount = 0;
-  if (disc.type === "PERCENTAGE" || disc.type === "WHOLESALE" || disc.type === "BUNDLE_PROMOTION") {
-    amount = Math.round((subtotalCop * disc.value) / 100);
+  if (Object.keys(lineDiscountsByVariantId).length > 0 && disc.type === "PERCENTAGE") {
+    amount = Object.values(lineDiscountsByVariantId).reduce((s, v) => s + v, 0);
+  } else if (
+    disc.type === "PERCENTAGE" ||
+    disc.type === "WHOLESALE" ||
+    disc.type === "BUNDLE_PROMOTION"
+  ) {
+    amount = Math.round((effectiveBaseCop * disc.value) / 100);
   } else if (disc.type === "FIXED_AMOUNT") {
-    amount = Math.min(subtotalCop, disc.value);
+    amount = Math.min(effectiveBaseCop, disc.value);
   }
 
   // Never allow negative order totals
-  amount = Math.max(0, Math.min(subtotalCop, amount));
-  return { discount: disc, discountAmountCop: amount, error: null };
+  amount = Math.max(0, Math.min(effectiveBaseCop, amount));
+  return {
+    discount: disc,
+    discountAmountCop: amount,
+    eligibleSubtotalCop: effectiveBaseCop,
+    lineDiscountsByVariantId,
+    error: null,
+  };
 }
 
 /**
@@ -1656,6 +1870,10 @@ export async function createCheckoutOrder(input: {
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
   paymentMethodLabel: string;
   codPaymentMode?: CodPaymentMode;
+  transferChannel?: TransferChannelCode | null;
+  checkoutIdempotencyKey?: string | null;
+  enforceActiveModalitiesOnly?: boolean;
+  nowMs?: number;
   autoConfirmPayment?: boolean;
   idempotencyKey?: string;
 }) {
@@ -1664,8 +1882,39 @@ export async function createCheckoutOrder(input: {
       throw new Error("El carrito está vacío. Agrega al menos un producto para continuar.");
     }
 
-    // Expire any stale reservations before allocating stock
-    expireStaleReservationsInternal(db, outbox);
+    const effectiveNowMs = input.nowMs ?? Date.now();
+
+    // Expire any stale reservations before checking idempotency or allocating stock
+    expireStaleReservationsInternal(db, outbox, effectiveNowMs);
+
+    // Checkout submission idempotency: a double-tap or retry after connection drop returns the exact same order
+    const cleanCheckoutIdem = input.checkoutIdempotencyKey?.trim();
+    if (cleanCheckoutIdem) {
+      const existingByIdem = db.orders.find(
+        (o) =>
+          o.checkoutIdempotencyKey === cleanCheckoutIdem &&
+          o.status !== "cancelled",
+      );
+      if (existingByIdem) {
+        return existingByIdem;
+      }
+    }
+
+    // Enforce active checkout modalities when called from storefront/server actions (COD_FULL_ON_DELIVERY is retired for new orders)
+    const requestedCodMode: CodPaymentMode =
+      input.codPaymentMode ??
+      (input.paymentProvider === "CASH_ON_DELIVERY"
+        ? "COD_FULL_ON_DELIVERY"
+        : "FULL_PREPAID");
+    if (
+      (input.enforceActiveModalitiesOnly ||
+        db.codSettings?.allowFullCodWithoutAdvance === false) &&
+      requestedCodMode === "COD_FULL_ON_DELIVERY"
+    ) {
+      throw new Error(
+        "Modalidad no disponible (COD_FULL_ON_DELIVERY): La opción 'Pago Contra Entrega Total al Recibir' está reservada exclusivamente para consultar pedidos históricos. Por favor elige una de las 4 modalidades vigentes (Wompi, Mercado Pago, Pagar con Nequi/Llave/DaviPlata/Bancolombia o Contra Entrega con Envío Prepagado).",
+      );
+    }
 
     // 1. Validate items, prices, and expand BOM bundles into physical component requirements
     const orderItems: OrderItem[] = [];
@@ -1793,6 +2042,11 @@ export async function createCheckoutOrder(input: {
           status: isFullCodImmediateCommit ? "COMMITTED" : "RESERVED",
         });
 
+        const holdExpiresIso = new Date(
+          effectiveNowMs + (isFullCodImmediateCommit ? 14 * 24 * 60 : 30) * 60 * 1000,
+        ).toISOString();
+        const createdIso = new Date(effectiveNowMs).toISOString();
+
         db.reservations.push({
           id: `res-${crypto.randomUUID().slice(0, 8)}`,
           cartId: null,
@@ -1802,10 +2056,8 @@ export async function createCheckoutOrder(input: {
           warehouseId: wh.id,
           quantity: take,
           status: isFullCodImmediateCommit ? "COMMITTED" : "ACTIVE",
-          expiresAt: new Date(
-            Date.now() + (isFullCodImmediateCommit ? 14 * 24 * 60 : 30) * 60 * 1000,
-          ).toISOString(),
-          createdAt: new Date().toISOString(),
+          expiresAt: holdExpiresIso,
+          createdAt: createdIso,
         });
 
         appendInventoryMovement(db, {
@@ -1835,14 +2087,25 @@ export async function createCheckoutOrder(input: {
       }
     }
 
-    // 3. Evaluate discount code
+    // 3. Evaluate discount code (Single authoritative server rule with SKU/Pack eligibility)
     const isWholesale = input.customer.documentType === "NIT" || Boolean(input.customer.companyName);
-    const { discount, discountAmountCop, error: discountError } = evaluateDiscountCode(
+    const {
+      discount,
+      discountAmountCop,
+      lineDiscountsByVariantId,
+      error: discountError,
+    } = evaluateDiscountCode(
       db,
       input.discountCode,
       subtotal,
       totalUnits,
       isWholesale,
+      orderItems.map((oi) => ({
+        variantId: oi.variantId,
+        sku: oi.sku,
+        quantity: oi.quantity,
+        lineTotal: oi.lineTotal,
+      })),
     );
     if (discountError) {
       throw new Error(discountError);
@@ -1899,6 +2162,8 @@ export async function createCheckoutOrder(input: {
         : 0;
 
     if (orderItems.length > 0 && subtotal > 0) {
+      const hasLineSpecificDiscounts =
+        lineDiscountsByVariantId && Object.keys(lineDiscountsByVariantId).length > 0;
       let remDiscount = discountAmountCop;
       let remShipping = finalShippingCost;
       let remFee = estimatedGatewayFeeTotal;
@@ -1908,9 +2173,14 @@ export async function createCheckoutOrder(input: {
         const isLast = i === orderItems.length - 1;
         const weight = item.lineTotal / subtotal;
 
-        const itemDisc = isLast
-          ? Math.max(0, remDiscount)
-          : Math.min(remDiscount, Math.round(discountAmountCop * weight));
+        const itemDisc = hasLineSpecificDiscounts
+          ? Math.min(
+              remDiscount,
+              lineDiscountsByVariantId![item.variantId] ?? 0,
+            )
+          : isLast
+            ? Math.max(0, remDiscount)
+            : Math.min(remDiscount, Math.round(discountAmountCop * weight));
         remDiscount -= itemDisc;
 
         const itemShip = isLast
@@ -1982,7 +2252,10 @@ export async function createCheckoutOrder(input: {
 
     const trackingToken = signTrackingToken(orderNumber, emailClean);
     const paymentTransactionRef = generateUnpredictablePaymentReference(input.paymentProvider);
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(effectiveNowMs).toISOString();
+    const reservationExpiresAtIso = isFullCodImmediateCommit
+      ? null
+      : new Date(effectiveNowMs + 30 * 60 * 1000).toISOString();
     const gatewayPayableCop = amountDueNowCop > 0 ? amountDueNowCop : total;
     const amountInCents = Math.round(gatewayPayableCop * 100);
     const integritySignature = computeWompiIntegritySignature(
@@ -1991,11 +2264,23 @@ export async function createCheckoutOrder(input: {
       "COP",
     );
 
+    const isManualTransfer = input.paymentProvider === "MANUAL_TRANSFER";
+    const resolvedTransferChannel = isManualTransfer
+      ? resolveTransferChannelFromInput(input.transferChannel, input.paymentMethodLabel)
+      : null;
+    const transferChannelMeta = resolvedTransferChannel
+      ? VIDECOL_TRANSFER_CHANNELS[resolvedTransferChannel]
+      : null;
+
     const orderTags: string[] = [];
     if (finalShippingCost === 0) orderTags.push("Envío Gratis");
     if (isCodWorkflow) orderTags.push("Pago Contra Entrega");
     if (effectiveCodMode === "COD_SHIPPING_PREPAID") {
       orderTags.push("Anticipo Envío Online + Productos al Recibir");
+    }
+    if (isManualTransfer && transferChannelMeta) {
+      orderTags.push("Transferencia pendiente de verificación");
+      orderTags.push(`Canal: ${transferChannelMeta.label}`);
     }
     const isPreviewDeployment = process.env.VERCEL_ENV === "preview";
     if (isPreviewDeployment) {
@@ -2079,10 +2364,35 @@ export async function createCheckoutOrder(input: {
         db.codSettings?.cancellationAndAdvanceRefundPolicy ?? null,
     };
 
+    const transferReconciliation: OrderTransferReconciliationInfo | null =
+      isManualTransfer && transferChannelMeta
+        ? {
+            status: "PENDING_VERIFICATION",
+            channel: transferChannelMeta.code,
+            channelLabel: transferChannelMeta.label,
+            recipientName: transferChannelMeta.recipientName,
+            recipientNit: transferChannelMeta.recipientNit,
+            recipientAccountLabel: transferChannelMeta.accountLabel,
+            recipientAccountIdentifier: transferChannelMeta.accountIdentifier,
+            instructions: transferChannelMeta.instructions,
+            expectedAmountCop: total,
+            confirmedAmountCop: null,
+            bankMovementReference: null,
+            confirmedByEmail: null,
+            confirmedByRole: null,
+            confirmedAt: null,
+            reviewReason: null,
+          }
+        : null;
+
     const order: Order = {
       id: orderId,
       orderNumber,
       trackingToken,
+      checkoutIdempotencyKey: cleanCheckoutIdem ?? null,
+      reservationExpiresAt: reservationExpiresAtIso,
+      transferChannel: resolvedTransferChannel,
+      transferReconciliation,
       source: isWholesale ? "WHOLESALE" : "ONLINE",
       customerId: customer.id,
       customerName: `${customer.firstName} ${customer.lastName}`,
@@ -3413,8 +3723,9 @@ export async function updateOrderFulfillmentLifecycle(input: {
 function expireStaleReservationsInternal(
   db: CommerceDatabaseState,
   outbox: { emit: (event: RealtimeEventName, data: unknown) => void },
+  nowMs = Date.now(),
 ): number {
-  const now = Date.now();
+  const now = nowMs;
   let expiredCount = 0;
 
   for (const res of db.reservations) {
@@ -3471,8 +3782,239 @@ function expireStaleReservationsInternal(
   return expiredCount;
 }
 
-export async function expireStaleReservations() {
-  return commerceDb.withTransaction((db, outbox) => expireStaleReservationsInternal(db, outbox));
+export async function expireStaleReservations(nowMs = Date.now()) {
+  return commerceDb.withTransaction((db, outbox) =>
+    expireStaleReservationsInternal(db, outbox, nowMs),
+  );
+}
+
+/**
+ * Reconciles a direct bank/wallet transfer (`ONLINE_TRANSFER` / `MANUAL_TRANSFER` via Nequi,
+ * Llave Bre-B, DaviPlata, or Bancolombia).
+ * - Strictly enforces `assertPaymentReconciliationPermission` on the server.
+ * - Records who confirmed the deposit, when, for what amount, and with what bank reference.
+ * - If the bank movement reference was already applied to another order/payment OR if the
+ *   confirmed amount differs from the expected order amount, places the order in `on_hold`
+ *   ("En revisión") and keeps shipping guide / dispatch blocked.
+ */
+export async function reconcileManualTransferPayment(input: {
+  orderId: string;
+  confirmedAmountCop?: number;
+  bankMovementReference?: string;
+  session: AdminSession | null;
+}) {
+  return commerceDb.withTransaction((db, outbox) => {
+    const order = db.orders.find((o) => o.id === input.orderId);
+    if (!order) {
+      throw new Error("Pedido no encontrado para conciliación de transferencia.");
+    }
+    const primaryWhId = order.allocations[0]?.warehouseId ?? null;
+    const { session } = assertPaymentReconciliationPermission(
+      input.session,
+      db.customRoles,
+      primaryWhId,
+    );
+
+    if (
+      order.paymentProvider !== "MANUAL_TRANSFER" &&
+      order.paymentProvider !== "CASH_ON_DELIVERY"
+    ) {
+      throw new Error(
+        `Integridad de Pagos: El pedido ${order.orderNumber} pertenece a la pasarela ${order.paymentProvider} y requiere verificación criptográfica de la pasarela.`,
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const expectedCop = order.amountDueNowCop ?? order.total;
+    const actualAmountCop =
+      input.confirmedAmountCop !== undefined
+        ? Math.round(input.confirmedAmountCop)
+        : expectedCop;
+    const cleanBankRef =
+      input.bankMovementReference?.trim() ||
+      `ABONO-${order.transferChannel ?? "TRF"}-${order.orderNumber}`;
+
+    const channelCode = resolveTransferChannelFromInput(
+      order.transferChannel,
+      order.paymentMethodLabel,
+    );
+    const channelMeta = VIDECOL_TRANSFER_CHANNELS[channelCode];
+
+    // 1. Check if bankMovementReference was ALREADY applied to another order or approved payment
+    const duplicateOrderRef = db.orders.find(
+      (o) =>
+        o.id !== order.id &&
+        (o.externalProviderRef === cleanBankRef ||
+          o.transferReconciliation?.bankMovementReference === cleanBankRef),
+    );
+    const duplicatePaymentRef = (db.payments ?? []).find(
+      (p) =>
+        p.orderId !== order.id &&
+        p.status === "APPROVED" &&
+        (p.externalTransactionId === cleanBankRef ||
+          p.disbursementReference === cleanBankRef),
+    );
+
+    if (duplicateOrderRef || duplicatePaymentRef) {
+      const reviewMsg = `Movimiento bancario ya aplicado: la referencia '${cleanBankRef}' ya fue utilizada en otro pedido (${duplicateOrderRef?.orderNumber ?? duplicatePaymentRef?.orderNumber ?? "previo"}). Pedido puesto en revisión.`;
+      order.status = "on_hold";
+      order.paymentStatus = "on_hold";
+      order.paymentLifecycleStatus = "PENDING";
+      if (!order.tags.includes("TRANSFER_RECONCILIATION_REVIEW")) {
+        order.tags.push("TRANSFER_RECONCILIATION_REVIEW");
+      }
+      if (!order.tags.includes("DUPLICATE_BANK_REFERENCE")) {
+        order.tags.push("DUPLICATE_BANK_REFERENCE");
+      }
+      order.transferReconciliation = {
+        status: "ON_HOLD_REVIEW",
+        channel: channelMeta.code,
+        channelLabel: channelMeta.label,
+        recipientName: channelMeta.recipientName,
+        recipientNit: channelMeta.recipientNit,
+        recipientAccountLabel: channelMeta.accountLabel,
+        recipientAccountIdentifier: channelMeta.accountIdentifier,
+        instructions: channelMeta.instructions,
+        expectedAmountCop: expectedCop,
+        confirmedAmountCop: actualAmountCop,
+        bankMovementReference: cleanBankRef,
+        confirmedByEmail: session.email,
+        confirmedByRole: session.role,
+        confirmedAt: nowIso,
+        reviewReason: reviewMsg,
+      };
+      order.updatedAt = nowIso;
+      order.timeline.push({
+        id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+        type: "TRANSFER_RECONCILIATION_HOLD",
+        title: "⚠️ Transferencia retenida en revisión (Referencia duplicada)",
+        description: `${reviewMsg} · Verificado por: ${session.email}.`,
+        actor: session.email,
+        createdAt: nowIso,
+      });
+      outbox.audit({
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "TRANSFER_RECONCILIATION_HOLD_DUPLICATE_REF",
+        entityType: "Order",
+        entityId: order.id,
+        summary: reviewMsg,
+      });
+      return {
+        order,
+        reconciliationStatus: "ON_HOLD_REVIEW" as const,
+        reviewReason: reviewMsg,
+      };
+    }
+
+    // 2. Check if confirmedAmountCop differs from expectedCop
+    if (actualAmountCop !== expectedCop || actualAmountCop <= 0) {
+      const reviewMsg = `Diferencia de importe en conciliación (${channelMeta.label}): el pedido ${order.orderNumber} esperaba $${expectedCop.toLocaleString("es-CO")} COP pero se reportó un abono de $${actualAmountCop.toLocaleString("es-CO")} COP (Ref: ${cleanBankRef}). Pedido en revisión manual antes de despachar.`;
+      order.status = "on_hold";
+      order.paymentStatus = "on_hold";
+      order.paymentLifecycleStatus = "PENDING";
+      if (!order.tags.includes("TRANSFER_RECONCILIATION_REVIEW")) {
+        order.tags.push("TRANSFER_RECONCILIATION_REVIEW");
+      }
+      if (!order.tags.includes("AMOUNT_MISMATCH_REVIEW")) {
+        order.tags.push("AMOUNT_MISMATCH_REVIEW");
+      }
+      order.transferReconciliation = {
+        status: "ON_HOLD_REVIEW",
+        channel: channelMeta.code,
+        channelLabel: channelMeta.label,
+        recipientName: channelMeta.recipientName,
+        recipientNit: channelMeta.recipientNit,
+        recipientAccountLabel: channelMeta.accountLabel,
+        recipientAccountIdentifier: channelMeta.accountIdentifier,
+        instructions: channelMeta.instructions,
+        expectedAmountCop: expectedCop,
+        confirmedAmountCop: actualAmountCop,
+        bankMovementReference: cleanBankRef,
+        confirmedByEmail: session.email,
+        confirmedByRole: session.role,
+        confirmedAt: nowIso,
+        reviewReason: reviewMsg,
+      };
+      order.updatedAt = nowIso;
+      order.timeline.push({
+        id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+        type: "TRANSFER_RECONCILIATION_HOLD",
+        title: "⚠️ Transferencia retenida en revisión (Monto distinto)",
+        description: `${reviewMsg} · Verificado por: ${session.email}.`,
+        actor: session.email,
+        createdAt: nowIso,
+      });
+      outbox.audit({
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "TRANSFER_RECONCILIATION_HOLD_AMOUNT_MISMATCH",
+        entityType: "Order",
+        entityId: order.id,
+        summary: reviewMsg,
+      });
+      return {
+        order,
+        reconciliationStatus: "ON_HOLD_REVIEW" as const,
+        reviewReason: reviewMsg,
+      };
+    }
+
+    // 3. Exact amount and unique reference -> Confirm payment & commit stock
+    const confirmed = confirmOrderPaymentInternal(db, outbox, {
+      orderId: order.id,
+      idempotencyKey: `ADMIN-MANUAL-TRANSFER-${order.id}-${cleanBankRef}`,
+      externalProviderRef: cleanBankRef,
+      amountInCents: Math.round(actualAmountCop * 100),
+      currency: order.currencyCode || "COP",
+      reference: order.paymentTransactionRef,
+      actor: `Conciliación ${channelMeta.label} (${session.email} · Ref: ${cleanBankRef})`,
+    });
+
+    confirmed.order.tags = confirmed.order.tags.filter(
+      (t) =>
+        t !== "Transferencia pendiente de verificación" &&
+        t !== "TRANSFER_RECONCILIATION_REVIEW" &&
+        t !== "AMOUNT_MISMATCH_REVIEW" &&
+        t !== "DUPLICATE_BANK_REFERENCE",
+    );
+    if (!confirmed.order.tags.includes("Transferencia verificada")) {
+      confirmed.order.tags.push("Transferencia verificada");
+    }
+
+    confirmed.order.transferReconciliation = {
+      status: "VERIFIED_APPROVED",
+      channel: channelMeta.code,
+      channelLabel: channelMeta.label,
+      recipientName: channelMeta.recipientName,
+      recipientNit: channelMeta.recipientNit,
+      recipientAccountLabel: channelMeta.accountLabel,
+      recipientAccountIdentifier: channelMeta.accountIdentifier,
+      instructions: channelMeta.instructions,
+      expectedAmountCop: expectedCop,
+      confirmedAmountCop: actualAmountCop,
+      bankMovementReference: cleanBankRef,
+      confirmedByEmail: session.email,
+      confirmedByRole: session.role,
+      confirmedAt: nowIso,
+      reviewReason: null,
+    };
+
+    outbox.audit({
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "TRANSFER_RECONCILIATION_CONFIRMED",
+      entityType: "Order",
+      entityId: confirmed.order.id,
+      summary: `Abono por ${channelMeta.label} conciliado para ${confirmed.order.orderNumber} por $${actualAmountCop.toLocaleString("es-CO")} COP (Ref bancaria: ${cleanBankRef}) por ${session.email} (${session.role}) el ${nowIso}.`,
+    });
+
+    return {
+      order: confirmed.order,
+      reconciliationStatus: "VERIFIED_APPROVED" as const,
+      reviewReason: null,
+    };
+  });
 }
 
 /**
@@ -3927,6 +4469,9 @@ export function lookupPublicOrderTracking(input: {
         remainingBalanceOnDeliveryCop: order.remainingBalanceOnDeliveryCop ?? 0,
         codPaymentMode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
         codDeliveryStatus: order.codControl?.codDeliveryStatus ?? null,
+        reservationExpiresAt: order.reservationExpiresAt ?? null,
+        transferChannel: order.transferChannel ?? order.transferReconciliation?.channel ?? null,
+        transferReconciliation: order.transferReconciliation ?? null,
         items: order.items.map((i) => ({
           sku: i.sku,
           title: i.productTitle,
@@ -6867,12 +7412,7 @@ export function getPublishedReviewsAndSummary(
     totalCount > 0
       ? filtered.reduce((s, r) => s + r.rating, 0) / totalCount
       : 0;
-  const averageRating =
-    totalCount > 0
-      ? totalCount >= 30 && rawAvg >= 4.75
-        ? 4.9
-        : Number(rawAvg.toFixed(1))
-      : 0;
+  const averageRating = totalCount > 0 ? Number(rawAvg.toFixed(1)) : 0;
   const verifiedList = filtered.filter((r) => r.verifiedPurchase);
   const verifiedCount = verifiedList.length;
   const verifiedAverageRating =

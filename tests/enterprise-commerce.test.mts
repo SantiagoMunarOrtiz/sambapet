@@ -5,8 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  CART_RECOVERY_CONSENT_SCOPE,
+  CART_RECOVERY_CONSENT_TEXT_VERSION,
   computeAbandonedCartAnalytics,
   evaluateAndProcessAbandonedCarts,
+  isWithinColombiaCommercialEmailWindow,
   restoreAbandonedCartByToken,
   unsubscribeFromCartRecovery,
   upsertPersistentCartSession,
@@ -98,6 +101,7 @@ import {
   processReturnInspection,
   receivePurchaseOrderStock,
   receiveStockTransfer,
+  reconcileManualTransferPayment,
   recordStorefrontTelemetryEvent,
   registerShipmentTrackingEvent,
   restoreHistoricalCustomerReviews,
@@ -115,6 +119,7 @@ import {
   upsertCustomRoleDefinition,
   upsertStaffAccount,
   validateSafeImageUrlOrDataUri,
+  VIDECOL_TRANSFER_CHANNELS,
 } from "../lib/commerce/engine";
 import {
   buildSignedWompiEventPayload,
@@ -5149,6 +5154,837 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         null,
         "MED-02: Session issued before password rotation must be invalidated on the next request",
       );
+    },
+  );
+
+  await t.test(
+    "30. End-to-End Checkout Audit: 4 Active Modalities, Clock TTL (29:59 vs 30:00 without Admin), 4 Transfer Channels, Strict Reconciliation, COD $300k+$15k, Idempotency & RBAC",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      const ownerSession = {
+        userId: CANONICAL_OWNER_ID,
+        email: CANONICAL_OWNER_EMAIL,
+        name: "Santi (Super Admin Propietario)",
+        role: "OWNER" as const,
+        baseRole: "OWNER" as const,
+      };
+
+      // 1. Block COD_FULL_ON_DELIVERY for new orders when enforceActiveModalitiesOnly is active
+      await assert.rejects(
+        () =>
+          createCheckoutOrder({
+            customer: {
+              firstName: "Intento",
+              lastName: "CodFullBloqueado",
+              email: "codfull.bloqueado@videcol.co",
+              phone: "+57 3101112233",
+              documentType: "CC",
+              documentNumber: "1020111222",
+              addressLine1: "Calle 100 # 15-20",
+              city: "Bogotá D.C.",
+              department: "Cundinamarca",
+            },
+            items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+            carrierCode: "COORDINADORA",
+            shippingCostCop: 15_000,
+            paymentProvider: "CASH_ON_DELIVERY",
+            codPaymentMode: "COD_FULL_ON_DELIVERY",
+            paymentMethodLabel: "Contra Entrega Total",
+            enforceActiveModalitiesOnly: true,
+          }),
+        /reservada exclusivamente para consultar pedidos históricos/i,
+        "New orders with COD_FULL_ON_DELIVERY must be rejected by server enforcement",
+      );
+
+      // 2. Client checkoutIdempotencyKey: double-tap or network retry recovers the exact same order
+      const idemKey = "chk-idem-2026-doubletap-001";
+      const firstTapOrder = await createCheckoutOrder({
+        checkoutIdempotencyKey: idemKey,
+        customer: {
+          firstName: "Doble",
+          lastName: "Toque",
+          email: "doble.toque@videcol.co",
+          phone: "+57 3112223344",
+          documentType: "CC",
+          documentNumber: "1020222333",
+          addressLine1: "Carrera 11 # 82-10",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "MANUAL_TRANSFER",
+        transferChannel: "NEQUI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pagar con Nequi, Llave, DaviPlata o Bancolombia (Nequi)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      const secondTapOrder = await createCheckoutOrder({
+        checkoutIdempotencyKey: idemKey,
+        customer: {
+          firstName: "Doble",
+          lastName: "Toque",
+          email: "doble.toque@videcol.co",
+          phone: "+57 3112223344",
+          documentType: "CC",
+          documentNumber: "1020222333",
+          addressLine1: "Carrera 11 # 82-10",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "MANUAL_TRANSFER",
+        transferChannel: "NEQUI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pagar con Nequi, Llave, DaviPlata o Bancolombia (Nequi)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(
+        secondTapOrder.id,
+        firstTapOrder.id,
+        "Retry with same checkoutIdempotencyKey must recover the exact same order id",
+      );
+      assert.equal(
+        secondTapOrder.orderNumber,
+        firstTapOrder.orderNumber,
+        "Retry with same checkoutIdempotencyKey must recover the exact same orderNumber",
+      );
+      await cancelOrderAndReleaseStock({
+        orderId: firstTapOrder.id,
+        reason: "Limpieza de prueba de idempotencia",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+
+      // 3. Abandono en pasarela (ONLINE_WOMPI & ONLINE_MP) con reloj de prueba:
+      //    a 29:59 la última unidad sigue reservada; a 30:00 vuelve a estar disponible sin abrir /admin
+      //    y el intento no suma a ventas cobradas.
+      const clockTestProd = await createCatalogProduct({
+        title: "Filtro Reloj 29:59 vs 30:00",
+        sku: "FIL-CLOCK-TTL-1UNIT",
+        description: "Producto con 1 única unidad para prueba de reloj de reserva de 30 minutos",
+        category: "Sistemas de Grifo",
+        businessLine: "WATER_FILTERS",
+        sellingPrice: 185_000,
+        purchaseCost: 70_000,
+        initialStock: 1,
+        initialWarehouseId: "wh-bog-01",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      const testVariantId = clockTestProd.variants[0]!.id;
+
+      const t0 = Date.parse("2026-11-24T20:00:00.000Z");
+      const t29m59s = t0 + 29 * 60_000 + 59_000;
+      const t30m00s = t0 + 30 * 60_000;
+
+      const abandonedWompiOrder = await createCheckoutOrder({
+        nowMs: t0,
+        customer: {
+          firstName: "Abandono",
+          lastName: "Wompi",
+          email: "abandono.wompi@videcol.co",
+          phone: "+57 3123334455",
+          documentType: "CC",
+          documentNumber: "1020333444",
+          addressLine1: "Calle 72 # 10-34",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: testVariantId, quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pago 100% Online Wompi (Envío Gratis)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(abandonedWompiOrder.paymentStatus, "pending");
+      assert.equal(abandonedWompiOrder.paidAmountCop, 0);
+      assert.equal(
+        abandonedWompiOrder.reservationExpiresAt,
+        new Date(t30m00s).toISOString(),
+        "Order reservationExpiresAt must be persisted at t0 + 30m00s",
+      );
+
+      // At 29:59, without opening /admin, effective available stock is 0 (still reserved)
+      const availAt29m59s = commerceDb.read((db) =>
+        getVariantAvailableStock(db, testVariantId, undefined, t29m59s),
+      );
+      assert.equal(
+        availAt29m59s,
+        0,
+        "At 29:59 the last unit must remain reserved",
+      );
+
+      await assert.rejects(
+        () =>
+          createCheckoutOrder({
+            nowMs: t29m59s,
+            customer: {
+              firstName: "Comprador",
+              lastName: "Minuto29",
+              email: "minuto29@videcol.co",
+              phone: "+57 3134445566",
+              documentType: "CC",
+              documentNumber: "1020444555",
+              addressLine1: "Calle 85 # 12-10",
+              city: "Bogotá D.C.",
+              department: "Cundinamarca",
+            },
+            items: [{ variantId: testVariantId, quantity: 1 }],
+            carrierCode: "COORDINADORA",
+            shippingCostCop: 0,
+            paymentProvider: "MERCADO_PAGO",
+            codPaymentMode: "FULL_PREPAID",
+            paymentMethodLabel: "Pago 100% Online Mercado Pago",
+            enforceActiveModalitiesOnly: true,
+          }),
+        /Stock disponible insuficiente/i,
+        "At 29:59 a competing buyer must not be able to take the reserved unit",
+      );
+
+      // At 30:00, WITHOUT calling any /admin action, effective available stock returns to 1
+      const availAt30m00s = commerceDb.read((db) =>
+        getVariantAvailableStock(db, testVariantId, undefined, t30m00s),
+      );
+      assert.equal(
+        availAt30m00s,
+        1,
+        "At 30:00 the last unit must become available again without opening /admin",
+      );
+
+      // A new ONLINE_MP buyer at 30:00 claims the unit and the stale Wompi reservation is expired
+      const mpBuyerAt30mOrder = await createCheckoutOrder({
+        nowMs: t30m00s,
+        customer: {
+          firstName: "Comprador",
+          lastName: "Minuto30MP",
+          email: "minuto30.mp@videcol.co",
+          phone: "+57 3145556677",
+          documentType: "CC",
+          documentNumber: "1020555666",
+          addressLine1: "Calle 90 # 14-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: testVariantId, quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "MERCADO_PAGO",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pago 100% Online Mercado Pago (Envío Gratis)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      const expiredWompiReloaded = commerceDb.read((db) =>
+        db.orders.find((o) => o.id === abandonedWompiOrder.id),
+      );
+      const expiredReservationReloaded = commerceDb.read((db) =>
+        db.reservations.find((r) => r.orderId === abandonedWompiOrder.id),
+      );
+      assert.equal(expiredReservationReloaded?.status, "EXPIRED");
+      assert.ok(
+        expiredWompiReloaded?.allocations.every((a) => a.status === "RELEASED"),
+        "All stock allocations of the expired gateway attempt must be RELEASED at 30:00",
+      );
+      assert.equal(expiredWompiReloaded?.paidAmountCop, 0);
+      assert.equal(expiredWompiReloaded?.paymentStatus, "pending");
+
+      // Release MP order so we restore stock
+      await cancelOrderAndReleaseStock({
+        orderId: mpBuyerAt30mOrder.id,
+        reason: "Fin de prueba de reloj 30:00",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+
+      // 4. Transferencia en los 4 canales (NEQUI, LLAVE_BREB, DAVIPLATA, BANCOLOMBIA) + Conciliación estricta
+      const transferChannels = ["NEQUI", "LLAVE_BREB", "DAVIPLATA", "BANCOLOMBIA"] as const;
+      const createdTransferOrders: Record<string, Awaited<ReturnType<typeof createCheckoutOrder>>> = {};
+
+      for (const ch of transferChannels) {
+        const tOrder = await createCheckoutOrder({
+          nowMs: t0,
+          customer: {
+            firstName: "Cliente",
+            lastName: `Canal_${ch}`,
+            email: `canal.${ch.toLowerCase()}@videcol.co`,
+            phone: "+57 3156667788",
+            documentType: "CC",
+            documentNumber: "1020666777",
+            addressLine1: "Carrera 7 # 120-20",
+            city: "Bogotá D.C.",
+            department: "Cundinamarca",
+          },
+          items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+          carrierCode: "COORDINADORA",
+          shippingCostCop: 0,
+          paymentProvider: "MANUAL_TRANSFER",
+          transferChannel: ch,
+          codPaymentMode: "FULL_PREPAID",
+          paymentMethodLabel: `Pagar con Nequi, Llave, DaviPlata o Bancolombia (${VIDECOL_TRANSFER_CHANNELS[ch].label} · Envío Gratis)`,
+          enforceActiveModalitiesOnly: true,
+        });
+
+        createdTransferOrders[ch] = tOrder;
+        assert.equal(tOrder.shippingCost, 0, `${ch}: ONLINE_TRANSFER must have free shipping ($0 COP)`);
+        assert.equal(tOrder.amountDueNowCop, tOrder.total, `${ch}: Pagas hoy must equal total`);
+        assert.equal(tOrder.remainingBalanceOnDeliveryCop, 0, `${ch}: Pagas al recibir must be $0`);
+        assert.equal(tOrder.transferChannel, ch);
+        assert.ok(
+          tOrder.tags.includes("Transferencia pendiente de verificación"),
+          `${ch}: Order must carry tag 'Transferencia pendiente de verificación'`,
+        );
+        assert.equal(tOrder.transferReconciliation?.channel, ch);
+        assert.equal(
+          tOrder.transferReconciliation?.channelLabel,
+          VIDECOL_TRANSFER_CHANNELS[ch].label,
+        );
+        assert.equal(
+          tOrder.transferReconciliation?.recipientName,
+          "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+        );
+        assert.equal(tOrder.transferReconciliation?.recipientNit, "901.674.642");
+        assert.equal(
+          tOrder.transferReconciliation?.instructions,
+          VIDECOL_TRANSFER_CHANNELS[ch].instructions,
+          `${ch}: Must store ONLY the banking instructions corresponding to the chosen channel`,
+        );
+
+        // Reopening the order via public tracking returns the summary, deadline, and channel-specific instructions
+        const reopened = lookupPublicOrderTracking({
+          orderNumberOrGuide: tOrder.orderNumber,
+          token: tOrder.trackingToken,
+        });
+        assert.equal(reopened.ok, true, `${ch}: Order summary must be reopenable`);
+        if (reopened.ok) {
+          assert.equal(reopened.tracking.transferChannel, ch);
+          assert.equal(
+            reopened.tracking.transferReconciliation?.instructions,
+            VIDECOL_TRANSFER_CHANNELS[ch].instructions,
+          );
+          assert.equal(reopened.tracking.amountDueNowCop, tOrder.total);
+          assert.equal(reopened.tracking.remainingBalanceOnDeliveryCop, 0);
+          assert.ok(reopened.tracking.reservationExpiresAt);
+        }
+
+        // Before verification, guide and dispatch are strictly blocked
+        await assert.rejects(
+          () =>
+            createShipmentForOrder({
+              orderId: tOrder.id,
+              carrierCode: "COORDINADORA",
+              actorEmail: CANONICAL_OWNER_EMAIL,
+            }),
+          /pago/i,
+          `${ch}: Creating shipment before transfer verification must be blocked`,
+        );
+      }
+
+      // 4B. Strict Transfer Reconciliation:
+      // - Staff without financial reconciliation permission cannot confirm deposits
+      const supportSession = {
+        userId: "usr-bodega-01",
+        email: "bodega.sinpermiso@videcol.co",
+        name: "Operador Sin Permiso Financiero",
+        role: "WAREHOUSE_OPERATOR" as const,
+        baseRole: "WAREHOUSE_OPERATOR" as const,
+      };
+      await assert.rejects(
+        () =>
+          reconcileManualTransferPayment({
+            orderId: createdTransferOrders.NEQUI!.id,
+            session: supportSession,
+            confirmedAmountCop: createdTransferOrders.NEQUI!.total,
+            bankMovementReference: "NEQUI-MOV-001",
+          }),
+        /Permiso de Conciliación Requerido|no tiene autorización financiera/i,
+        "Staff without financial reconciliation permission must be blocked from confirming transfer deposits",
+      );
+
+      // - Amount mismatch places order in review (on_hold) and keeps guide blocked
+      const mismatchRes = await reconcileManualTransferPayment({
+        orderId: createdTransferOrders.DAVIPLATA!.id,
+        session: ownerSession,
+        confirmedAmountCop: createdTransferOrders.DAVIPLATA!.total - 10_000,
+        bankMovementReference: "DAVI-MOV-MISMATCH-01",
+      });
+      assert.equal(mismatchRes.reconciliationStatus, "ON_HOLD_REVIEW");
+      assert.equal(mismatchRes.order.status, "on_hold");
+      assert.equal(mismatchRes.order.paymentStatus, "on_hold");
+      assert.equal(mismatchRes.order.transferReconciliation?.status, "ON_HOLD_REVIEW");
+      assert.equal(mismatchRes.order.transferReconciliation?.confirmedByEmail, CANONICAL_OWNER_EMAIL);
+      await assert.rejects(
+        () =>
+          createShipmentForOrder({
+            orderId: mismatchRes.order.id,
+            carrierCode: "COORDINADORA",
+            actorEmail: CANONICAL_OWNER_EMAIL,
+          }),
+        /on_hold|retenido|pago/i,
+        "Order on hold due to amount mismatch must keep shipping guide blocked",
+      );
+
+      // - Cristian and Jennifer (ADMIN_PRO) can reconcile transfer payments without taking over Santi's OWNER account
+      const cristianSession = {
+        userId: "usr-cristian-adminpro",
+        email: "cristian@videcol.co",
+        name: "Cristian (Admin Pro)",
+        role: "ADMIN_PRO" as const,
+        baseRole: "ADMIN_PRO" as const,
+      };
+      const jenniferSession = {
+        userId: "usr-jennifer-adminpro",
+        email: "jennifer@videcol.co",
+        name: "Jennifer (Admin Pro)",
+        role: "ADMIN_PRO" as const,
+        baseRole: "ADMIN_PRO" as const,
+      };
+
+      const cristianApproved = await reconcileManualTransferPayment({
+        orderId: createdTransferOrders.NEQUI!.id,
+        session: cristianSession,
+        confirmedAmountCop: createdTransferOrders.NEQUI!.total,
+        bankMovementReference: "NEQUI-REF-UNICA-2026-001",
+      });
+      assert.equal(cristianApproved.reconciliationStatus, "VERIFIED_APPROVED");
+      assert.equal(cristianApproved.order.paymentStatus, "paid");
+      assert.equal(
+        cristianApproved.order.transferReconciliation?.confirmedByEmail,
+        "cristian@videcol.co",
+      );
+      assert.equal(
+        cristianApproved.order.transferReconciliation?.bankMovementReference,
+        "NEQUI-REF-UNICA-2026-001",
+      );
+      assert.equal(
+        cristianApproved.order.transferReconciliation?.confirmedAmountCop,
+        createdTransferOrders.NEQUI!.total,
+      );
+
+      const jenniferApproved = await reconcileManualTransferPayment({
+        orderId: createdTransferOrders.BANCOLOMBIA!.id,
+        session: jenniferSession,
+        confirmedAmountCop: createdTransferOrders.BANCOLOMBIA!.total,
+        bankMovementReference: "BANCO-REF-UNICA-2026-002",
+      });
+      assert.equal(jenniferApproved.reconciliationStatus, "VERIFIED_APPROVED");
+      assert.equal(jenniferApproved.order.paymentStatus, "paid");
+      assert.equal(
+        jenniferApproved.order.transferReconciliation?.confirmedByEmail,
+        "jennifer@videcol.co",
+      );
+
+      // - Duplicate bank reference on another order places it in review (on_hold) and keeps guide blocked
+      const dupBankRefRes = await reconcileManualTransferPayment({
+        orderId: createdTransferOrders.LLAVE_BREB!.id,
+        session: cristianSession,
+        confirmedAmountCop: createdTransferOrders.LLAVE_BREB!.total,
+        bankMovementReference: "NEQUI-REF-UNICA-2026-001",
+      });
+      assert.equal(dupBankRefRes.reconciliationStatus, "ON_HOLD_REVIEW");
+      assert.equal(dupBankRefRes.order.status, "on_hold");
+      assert.equal(dupBankRefRes.order.paymentStatus, "on_hold");
+      assert.ok(dupBankRefRes.order.tags.includes("DUPLICATE_BANK_REFERENCE"));
+      await assert.rejects(
+        () =>
+          createShipmentForOrder({
+            orderId: dupBankRefRes.order.id,
+            carrierCode: "COORDINADORA",
+            actorEmail: CANONICAL_OWNER_EMAIL,
+          }),
+        /on_hold|retenido|pago/i,
+        "Order on hold due to duplicate bank reference must keep shipping guide blocked",
+      );
+
+      // - ADMIN_PRO cannot take control of or modify Santi's sole OWNER account
+      await assert.rejects(
+        () =>
+          deleteStaffAccount({
+            staffId: CANONICAL_OWNER_ID,
+            actorUserId: cristianSession.userId,
+            actorEmail: cristianSession.email,
+            actorRole: cristianSession.role,
+          }),
+        /Protección de cuenta OWNER|propietario \(Santi\)/i,
+        "Cristian (ADMIN_PRO) must not be able to delete Santi's OWNER account",
+      );
+
+      // 5. Contraentrega (COD_SHIPPING_PREPAID): mercancía de $300.000 + envío de $15.000
+      const cod300kProd = await createCatalogProduct({
+        title: "Filtro Prueba Aceptación COD $300.000",
+        sku: "FIL-COD-ACCEPT-300K",
+        description: "Filtro de prueba para aceptación de Contra Entrega con anticipo de flete",
+        category: "Sistemas de Grifo",
+        businessLine: "WATER_FILTERS",
+        sellingPrice: 300_000,
+        purchaseCost: 110_000,
+        initialStock: 10,
+        initialWarehouseId: "wh-bog-01",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      const cod300kVarId = cod300kProd.variants[0]!.id;
+
+      const codOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Contraentrega300k",
+          email: "cod300k.accept@videcol.co",
+          phone: "+57 3167778899",
+          documentType: "CC",
+          documentNumber: "1020777888",
+          addressLine1: "Calle 140 # 19-50",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: cod300kVarId, quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15_000,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel: "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(codOrder.subtotal, 300_000, "Merchandise subtotal must be $300.000 COP");
+      assert.equal(codOrder.shippingCost, 15_000, "Shipping cost must be $15.000 COP");
+      assert.equal(codOrder.total, 315_000, "Order total must be $315.000 COP");
+      assert.equal(
+        codOrder.amountDueNowCop,
+        15_000,
+        "Pagas hoy must be $15.000 COP (1.500.000 Wompi centavos)",
+      );
+      assert.equal(
+        Math.round(codOrder.amountDueNowCop * 100),
+        1_500_000,
+        "Wompi amount in cents must be 1.500.000",
+      );
+      assert.equal(
+        codOrder.remainingBalanceOnDeliveryCop,
+        300_000,
+        "Pagas al recibir must be $300.000 COP",
+      );
+
+      // Pay the $15.000 freight advance (1.500.000 cents)
+      const codFreightPaid = await confirmOrderPayment({
+        orderId: codOrder.id,
+        idempotencyKey: "WMP-ACCEPT-COD-15K",
+        externalProviderRef: "WMP-ACCEPT-COD-15K",
+        amountInCents: 1_500_000,
+        currency: "COP",
+        reference: codOrder.paymentTransactionRef,
+        actor: "Webhook Wompi",
+      });
+      assert.equal(codFreightPaid.order.paymentStatus, "partially_paid");
+      assert.equal(codFreightPaid.order.paidAmountCop, 15_000);
+      assert.equal(codFreightPaid.order.remainingBalanceOnDeliveryCop, 300_000);
+
+      // Confirm phone/address and generate guide -> guide collects $300.000
+      await confirmCodOrderBeforeDispatch({
+        orderId: codOrder.id,
+        confirmationStatus: "CONFIRMED_MANUAL_ADMIN",
+        channel: "PHONE_CALL",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      const codShipment = await createShipmentForOrder({
+        orderId: codOrder.id,
+        carrierCode: "COORDINADORA",
+        trackingNumber: "739201849999",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      assert.equal(codShipment.trackingNumber, "739201849999");
+      const labelElig = commerceDb.read((db) =>
+        evaluateShippingLabelEligibility({
+          shipment: codShipment,
+          order: db.orders.find((o) => o.id === codOrder.id),
+          session: ownerSession,
+        }),
+      );
+      assert.equal(labelElig.ok, true);
+      if (labelElig.ok) {
+        assert.equal(labelElig.isCodToCollect, true);
+        assert.equal(
+          labelElig.collectibleBalanceCop,
+          300_000,
+          "Carrier guide must collect exact pending balance of $300.000 COP on delivery",
+        );
+      }
+
+      // Gateway refund cap must not exceed $15.000 advance minus prior refunds
+      const maxRefundCap = commerceDb.read((db) =>
+        getMaxGatewayRefundableAmountCop(
+          db,
+          db.orders.find((o) => o.id === codOrder.id)!,
+        ),
+      );
+      assert.equal(
+        maxRefundCap,
+        15_000,
+        "Maximum gateway refundable amount must be capped to the $15.000 freight advance received",
+      );
+
+      // Carrier settlement transitions remainingBalanceOnDeliveryCop to 0 and paidAmountCop to 315.000
+      const settledCod = await updateCodOrderDeliveryAndSettlement({
+        orderId: codOrder.id,
+        codDeliveryStatus: "COD_COLLECTION_CONFIRMED",
+        carrierSettlementStatus: "SETTLEMENT_RECEIVED_BY_MERCHANT",
+        carrierSettlementRef: "COORD-LIQ-2026-300K",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      assert.equal(settledCod.paymentStatus, "paid");
+      assert.equal(settledCod.paidAmountCop, 315_000);
+      assert.equal(settledCod.remainingBalanceOnDeliveryCop, 0);
+    },
+  );
+
+  await t.test(
+    "31. VIDECOL Marketing & Pricing Audit (plan.md): VIDECOL5 5% Server Rule ($300k->$285k, $40k->$38k, Combo $340k->$323k), Pack of 3 ($109.900), Exclusions, Geyser 61005 0.5 L/min, Review Math 4.8 & Ley 2300 Cart Recovery (2h + 48h)",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. Verify catalog prices and technical claims from plan.md
+      const { filProd, carProd, ecoCutleryProd } = commerceDb.read((db) => ({
+        filProd: db.products.find((p) => p.id === "prod-fil-001")!,
+        carProd: db.products.find((p) => p.id === "prod-car-001")!,
+        ecoCutleryProd: db.products.find((p) => p.id === "prod-eco-003")!,
+      }));
+
+      const filIndiv = filProd.variants.find((v) => v.sku === "FIL-001-IND")!;
+      const filFamily = filProd.variants.find((v) => v.sku === "KIT-001-FAM")!;
+      const carIndiv = carProd.variants.find((v) => v.sku === "CAR-001-UNI")!;
+      const carPack3 = carProd.variants.find((v) => v.sku === "CAR-002-PACK3")!;
+      const ecoCutleryVar = ecoCutleryProd.variants.find((v) => v.sku === "ECO-003-P50")!;
+
+      assert.equal(filIndiv.sellingPrice, 300_000, "FIL-001-IND public price must be $300.000 COP");
+      assert.equal(carIndiv.sellingPrice, 40_000, "CAR-001-UNI public price must be $40.000 COP");
+      assert.equal(
+        carPack3.sellingPrice,
+        109_900,
+        "Pack of 3 cartridges (CAR-002-PACK3) must be $109.900 COP (~$36.633/ud, cheaper than 3 individual units)",
+      );
+      assert.ok(
+        filFamily.title.includes("3 Cartuchos en total"),
+        "Family pack (KIT-001-FAM) title must clarify 1 installed + 2 replacements (3 cartridges total)",
+      );
+      assert.equal(
+        ecoCutleryVar.sellingPrice,
+        25_000,
+        "ECO-003-P50 package of 50 kits must be $25.000 COP ($500 COP per individual kit)",
+      );
+      assert.ok(
+        filProd.description.includes("0,5 L/min") &&
+          (filProd.installationGuide ?? "").includes("0,5 L/min"),
+        "Geyser Euro Ref. 61005 must document optimal filtration flow rate up to 0,5 L/min",
+      );
+
+      // 2. Verify VIDECOL5 single server rule:
+      // - 1x FIL-001-IND ($300.000) -> -$15.000 -> $285.000
+      const evalFil = commerceDb.read((db) =>
+        evaluateDiscountCode(db, "VIDECOL5", 300_000, 1, false, [
+          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 300_000 },
+        ]),
+      );
+      assert.equal(evalFil.error, null);
+      assert.equal(evalFil.discountAmountCop, 15_000);
+      assert.equal(300_000 - evalFil.discountAmountCop, 285_000);
+
+      // - 1x CAR-001-UNI ($40.000) -> -$2.000 -> $38.000
+      const evalCar = commerceDb.read((db) =>
+        evaluateDiscountCode(db, "VIDECOL5", 40_000, 1, false, [
+          { variantId: "var-car-001-uni", sku: "CAR-001-UNI", quantity: 1, lineTotal: 40_000 },
+        ]),
+      );
+      assert.equal(evalCar.error, null);
+      assert.equal(evalCar.discountAmountCop, 2_000);
+      assert.equal(40_000 - evalCar.discountAmountCop, 38_000);
+
+      // - 1x FIL-001-IND + 1x CAR-001-UNI ($340.000) -> -$17.000 -> $323.000
+      //   In COD_SHIPPING_PREPAID with $15.200 quoted freight: total = $338.200 ($15.200 Pagas hoy + $323.000 Pagas al recibir)
+      const comboCodOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Piloto",
+          lastName: "VidecolCinco",
+          email: "piloto.videcol5@videcol.co",
+          phone: "+57 3178889900",
+          documentType: "CC",
+          documentNumber: "1020888999",
+          addressLine1: "Carrera 15 # 100-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [
+          { variantId: "var-fil-001-ind", quantity: 1 },
+          { variantId: "var-car-001-uni", quantity: 1 },
+        ],
+        discountCode: "VIDECOL5",
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15_200,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel: "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(comboCodOrder.subtotal, 340_000);
+      assert.equal(comboCodOrder.discountTotal, 17_000);
+      assert.equal(comboCodOrder.shippingCost, 15_200);
+      assert.equal(comboCodOrder.total, 338_200);
+      assert.equal(comboCodOrder.amountDueNowCop, 15_200, "Pagas hoy must be $15.200 COP");
+      assert.equal(
+        comboCodOrder.remainingBalanceOnDeliveryCop,
+        323_000,
+        "Pagas al recibir must be $323.000 COP",
+      );
+
+      // 3. Mixed cart & exclusions:
+      // - Mixed cart with 1x FIL-001-IND ($300.000) + 1x CAR-002-PACK3 ($109.900) applies 5% ONLY to FIL-001-IND (-$15.000)
+      const mixedOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Carrito",
+          lastName: "MixtoPack",
+          email: "mixto.pack@videcol.co",
+          phone: "+57 3189990011",
+          documentType: "CC",
+          documentNumber: "1020999001",
+          addressLine1: "Calle 93 # 11-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [
+          { variantId: "var-fil-001-ind", quantity: 1 },
+          { variantId: "var-car-001-anu", quantity: 1 },
+        ],
+        discountCode: "VIDECOL5",
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "MANUAL_TRANSFER",
+        transferChannel: "BANCOLOMBIA",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pagar con Nequi, Llave, DaviPlata o Bancolombia (Bancolombia)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(mixedOrder.subtotal, 409_900);
+      assert.equal(
+        mixedOrder.discountTotal,
+        15_000,
+        "VIDECOL5 in mixed cart must discount only the eligible individual filter ($15.000) and exclude the pack of 3",
+      );
+      assert.equal(mixedOrder.total, 394_900);
+      const filLine = mixedOrder.items.find((i) => i.sku === "FIL-001-IND")!;
+      const packLine = mixedOrder.items.find((i) => i.sku === "CAR-002-PACK3")!;
+      assert.equal(filLine.discountSnapshot, 15_000);
+      assert.equal(packLine.discountSnapshot, 0);
+
+      // - Pack-only cart and wholesale customer are rejected by VIDECOL5
+      const packOnlyEval = commerceDb.read((db) =>
+        evaluateDiscountCode(db, "VIDECOL5", 109_900, 1, false, [
+          { variantId: "var-car-001-anu", sku: "CAR-002-PACK3", quantity: 1, lineTotal: 109_900 },
+        ]),
+      );
+      assert.equal(packOnlyEval.discount, null);
+      assert.ok(packOnlyEval.error?.includes("no es acumulable con packs"));
+
+      const wholesaleEval = commerceDb.read((db) =>
+        evaluateDiscountCode(db, "VIDECOL5", 300_000, 1, true, [
+          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 300_000 },
+        ]),
+      );
+      assert.equal(wholesaleEval.discount, null);
+      assert.ok(wholesaleEval.error?.includes("tarifas mayoristas"));
+
+      // 4. Ley 2300 de 2023 Colombia window & 2h / +48h abandoned-cart sequence + suspension on pending transfer
+      // Tuesday 2026-11-24 14:00 UTC = 09:00 Bogotá (inside Mon-Fri 07:00-19:00)
+      const tue09BogotaMs = Date.parse("2026-11-24T14:00:00.000Z");
+      // Tuesday 2026-11-24 03:00 UTC = Monday 22:00 Bogotá (outside window)
+      const mon22BogotaMs = Date.parse("2026-11-24T03:00:00.000Z");
+      // Sunday 2026-11-29 15:00 UTC = Sunday 10:00 Bogotá (Sunday excluded)
+      const sun10BogotaMs = Date.parse("2026-11-29T15:00:00.000Z");
+
+      assert.equal(isWithinColombiaCommercialEmailWindow(tue09BogotaMs), true);
+      assert.equal(isWithinColombiaCommercialEmailWindow(mon22BogotaMs), false);
+      assert.equal(isWithinColombiaCommercialEmailWindow(sun10BogotaMs), false);
+
+      // Cart with explicit opt-in records consent metadata
+      const optInCart = await upsertPersistentCartSession({
+        sessionId: "sess-pilot-optin-01",
+        customerEmail: "optin.piloto@videcol.co",
+        customerName: "Laura Gómez",
+        marketingConsent: true,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        lastActivityAt: new Date(tue09BogotaMs).toISOString(),
+      });
+      assert.equal(optInCart.marketingConsent, true);
+      assert.equal(optInCart.consentTextVersion, CART_RECOVERY_CONSENT_TEXT_VERSION);
+      assert.equal(optInCart.consentScope, CART_RECOVERY_CONSENT_SCOPE);
+      assert.ok(optInCart.consentTimestampIso);
+
+      // At +2 hours outside legal window (e.g. night 21:00 Bogotá = 02:00 UTC next day): deferred!
+      const tue21BogotaMs = Date.parse("2026-11-25T02:00:00.000Z");
+      const deferredPass = await evaluateAndProcessAbandonedCarts({
+        nowMs: tue21BogotaMs,
+        enforceColombiaLegalWindow: true,
+        pilotTwoStage2h48h: true,
+      });
+      assert.equal(deferredPass.emailsSentCount, 0, "Must not send commercial emails outside Ley 2300 Bogotá window");
+      assert.ok((deferredPass.deferredByLegalWindowCount ?? 0) >= 1);
+
+      // Next morning inside legal window (Wednesday 08:00 Bogotá = 13:00 UTC): sends Stage 1 ("Tu selección en VIDECOL")
+      const wed08BogotaMs = Date.parse("2026-11-25T13:00:00.000Z");
+      const stage1PilotPass = await evaluateAndProcessAbandonedCarts({
+        nowMs: wed08BogotaMs,
+        enforceColombiaLegalWindow: true,
+        pilotTwoStage2h48h: true,
+      });
+      assert.equal(stage1PilotPass.emailsSentCount, 1);
+      const sentStage1Job = commerceDb.read((db) =>
+        db.abandonedCarts
+          .find((c) => c.id === optInCart.id)
+          ?.scheduledEmails.find((j) => j.stage === 1),
+      );
+      assert.equal(sentStage1Job?.subject, "Tu selección en VIDECOL");
+
+      // If customer registers a pending bank transfer (ONLINE_TRANSFER), Stage 2 (+48h) is suspended!
+      await createCheckoutOrder({
+        nowMs: wed08BogotaMs + 10_000,
+        customer: {
+          firstName: "Laura",
+          lastName: "Gómez",
+          email: "optin.piloto@videcol.co",
+          phone: "+57 3190001122",
+          documentType: "CC",
+          documentNumber: "1020000112",
+          addressLine1: "Calle 100 # 19-40",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "MANUAL_TRANSFER",
+        transferChannel: "NEQUI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pagar con Nequi, Llave, DaviPlata o Bancolombia (Nequi)",
+        enforceActiveModalitiesOnly: true,
+      });
+
+      const fri10BogotaMs = Date.parse("2026-11-27T15:00:00.000Z"); // > 50h later, inside legal window
+      const suspendedPass = await evaluateAndProcessAbandonedCarts({
+        nowMs: fri10BogotaMs,
+        enforceColombiaLegalWindow: true,
+        pilotTwoStage2h48h: true,
+      });
+      assert.equal(
+        suspendedPass.emailsSentCount,
+        0,
+        "Must suspend Stage 2 cart reminder while customer has a transfer pending verification",
+      );
+      assert.ok((suspendedPass.suspendedByPendingOrderCount ?? 0) >= 1);
     },
   );
 

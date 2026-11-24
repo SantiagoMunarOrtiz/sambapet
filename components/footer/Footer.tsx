@@ -95,6 +95,17 @@ export function Footer() {
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-bone/75">
               Filtros de agua y cartuchos Geyser Aragon, junto con nuestra línea de productos ecológicos y 100% compostables con envío a toda Colombia.
             </p>
+            <p className="mt-2 text-xs font-semibold text-emerald-400">
+              WhatsApp Oficial de Ventas y Soporte:{" "}
+              <a
+                href={site.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-bone"
+              >
+                +57 315 589 4782
+              </a>
+            </p>
 
             {/* Único punto estratégico de Redes Sociales con Logos Oficiales */}
             <div className="mt-6">

@@ -200,6 +200,7 @@ export type OrderStatus =
 
 export type PaymentStatus =
   | "pending"
+  | "on_hold"
   | "partially_paid"
   | "authorized"
   | "paid"
@@ -769,10 +770,34 @@ export interface CustomerReview {
   updatedAt: string;
 }
 
+export type TransferChannelCode = "NEQUI" | "LLAVE_BREB" | "DAVIPLATA" | "BANCOLOMBIA";
+
+export interface OrderTransferReconciliationInfo {
+  status: "PENDING_VERIFICATION" | "VERIFIED_APPROVED" | "ON_HOLD_REVIEW";
+  channel: TransferChannelCode;
+  channelLabel: string;
+  recipientName: string;
+  recipientNit: string;
+  recipientAccountLabel: string;
+  recipientAccountIdentifier: string;
+  instructions: string;
+  expectedAmountCop: number;
+  confirmedAmountCop: number | null;
+  bankMovementReference: string | null;
+  confirmedByEmail: string | null;
+  confirmedByRole: UserRole | null;
+  confirmedAt: string | null;
+  reviewReason: string | null;
+}
+
 export interface Order {
   id: string;
   orderNumber: string; // ORD-2026-000001
   trackingToken: string; // Signed/cryptographic token for /rastrear
+  checkoutIdempotencyKey?: string | null;
+  reservationExpiresAt?: string | null;
+  transferChannel?: TransferChannelCode | null;
+  transferReconciliation?: OrderTransferReconciliationInfo | null;
   source: "ONLINE" | "MANUAL" | "DRAFT" | "WHOLESALE" | "QUOTATION";
   customerId: string;
   customerName: string;
@@ -929,6 +954,12 @@ export interface Discount {
   minQuantity: number;
   appliesToProductIds: string[];
   appliesToCollections: string[];
+  /** Optional list of individual SKUs eligible for this coupon (e.g. ["FIL-001-IND", "CAR-001-UNI"] for VIDECOL5) */
+  eligibleSkus?: string[];
+  /** Exclude packs, multi-unit presentations, and BOM bundles from the discount calculation */
+  excludePacksAndBundles?: boolean;
+  /** Exclude wholesale / B2B (NIT) orders from using this retail coupon */
+  excludeWholesale?: boolean;
   customerEligibility: "ALL" | "WHOLESALE_ONLY" | "REPEAT_CUSTOMERS";
   allowStacking: boolean;
   usageLimit: number | null;
@@ -1083,7 +1114,11 @@ export interface AbandonedCart {
   customerName: string;
   customerPhone: string | null;
   marketingConsent: boolean;
+  consentTimestampIso?: string | null;
+  consentTextVersion?: string | null;
+  consentScope?: string | null;
   unsubscribed: boolean;
+  unsubscribedAt?: string | null;
   status: AbandonedCartStatus;
   items: AbandonedCartItem[];
   subtotalCop: number;

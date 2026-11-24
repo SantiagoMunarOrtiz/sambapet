@@ -598,9 +598,9 @@ export function createInitialSeedState(): CommerceDatabaseState {
       handle: "quavite-chrome-pro",
       title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
       description:
-        "Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro, carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado Aragon de 5 etapas que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), óxido, pesticidas, bacterias y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (150 botellones de 20 L) e instalación en 2 minutos sin plomería.",
+        "Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro (Ref. 61005), carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado Aragon de 5 etapas que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Retiene cloro libre, metales pesados (plomo, mercurio, hierro), óxido, pesticidas y microplásticos según ensayos del fabricante con un caudal óptimo de filtración de hasta 0,5 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (150 botellones de 20 L) e instalación en 3 minutos sin plomería.",
       descriptionHtml:
-        "<p><strong>Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro</strong> comercializado en Colombia por <strong>VIDECOL</strong>, con carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado <strong>Aragon de 5 etapas</strong> que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), óxido, pesticidas, bacterias y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (equivalente a 150 botellones de 20 L) e instalación en 2 minutos sin herramientas ni plomería.</p>",
+        "<p><strong>Filtro purificador de agua para llave de cocina con tecnología original Geyser Euro (Ref. 61005)</strong> comercializado en Colombia por <strong>VIDECOL</strong>, con carcasa en aleación cromada de grado alimenticio y válvula desviadora ergonómica de flujo dual (agua sin filtrar para lavado vs. agua purificada laminar para consumo y cocción). Incorpora el cartucho patentado <strong>Aragon de 5 etapas</strong> que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+) bacteriostática. Con un <strong>caudal óptimo de filtración de hasta 0,5 L/min</strong>, retiene cloro libre, metales pesados, óxido, pesticidas y microplásticos según ensayos documentados del fabricante, transformando las sales de dureza en aragonita biodisponible. Capacidad certificada de 3.000 litros por cartucho (equivalente a 150 botellones de 20 L) e instalación en 3 minutos sin herramientas ni plomería.</p>",
       seoTitle: "Purificador de Grifo VIDECOL · Tecnología Geyser Euro Agua Pura en Casa",
       seoDescription:
         "Purificador de agua para grifo en aleación cromada con cartucho original Geyser Aragon de 5 etapas. Instalación en 3 minutos sin plomería.",
@@ -667,8 +667,8 @@ export function createInitialSeedState(): CommerceDatabaseState {
         {
           name: "Presentación",
           values: [
-            "Kit Individual (Filtro + Cartucho Aragon)",
-            "Pack Familiar (Filtro + 2 Cartuchos)",
+            "Kit Individual (Filtro + 1 Cartucho Aragon instalado · 3.000 L)",
+            "Pack Familiar (Filtro con 1 Cartucho instalado + 2 Repuestos adicionales · 3 Cartuchos en total / 9.000 L)",
           ],
         },
       ],
@@ -679,8 +679,13 @@ export function createInitialSeedState(): CommerceDatabaseState {
           sku: "FIL-001-IND",
           barcode: "7709990001018",
           supplierSku: "GEY-CHR-01",
-          title: "Kit Individual (Filtro + Cartucho Aragon)",
-          selectedOptions: [{ name: "Presentación", value: "Kit Individual (Filtro + Cartucho Aragon)" }],
+          title: "Kit Individual (Filtro + 1 Cartucho Aragon instalado · 3.000 L)",
+          selectedOptions: [
+            {
+              name: "Presentación",
+              value: "Kit Individual (Filtro + 1 Cartucho Aragon instalado · 3.000 L)",
+            },
+          ],
           purchaseCost: 120000,
           sellingPrice: 300000,
           compareAtPrice: 349000,
@@ -699,8 +704,15 @@ export function createInitialSeedState(): CommerceDatabaseState {
           sku: "KIT-001-FAM",
           barcode: "7709990001025",
           supplierSku: "GEY-CHR-PACK3",
-          title: "Pack Familiar (Filtro + 2 Cartuchos)",
-          selectedOptions: [{ name: "Presentación", value: "Pack Familiar (Filtro + 2 Cartuchos)" }],
+          title:
+            "Pack Familiar (Filtro con 1 Cartucho instalado + 2 Repuestos adicionales · 3 Cartuchos en total / 9.000 L)",
+          selectedOptions: [
+            {
+              name: "Presentación",
+              value:
+                "Pack Familiar (Filtro con 1 Cartucho instalado + 2 Repuestos adicionales · 3 Cartuchos en total / 9.000 L)",
+            },
+          ],
           purchaseCost: 152000,
           sellingPrice: 370000,
           compareAtPrice: 429000,
@@ -737,7 +749,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
       technicalSpecs:
         "Polímero microporoso de intercambio iónico Aragon, bloque de carbón activado de cáscara de coco, iones de plata activa (Ag+) en forma metálica no lavable y carcasa en aleación cromada grado alimenticio libre de BPA.",
       installationGuide:
-        "Se instala en menos de 3 minutos directamente en la boquilla de tu grifo (incluye adaptadores universales para rosca interna y externa M22/M24). Gira la palanca ergonómica a 90° para activar el flujo laminar purificado de 2 L/min.",
+        "Se instala en menos de 3 minutos directamente en la boquilla de tu grifo (incluye adaptadores universales para rosca interna y externa M22/M24). Gira la palanca ergonómica a 90° para activar el caudal óptimo de filtración de hasta 0,5 L/min (Ref. Geyser 61005).",
       capacityInfo:
         "Capacidad certificada: 3.000 litros por cartucho (equivalente a 150 botellones de 20L). Presión operativa probada hasta 7 atmósferas con sistema Anti-Descarga y Auto-Indicación de recambio.",
       warrantyInfo: "Garantía directa VIDECOL Colombia de 2 años sobre carcasa y válvula desviadora.",
@@ -817,7 +829,10 @@ export function createInitialSeedState(): CommerceDatabaseState {
       options: [
         {
           name: "Presentación",
-          values: ["Unidad de Recambio (3.000 L)", "Pack Anual (3 Unidades · 9.000 L)"],
+          values: [
+            "Unidad de Recambio (3.000 L)",
+            "Pack Anual (3 Unidades · 9.000 L · $36.633/ud)",
+          ],
         },
       ],
       variants: [
@@ -847,13 +862,18 @@ export function createInitialSeedState(): CommerceDatabaseState {
           sku: "CAR-002-PACK3",
           barcode: "7709990003029",
           supplierSku: "ARAGON-CART-3",
-          title: "Pack Anual (3 Unidades · 9.000 L)",
-          selectedOptions: [{ name: "Presentación", value: "Pack Anual (3 Unidades · 9.000 L)" }],
+          title: "Pack Anual (3 Unidades · 9.000 L · $36.633/ud)",
+          selectedOptions: [
+            {
+              name: "Presentación",
+              value: "Pack Anual (3 Unidades · 9.000 L · $36.633/ud)",
+            },
+          ],
           purchaseCost: 48000,
-          sellingPrice: 130000,
-          compareAtPrice: 156000,
+          sellingPrice: 109900,
+          compareAtPrice: 120000,
           promotionalPrice: null,
-          profitMarginPercent: 63.08,
+          profitMarginPercent: 56.32,
           currencyCode: "COP",
           weightGrams: 660,
           dimensionsCm: { length: 24, width: 9, height: 14 },
@@ -1191,7 +1211,14 @@ export function createInitialSeedState(): CommerceDatabaseState {
         },
       ],
       videoUrls: [],
-      options: [{ name: "Presentación", values: ["Paquete x 50 Kits (Tenedor + Cuchillo + Cuchara + Servilleta)"] }],
+      options: [
+        {
+          name: "Presentación",
+          values: [
+            "Paquete x 50 Kits ($25.000 COP paquete · $500 COP por kit individual)",
+          ],
+        },
+      ],
       variants: [
         {
           id: "var-eco-003-p50",
@@ -1199,13 +1226,16 @@ export function createInitialSeedState(): CommerceDatabaseState {
           sku: "ECO-003-P50",
           barcode: "7709990006013",
           supplierSku: "VID-CUT-50",
-          title: "Paquete x 50 Kits (Tenedor + Cuchillo + Cuchara + Servilleta)",
+          title: "Paquete x 50 Kits ($25.000 COP paquete · $500 COP por kit individual)",
           selectedOptions: [
-            { name: "Presentación", value: "Paquete x 50 Kits (Tenedor + Cuchillo + Cuchara + Servilleta)" },
+            {
+              name: "Presentación",
+              value: "Paquete x 50 Kits ($25.000 COP paquete · $500 COP por kit individual)",
+            },
           ],
-          purchaseCost: 200,
-          sellingPrice: 500,
-          compareAtPrice: 1500,
+          purchaseCost: 10000,
+          sellingPrice: 25000,
+          compareAtPrice: 29500,
           promotionalPrice: null,
           profitMarginPercent: 60,
           currencyCode: "COP",
@@ -1214,7 +1244,7 @@ export function createInitialSeedState(): CommerceDatabaseState {
           requiresShipping: true,
           availableForSale: true,
           imageUrl: "/images/products/eco-cubiertos-compostables.svg",
-          stockUnitLabel: "paquete x 50 kits",
+          stockUnitLabel: "paquete x 50 kits ($500 COP/kit)",
           unitsPerPack: 1,
           baseStockVariantId: null,
         },
@@ -1509,6 +1539,30 @@ export function createInitialSeedState(): CommerceDatabaseState {
   ];
 
   const discounts: Discount[] = [
+    {
+      id: "disc-videcol5",
+      code: "VIDECOL5",
+      title: "Bono Piloto 5% VIDECOL (Filtro y Cartucho Individual)",
+      description:
+        "5% de descuento sobre el precio efectivo de FIL-001-IND ($300.000 -> $285.000) y CAR-001-UNI ($40.000 -> $38.000). Excluye packs, venta mayorista, flete y acumulación con otros cupones.",
+      type: "PERCENTAGE",
+      value: 5,
+      minPurchaseAmountCop: 38000,
+      minQuantity: 1,
+      appliesToProductIds: ["prod-fil-001", "prod-car-001"],
+      appliesToCollections: [],
+      eligibleSkus: ["FIL-001-IND", "CAR-001-UNI"],
+      excludePacksAndBundles: true,
+      excludeWholesale: true,
+      customerEligibility: "ALL",
+      allowStacking: false,
+      usageLimit: 1000,
+      usageCount: 0,
+      startsAt: "2026-11-24T00:00:00.000Z",
+      expiresAt: "2027-01-31T23:59:59.000Z",
+      active: true,
+      createdAt: now,
+    },
     {
       id: "disc-1",
       code: "AGUAPURA10",

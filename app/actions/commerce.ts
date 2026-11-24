@@ -83,6 +83,7 @@ import {
   processReturnInspection,
   receivePurchaseOrderStock,
   receiveStockTransfer,
+  reconcileManualTransferPayment,
   recordStorefrontTelemetryEvent,
   recordWebhookEventLog,
   registerShipmentTrackingEvent,
@@ -133,6 +134,7 @@ import type {
   SensitiveFieldPermission,
   ShipmentStatus,
   TelemetryEventType,
+  TransferChannelCode,
   UserRole,
 } from "@/lib/commerce/types";
 import { site } from "@/lib/utils/site";
@@ -932,6 +934,12 @@ export async function calculateCheckoutPreviewAction(input: {
   totalQuantity: number;
   weightGrams: number;
   isWholesale?: boolean;
+  items?: Array<{
+    variantId?: string;
+    sku?: string;
+    quantity: number;
+    lineTotal?: number;
+  }>;
 }) {
   const quotes = quoteColombianShipping({
     originCity: "Bogotá D.C.",
@@ -949,6 +957,7 @@ export async function calculateCheckoutPreviewAction(input: {
       input.subtotalCop,
       input.totalQuantity,
       input.isWholesale ?? false,
+      input.items,
     ),
     codSettings: db.codSettings,
   }));
@@ -958,6 +967,7 @@ export async function calculateCheckoutPreviewAction(input: {
     discountAmountCop: discountCheck.discountAmountCop,
     discountTitle: discountCheck.discount?.title ?? null,
     discountError: discountCheck.error,
+    eligibleSubtotalCop: discountCheck.eligibleSubtotalCop ?? input.subtotalCop,
     codSettings,
   };
 }
@@ -985,6 +995,8 @@ export async function submitCheckoutOrderAction(input: {
   shippingCostCop: number;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
   codPaymentMode?: CodPaymentMode;
+  transferChannel?: TransferChannelCode | null;
+  checkoutIdempotencyKey?: string | null;
   paymentMethodLabel: string;
   marketingConsent?: boolean;
 }) {
@@ -1047,6 +1059,17 @@ export async function submitCheckoutOrderAction(input: {
     }
   }
 
+  // Block retired COD_FULL_ON_DELIVERY modality on the server for all new storefront checkout orders
+  if (
+    input.codPaymentMode === "COD_FULL_ON_DELIVERY" ||
+    (input.paymentProvider === "CASH_ON_DELIVERY" &&
+      input.codPaymentMode !== "COD_SHIPPING_PREPAID")
+  ) {
+    throw new Error(
+      "Modalidad no disponible (COD_FULL_ON_DELIVERY): La opción 'Pago Contra Entrega Total al Recibir' solo existe para consulta histórica. Por favor selecciona una de las 4 opciones vigentes antes de confirmar.",
+    );
+  }
+
   // Never trust client-side payment approval flags: payments always start as PENDING
   // and only transition to APPROVED after authoritative server-side verification.
   const order = await createCheckoutOrder({
@@ -1070,6 +1093,9 @@ export async function submitCheckoutOrderAction(input: {
     shippingCostCop: authoritativeShippingCop,
     paymentProvider: input.paymentProvider,
     codPaymentMode: input.codPaymentMode,
+    transferChannel: input.transferChannel,
+    checkoutIdempotencyKey: input.checkoutIdempotencyKey,
+    enforceActiveModalitiesOnly: true,
     paymentMethodLabel: input.paymentMethodLabel,
     autoConfirmPayment: false,
   });
@@ -1126,6 +1152,9 @@ export async function submitCheckoutOrderAction(input: {
       codPaymentMode: "FULL_PREPAID" as const,
       paymentStatus: order.paymentStatus,
       paymentProvider: order.paymentProvider,
+      reservationExpiresAt: order.reservationExpiresAt ?? null,
+      transferChannel: order.transferChannel ?? null,
+      transferReconciliation: order.transferReconciliation ?? null,
       gatewayUrl: null,
       gatewayMode: "MANUAL_TRANSFER" as const,
       paymentReference: order.paymentTransactionRef,
@@ -1166,6 +1195,9 @@ export async function submitCheckoutOrderAction(input: {
     codPaymentMode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
     paymentStatus: order.paymentStatus,
     paymentProvider: order.paymentProvider,
+    reservationExpiresAt: order.reservationExpiresAt ?? null,
+    transferChannel: order.transferChannel ?? null,
+    transferReconciliation: order.transferReconciliation ?? null,
     gatewayUrl: gatewaySession.redirectUrl,
     gatewayMode: gatewaySession.mode,
     paymentReference: gatewaySession.reference,
@@ -1711,42 +1743,33 @@ export async function adminReceivePurchaseOrderAction(input: {
 }
 
 /**
- * Admin Action: Confirm Payment or Cancel Order
+ * Admin Action: Confirm Payment (with strict financial reconciliation check) or Cancel Order
  */
 export async function adminUpdateOrderStatusAction(input: {
   orderId: string;
   action: "CONFIRM_PAYMENT" | "CANCEL_ORDER";
+  confirmedAmountCop?: number;
+  bankMovementReference?: string;
   reason?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+  }
 
   if (input.action === "CONFIRM_PAYMENT") {
-    const targetOrder = commerceDb.read((db) =>
-      db.orders.find((o) => o.id === input.orderId),
-    );
-    if (!targetOrder) {
-      throw new Error("Pedido no encontrado.");
-    }
-    if (
-      targetOrder.paymentProvider === "WOMPI" ||
-      targetOrder.paymentProvider === "MERCADO_PAGO"
-    ) {
-      throw new Error(
-        `Integridad de Pagos: El pedido ${targetOrder.orderNumber} pertenece a la pasarela ${targetOrder.paymentProvider} y requiere evidencia autoritativa de la pasarela (webhook firmado o verificación API). La confirmación manual directa está reservada para Transferencia Bancaria Anticipada (MANUAL_TRANSFER).`,
-      );
-    }
-    const res = await confirmOrderPayment({
-      orderId: targetOrder.id,
-      idempotencyKey: `ADMIN-MANUAL-TRANSFER-${targetOrder.id}`,
-      amountInCents: Math.round(targetOrder.total * 100),
-      currency: targetOrder.currencyCode || "COP",
-      reference: targetOrder.paymentTransactionRef,
-      actor: `Confirmación Auditada Transferencia (${session.email})`,
+    const res = await reconcileManualTransferPayment({
+      orderId: input.orderId,
+      confirmedAmountCop: input.confirmedAmountCop,
+      bankMovementReference: input.bankMovementReference,
+      session,
     });
     safeRevalidatePaths("/admin");
+    safeRevalidatePaths("/rastrear");
     return res.order;
   }
 
+  assertPermission(session, "orders:write");
   const ord = await cancelOrderAndReleaseStock({
     orderId: input.orderId,
     reason: input.reason ?? "Cancelado desde Panel Administrativo",
@@ -2814,12 +2837,19 @@ export async function adminUpdateCodDeliveryAndSettlementAction(input: {
 }
 
 /**
- * Admin Action: Update COD Workflow Settings (e.g. allowFullCodWithoutAdvance, requireShippingPrepaymentForCod).
+ * Admin Action: Update COD Workflow Settings (COD_FULL_ON_DELIVERY blocked for new orders).
  */
 export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSettings>) {
   const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  if (input.allowFullCodWithoutAdvance === true) {
+    throw new Error(
+      "La modalidad de Pago Contra Entrega Total al Recibir (COD_FULL_ON_DELIVERY) está deshabilitada permanentemente para pedidos nuevos.",
+    );
+  }
   const settings = await updateCodWorkflowSettings({
     ...input,
+    allowFullCodWithoutAdvance: false,
+    defaultRequireShippingAdvanceForCod: true,
     actorEmail: session.email,
   });
   safeRevalidatePaths("/admin");

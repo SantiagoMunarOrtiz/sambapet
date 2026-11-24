@@ -457,7 +457,7 @@ export function ImageSequence() {
           className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4vh,3.5rem))] text-center will-change-[opacity,transform]"
         >
           <p data-hero-line className="eyebrow text-sand">
-            Purificación Europea · Pago Contra Entrega
+            Purificación de Grifo Geyser Euro · VIDECOL Colombia
           </p>
           <h1 id="hero-title" className="display-xl mt-2.5 max-w-[14ch] text-bone sm:mt-4">
             <span className="block overflow-hidden pb-1">
@@ -471,27 +471,27 @@ export function ImageSequence() {
               </span>
             </span>
           </h1>
-          <p data-hero-line className="lede mt-3 max-w-[32rem] text-bone/85 sm:mt-4">
-            Elimina el 99.9% de cloro, metales pesados y microplásticos. Instala en 3 minutos y olvídate de los botellones.
+          <p data-hero-line className="lede mt-3 max-w-[34rem] text-bone/85 sm:mt-4">
+            Filtro de agua para tu grifo, con cartucho reemplazable. Comprueba la compatibilidad de tu llave y mira qué incluye el kit.
           </p>
           <ul
             data-hero-line
             className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
           >
-            <li>✓ 3.000 L por cartucho</li>
+            <li>✓ 3.000 L por cartucho (Ref. 61005 · hasta 0,5 L/min)</li>
             <li>✓ Instala en 3 min</li>
-            <li>✓ Pagas al recibir</li>
+            <li>✓ Envío gratis pagando en línea · En contraentrega pagas el envío hoy y los productos al recibir</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
-            <Link id="hero-cta-products" href="/products" className="btn btn-light arrow-link w-full md:w-auto">
-              Comprar Purificador Ahora <ArrowRight />
+            <Link id="hero-cta-products" href="/products/quavite-chrome-pro" className="btn btn-light arrow-link w-full md:w-auto">
+              Ver el filtro <ArrowRight />
             </Link>
             <Link
               id="hero-cta-process"
               href="/#manufacturing"
               className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
             >
-              Ver Cómo Funciona
+              Comprobar compatibilidad
             </Link>
           </div>
         </div>

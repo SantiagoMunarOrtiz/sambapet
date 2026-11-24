@@ -248,28 +248,50 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
   const unsubscribeUrl = `${baseUrl}/api/v1/cart/unsubscribe?email=${encodeURIComponent(input.customerEmail)}&token=${encodeURIComponent(unsubToken)}`;
 
   const firstName = escapeHtml(input.customerName.trim().split(" ")[0] || "Cliente");
+  const hasWaterFilter = input.items.some(
+    (it) =>
+      it.sku.toUpperCase().startsWith("FIL-") ||
+      it.sku.toUpperCase().startsWith("KIT-") ||
+      it.productId === "prod-fil-001",
+  );
+  const eligibleSubtotalForVidecol5 = input.items.reduce((sum, it) => {
+    const skuUp = it.sku.toUpperCase();
+    return skuUp === "FIL-001-IND" || skuUp === "CAR-001-UNI"
+      ? sum + it.unitPriceCop * it.quantity
+      : sum;
+  }, 0);
+  const videcol5SavingsCop =
+    eligibleSubtotalForVidecol5 > 0 ? Math.round(eligibleSubtotalForVidecol5 * 0.05) : 0;
+  const compatibilityUrl = `${baseUrl}/products/quavite-chrome-pro#compatibilidad`;
 
   const stageHeadlines: Record<
     RecoveryReminderStage,
     { subject: string; headline: string; intro: string }
   > = {
     1: {
-      subject: `¿Olvidaste tu sistema Quavite? Tu carrito sigue guardado (${input.items.length} artículo${input.items.length === 1 ? "" : "s"})`,
-      headline: "Tu carrito de agua pura te está esperando",
+      subject: "Tu selección en VIDECOL",
+      headline: "Tu selección en VIDECOL",
       intro:
-        "Notamos que dejaste tu sistema de purificación Quavite en el carrito. Guardamos tu selección para que puedas retomar tu compra en un solo clic.",
+        "Guardaste estos productos en tu carrito. Puedes volver para revisar sus precios y elegir cómo recibirlos.",
     },
-    2: {
-      subject: `Recordatorio 24h: Completa tu pedido Quavite con envío asegurado en Colombia`,
-      headline: "Da el paso a agua 99.9% libre de cloro directamente en tu grifo",
-      intro:
-        "Han pasado 24 horas desde que seleccionaste tu purificador Quavite. Aún tenemos unidades disponibles en nuestras bodegas de Bogotá, Medellín y Cali.",
-    },
+    2: hasWaterFilter
+      ? {
+          subject: "¿Este filtro sirve para tu grifo?",
+          headline: "¿Este filtro sirve para tu grifo?",
+          intro:
+            "Revisa qué tipo de llave tienes y qué adaptadores incluye el kit antes de decidir.",
+        }
+      : {
+          subject: "Comprueba si este repuesto corresponde a tu filtro",
+          headline: "Comprueba si este repuesto corresponde a tu filtro",
+          intro:
+            "Verifica que tu purificador sea el modelo de grifo Geyser Euro antes de pedir tu recambio Aragon.",
+        },
     3: {
-      subject: `Último aviso (72h): Tu carrito Quavite está próximo a expirar`,
-      headline: "Última oportunidad para restaurar tu carrito reservado",
+      subject: "Tu selección guardada en VIDECOL Colombia",
+      headline: "Tu selección sigue disponible en VIDECOL",
       intro:
-        "Este es nuestro recordatorio final. Haz clic en el botón seguro a continuación para restaurar exactamente los productos y cantidades que habías elegido.",
+        "Puedes volver a tu carrito cuando quieras para revisar disponibilidad y métodos de envío en Colombia.",
     },
   };
 
@@ -302,6 +324,20 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
     )
     .join("\n");
 
+  const savingsHtml =
+    videcol5SavingsCop > 0
+      ? `<div style="padding:12px 16px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;margin-bottom:16px;font-size:13px;color:#065f46;">
+          <strong>Bono público VIDECOL5 (-5%):</strong> Si sigue vigente, ahorras <strong>$${videcol5SavingsCop.toLocaleString("es-CO")} COP</strong> sobre tus unidades individuales elegibles (Subtotal con bono: <strong>$${(input.subtotalCop - videcol5SavingsCop).toLocaleString("es-CO")} COP</strong>).
+        </div>`
+      : "";
+
+  const compatibilityButtonHtml =
+    input.stage === 2 && hasWaterFilter
+      ? `<a href="${compatibilityUrl}" style="display:inline-block;background:#ffffff;color:#047857;border:2px solid #047857;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:999px;margin-right:10px;">
+          Ver compatibilidad
+        </a>`
+      : "";
+
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
@@ -330,26 +366,33 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
       </tbody>
     </table>
 
+    ${savingsHtml}
+
     <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#e6eff6;border-radius:12px;margin-bottom:24px;">
-      <span style="font-size:13px;font-weight:600;color:#0b1520;">Subtotal Reservado:</span>
+      <span style="font-size:13px;font-weight:600;color:#0b1520;">Subtotal de tu selección:</span>
       <strong style="font-size:18px;color:#0b1520;">$${input.subtotalCop.toLocaleString("es-CO")} COP</strong>
     </div>
 
     <div style="text-align:center;margin:28px 0;">
-      <a href="${recoveryUrl}" style="display:inline-block;background:#0b1520;color:#f4f8fb;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
-        Restaurar Mi Carrito Ahora →
+      ${compatibilityButtonHtml}
+      <a href="${recoveryUrl}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
+        Volver a mi carrito
       </a>
     </div>
 
     <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;text-align:center;">
-      Recibes este correo porque iniciaste un proceso de compra en VIDECOL PRODUCTOS ECOLÓGICOS SAS con consentimiento de notificaciones.<br/>
-      Si no deseas recibir más recordatorios de carrito, puedes <a href="${unsubscribeUrl}" style="color:#047857;text-decoration:underline;">darte de baja aquí</a>.
+      Recibes este correo porque autorizaste voluntariamente recordatorios de carrito en VIDECOL PRODUCTOS ECOLÓGICOS SAS (Ley 1581 de 2012 y Ley 2300 de 2023).<br/>
+      <a href="${unsubscribeUrl}" style="color:#047857;text-decoration:underline;font-weight:700;">Cancelar estos recordatorios</a>
     </p>
   </div>
 </body>
 </html>`;
 
-  const text = `Hola ${input.customerName},\n\n${copy.headline}\n${copy.intro}\n\nProductos en tu carrito:\n${itemsText}\n\nSubtotal: $${input.subtotalCop.toLocaleString("es-CO")} COP\n\nRestaura tu carrito en este enlace seguro:\n${recoveryUrl}\n\nPara cancelar la suscripción a recordatorios de carrito:\n${unsubscribeUrl}`;
+  const text = `Hola ${input.customerName},\n\n${copy.headline}\n${copy.intro}\n\nProductos en tu carrito:\n${itemsText}\n\nSubtotal: $${input.subtotalCop.toLocaleString("es-CO")} COP${
+    videcol5SavingsCop > 0
+      ? `\nAhorro con bono público VIDECOL5 (-5%): -$${videcol5SavingsCop.toLocaleString("es-CO")} COP`
+      : ""
+  }\n\nVolver a mi carrito:\n${recoveryUrl}\n\nCancelar estos recordatorios:\n${unsubscribeUrl}`;
 
   return {
     subject: copy.subject,

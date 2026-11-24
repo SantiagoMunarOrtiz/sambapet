@@ -934,7 +934,11 @@ test("VIDECOL · Filtros-Agua 12-Phase PostgreSQL Production Verification Suite"
     assert.equal(stats357.threeStars, 15, "Must have 15 constructive 3-star reviews");
     assert.equal(stats357.twoStars, 1, "Must have 1 2-star review");
     assert.equal(stats357.oneStars, 1, "Must have 1 1-star review");
-    assert.equal(stats357.average, 4.9, "Overall average rating must be 4.9 / 5");
+    assert.equal(
+      stats357.average,
+      4.8,
+      "Overall average rating must be 4.8 / 5 (1708 / 357 = 4.7843)",
+    );
     assert.equal(stats357.allMarkedTestData, true, "All 357 synthetic reviews must have isTestData: true");
     assert.equal(
       stats357.noneMarkedVerifiedPurchase,

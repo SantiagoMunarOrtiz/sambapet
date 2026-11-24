@@ -36,6 +36,36 @@ export function CartDrawer() {
   const [sendingReminder, setSendingReminder] = useState(false);
   const [reminderSuccess, setReminderSuccess] = useState<string | null>(null);
   const [reminderError, setReminderError] = useState<string | null>(null);
+  const [activeCouponCode, setActiveCouponCode] = useState<string>("");
+
+  useEffect(() => {
+    const readCoupon = () => {
+      try {
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
+        setActiveCouponCode(saved.trim().toUpperCase());
+      } catch {
+        // Ignore storage error
+      }
+    };
+    const rafId = window.requestAnimationFrame(readCoupon);
+    window.addEventListener("videcol-coupon-change", readCoupon);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("videcol-coupon-change", readCoupon);
+    };
+  }, []);
+
+  const eligibleSubtotalForVidecol5 = cart.lines.reduce((sum, l) => {
+    const isIndivEligible =
+      l.merchandise.id === "var-fil-001-ind" || l.merchandise.id === "var-car-001-uni";
+    return isIndivEligible ? sum + Number(l.cost.totalAmount.amount) : sum;
+  }, 0);
+  const videcol5DiscountCop =
+    activeCouponCode === "VIDECOL5" && eligibleSubtotalForVidecol5 > 0
+      ? Math.round(eligibleSubtotalForVidecol5 * 0.05)
+      : 0;
+  const subtotalNumCop = Number(cart.cost.subtotalAmount.amount) || 0;
+  const netMerchandiseCop = Math.max(0, subtotalNumCop - videcol5DiscountCop);
 
   const isCheckoutOrAdmin =
     pathname?.startsWith("/checkout") ||
@@ -50,7 +80,7 @@ export function CartDrawer() {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden" && cart.totalQuantity > 0) {
-        document.title = `🛒 (${cart.totalQuantity}) ¡Olvidaste tu carrito! · Quavite`;
+        document.title = `🛒 (${cart.totalQuantity}) ¡Olvidaste tu carrito! · VIDECOL`;
       } else {
         document.title = originalTitle;
       }
@@ -181,7 +211,7 @@ export function CartDrawer() {
           <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 text-center sm:px-8">
             <p className="display-s">Tu carrito está vacío.</p>
             <p className="text-sm text-mute">
-              Explora nuestros sistemas de filtración de grifo y cartuchos purificadores Quavite.
+              Explora nuestros sistemas de filtración de grifo Geyser Euro y cartuchos purificadores VIDECOL.
             </p>
             <Link href="/products" onClick={close} className="btn btn-primary">
               Ver Purificadores
@@ -307,9 +337,88 @@ export function CartDrawer() {
                 )}
               </div>
 
-              <div className="flex items-baseline justify-between">
-                <span className="text-sm text-mute">Subtotal</span>
-                <span className="display-s tabular-nums">{formatMoney(cart.cost.subtotalAmount)}</span>
+              {/* Botón Directo Aplicar Bono VIDECOL5 en Carrito */}
+              <div className="rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3 text-xs">
+                {videcol5DiscountCop > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-[#047857]">
+                        ✓ Bono VIDECOL5 aplicado. Ahorraste ${videcol5DiscountCop.toLocaleString("es-CO")} COP
+                      </p>
+                      <p className="text-[11px] text-mute">
+                        5% aplicado sobre tus unidades individuales elegibles.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.removeItem("videcol_active_coupon_v1");
+                          window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "" }));
+                          setActiveCouponCode("");
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }}
+                      className="text-[11px] font-semibold text-mute underline hover:text-ink"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                ) : eligibleSubtotalForVidecol5 > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-ink">Bono piloto VIDECOL5 (-5%)</p>
+                      <p className="text-[11px] text-mute">
+                        Ahorra ${Math.round(eligibleSubtotalForVidecol5 * 0.05).toLocaleString("es-CO")} COP en tu pedido.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                          window.dispatchEvent(
+                            new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                          );
+                          setActiveCouponCode("VIDECOL5");
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }}
+                      className="rounded-lg bg-[#047857] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#065F46]"
+                    >
+                      Aplicar bono
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-mute">
+                    El bono minorista <strong>VIDECOL5</strong> (-5%) aplica únicamente a unidades individuales de filtro (FIL-001-IND) y cartucho (CAR-001-UNI); no es acumulable con packs ni tarifas mayoristas.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-sm text-mute">Subtotal productos</span>
+                  <span className="font-mono text-sm font-semibold tabular-nums text-ink">
+                    {formatMoney(cart.cost.subtotalAmount)}
+                  </span>
+                </div>
+                {videcol5DiscountCop > 0 && (
+                  <div className="flex items-baseline justify-between font-semibold text-[#047857]">
+                    <span>Descuento (VIDECOL5 -5%)</span>
+                    <span className="font-mono tabular-nums">
+                      -${videcol5DiscountCop.toLocaleString("es-CO")} COP
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-baseline justify-between border-t border-line pt-1.5">
+                  <span className="text-sm font-bold text-ink">Total mercancía</span>
+                  <span className="display-s tabular-nums text-ink">
+                    ${netMerchandiseCop.toLocaleString("es-CO")} COP
+                  </span>
+                </div>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-mute">Envío (Pagando en línea)</span>
@@ -318,7 +427,7 @@ export function CartDrawer() {
                 </span>
               </div>
               <div className="rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2.5 text-xs text-emerald-950">
-                Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
+                Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir.
               </div>
               {cart.checkoutUrl ? (
                 <Link

@@ -1,7 +1,12 @@
-/** Configuración central del sitio — Quavite. */
-const whatsappPhone = process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "573000000000";
+/** Configuración central del sitio — VIDECOL. */
+const OFFICIAL_VIDECOL_WHATSAPP_PHONE = "573155894782"; // +57 315 589 4782
+const rawEnvWhatsapp = (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "");
+export const whatsappPhone =
+  rawEnvWhatsapp && rawEnvWhatsapp !== "573000000000"
+    ? rawEnvWhatsapp
+    : OFFICIAL_VIDECOL_WHATSAPP_PHONE;
 const whatsappDefaultText = encodeURIComponent(
-  "Hola Quavite, me gustaría recibir asesoría sobre sus purificadores de agua de grifo y cartuchos Aragon.",
+  "Hola, VIDECOL. Quiero saber si este filtro sirve para mi grifo",
 );
 
 function resolveSiteUrl(): string {

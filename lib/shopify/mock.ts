@@ -78,7 +78,7 @@ export const DEV_PRODUCTS: Product[] = [
     title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
     productType: "Sistemas de Grifo",
     description:
-      "Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar). Incorpora el cartucho patentado Aragon que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Retiene el 99.9% de cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos a 2 L/min, transformando las sales de dureza en aragonita biodisponible (efecto cuasi-ablandador). Capacidad de 3.000 litros por cartucho.",
+      "Carcasa en aleación cromada de grado alimenticio y acero inoxidable con válvula desviadora ergonómica de flujo dual (agua corriente vs. agua purificada laminar, Ref. Geyser 61005). Incorpora el cartucho patentado Aragon que combina microfiltración mecánica, intercambio iónico, sorción con carbón activado de coco y plata activa (Ag+). Con un caudal óptimo de filtración de hasta 0,5 L/min, retiene cloro libre, metales pesados (plomo, mercurio, hierro), pesticidas y microplásticos según ensayos del fabricante, transformando las sales de dureza en aragonita biodisponible (efecto cuasi-ablandador). Capacidad de 3.000 litros por cartucho.",
     images: [
       img(
         "/images/filtro-imagenes/producto-1.webp",
@@ -108,7 +108,7 @@ export const DEV_PRODUCTS: Product[] = [
     ingredients:
       "Polímero microporoso de intercambio iónico Aragon, bloque de carbón activado de cáscara de coco, iones de plata activa (Ag+) en forma metálica no lavable y carcasa en aleación cromada grado alimenticio libre de BPA.",
     feedingGuide:
-      "Se instala en menos de 3 minutos directamente en la boquilla de tu grifo (incluye adaptadores universales para rosca interna y externa). Gira la palanca ergonómica a 90° para activar el flujo laminar purificado de 2 L/min.",
+      "Se instala en menos de 3 minutos directamente en la boquilla de tu grifo (incluye adaptadores universales para rosca interna y externa). Gira la palanca ergonómica a 90° para activar el caudal óptimo de filtración de hasta 0,5 L/min (Ref. Geyser 61005).",
     additionalInfo:
       "Capacidad certificada: 3.000 litros por cartucho (equivalente a 150 botellones de 20L). Presión operativa probada hasta 7 atmósferas con sistema Anti-Descarga y Auto-Indicación de recambio.",
   }),

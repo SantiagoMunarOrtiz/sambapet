@@ -11,11 +11,61 @@ import {
 import { useCart } from "@/components/cart/CartProvider";
 import { CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
 import type { CarrierQuoteResult } from "@/lib/commerce/carriers";
-import type { CodPaymentMode, CodWorkflowSettings } from "@/lib/commerce/types";
+import type {
+  CodPaymentMode,
+  CodWorkflowSettings,
+  OrderTransferReconciliationInfo,
+  TransferChannelCode,
+} from "@/lib/commerce/types";
 import { formatMoney } from "@/lib/utils";
 import { site } from "@/lib/utils/site";
 
 const CHECKOUT_DRAFT_STORAGE_KEY = "videcol_checkout_draft_v2";
+const PENDING_TRANSFER_ORDER_STORAGE_KEY = "videcol_pending_transfer_order_v1";
+
+const TRANSFER_CHANNEL_META: Record<
+  TransferChannelCode,
+  {
+    code: TransferChannelCode;
+    label: string;
+    recipientName: string;
+    instructions: string;
+    badgeClass: string;
+  }
+> = {
+  NEQUI: {
+    code: "NEQUI",
+    label: "Nequi",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642",
+    instructions:
+      "Transfiere desde tu app Nequi al bolsillo corporativo Nequi VIDECOL habilitado y conserva el número de movimiento o referencia Nequi.",
+    badgeClass: "border-[#200020]/15 bg-[#200020] text-white",
+  },
+  LLAVE_BREB: {
+    code: "LLAVE_BREB",
+    label: "Llave (Bre-B / Transfiya)",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642",
+    instructions:
+      "Transfiere al instante usando la Llave Bre-B / Transfiya corporativa de VIDECOL desde cualquier entidad financiera participante y conserva el código de referencia.",
+    badgeClass: "border-teal-700/25 bg-teal-900 text-white",
+  },
+  DAVIPLATA: {
+    code: "DAVIPLATA",
+    label: "DaviPlata",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642",
+    instructions:
+      "Transfiere desde tu app DaviPlata al número corporativo DaviPlata VIDECOL y conserva el número de aprobación o comprobante.",
+    badgeClass: "border-[#E30613]/25 bg-[#E30613] text-white",
+  },
+  BANCOLOMBIA: {
+    code: "BANCOLOMBIA",
+    label: "Bancolombia",
+    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642",
+    instructions:
+      "Transfiere desde la App Bancolombia o Sucursal Virtual Personas a la cuenta empresarial Bancolombia de VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642) y conserva el número de comprobante.",
+    badgeClass: "border-slate-900/15 bg-[#002C76] text-white",
+  },
+};
 
 const COLOMBIAN_DEPARTMENTS: Record<string, string[]> = {
   "Bogotá D.C. / Cundinamarca": [
@@ -141,13 +191,16 @@ export default function CheckoutPage() {
   const [transferWalletChoice, setTransferWalletChoice] = useState<
     "NEQUI" | "LLAVE_BREB" | "DAVIPLATA" | "BANCOLOMBIA"
   >("NEQUI");
-  const [marketingConsent, setMarketingConsent] = useState(true);
+  const [legacyCodDraftDetected, setLegacyCodDraftDetected] = useState(false);
+  // Consentimiento comercial opcional, desmarcado por defecto (Ley 1581 de 2012 y Ley 2300 de 2023)
+  const [marketingConsent, setMarketingConsent] = useState(false);
+  const idempotencyNonceRef = useRef<string>("");
 
   // Inline field errors
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [completedOrder, setCompletedOrder] = useState<{
+  type CompletedCheckoutOrderView = {
     orderNumber: string;
     totalCop: number;
     shippingCostCop: number;
@@ -156,17 +209,47 @@ export default function CheckoutPage() {
     codPaymentMode: CodPaymentMode;
     paymentStatus: string;
     paymentProvider?: string;
+    reservationExpiresAt?: string | null;
+    transferChannel?: TransferChannelCode | null;
+    transferReconciliation?: OrderTransferReconciliationInfo | null;
     trackingPath: string;
     gatewayUrl?: string | null;
-  } | null>(null);
+  };
+
+  const [completedOrder, setCompletedOrder] = useState<CompletedCheckoutOrderView | null>(null);
+  const [savedTransferOrder, setSavedTransferOrder] =
+    useState<CompletedCheckoutOrderView | null>(null);
 
   // Restore saved draft from sessionStorage so customer never loses progress after errors/redirects
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
       try {
+        const rawTransfer = window.sessionStorage.getItem(PENDING_TRANSFER_ORDER_STORAGE_KEY);
+        if (rawTransfer) {
+          const parsedTransfer = JSON.parse(rawTransfer) as CompletedCheckoutOrderView;
+          if (parsedTransfer?.orderNumber) {
+            setSavedTransferOrder(parsedTransfer);
+          }
+        }
+      } catch {
+        // Ignore storage error
+      }
+      try {
+        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
+        if (savedCoupon && savedCoupon.trim()) {
+          const cleanCode = savedCoupon.trim().toUpperCase();
+          setDiscountInput(cleanCode);
+          setAppliedDiscountCode(cleanCode);
+        }
+      } catch {
+        // Ignore storage error
+      }
+      try {
         const raw = window.sessionStorage.getItem(CHECKOUT_DRAFT_STORAGE_KEY);
         if (!raw) return;
-        const draft = JSON.parse(raw) as Partial<CheckoutDraft>;
+        const draft = JSON.parse(raw) as Partial<CheckoutDraft> & {
+          transferWalletChoice?: TransferChannelCode;
+        };
         if (draft.firstName) setFirstName(draft.firstName);
         if (draft.lastName) setLastName(draft.lastName);
         if (draft.email) setEmail(draft.email);
@@ -181,12 +264,17 @@ export default function CheckoutPage() {
         if (draft.addressLine1) setAddressLine1(draft.addressLine1);
         if (draft.neighborhood) setNeighborhood(draft.neighborhood);
         if (draft.notes) setNotes(draft.notes);
+        if (draft.transferWalletChoice && TRANSFER_CHANNEL_META[draft.transferWalletChoice]) {
+          setTransferWalletChoice(draft.transferWalletChoice);
+        }
         if (draft.paymentChoice) {
-          setPaymentChoice(
-            draft.paymentChoice === "COD_FULL_ON_DELIVERY"
-              ? "ONLINE_WOMPI"
-              : draft.paymentChoice,
-          );
+          if (draft.paymentChoice === "COD_FULL_ON_DELIVERY") {
+            setPaymentChoice("COD_FULL_ON_DELIVERY");
+            setLegacyCodDraftDetected(true);
+          } else {
+            setPaymentChoice(draft.paymentChoice);
+            setLegacyCodDraftDetected(false);
+          }
         }
       } catch {
         // Ignore storage error
@@ -247,6 +335,11 @@ export default function CheckoutPage() {
       totalQuantity: cart.totalQuantity,
       weightGrams: Math.max(500, cart.totalQuantity * 480),
       isWholesale: documentType === "NIT" || Boolean(companyName.trim()),
+      items: cart.lines.map((l) => ({
+        variantId: l.merchandise.id,
+        quantity: l.quantity,
+        lineTotal: Number(l.cost.totalAmount.amount) || 0,
+      })),
     })
       .then((res) => {
         if (!active) return;
@@ -256,12 +349,6 @@ export default function CheckoutPage() {
         setDiscountError(res.discountError);
         if (res.codSettings) {
           setCodSettings(res.codSettings);
-          if (
-            !res.codSettings.allowFullCodWithoutAdvance &&
-            paymentChoice === "COD_FULL_ON_DELIVERY"
-          ) {
-            setPaymentChoice("COD_SHIPPING_PREPAID");
-          }
         }
       })
       .catch(() => undefined);
@@ -275,6 +362,7 @@ export default function CheckoutPage() {
     appliedDiscountCode,
     subtotalCop,
     cart.totalQuantity,
+    cart.lines,
     documentType,
     companyName,
     paymentChoice,
@@ -374,6 +462,13 @@ export default function CheckoutPage() {
     if (submittingLockRef.current || isPending) return;
     setFormError(null);
 
+    if (legacyCodDraftDetected || paymentChoice === "COD_FULL_ON_DELIVERY") {
+      setFormError(
+        "La modalidad antigua de Pago Contra Entrega Total al Recibir ya no está activa. Por favor elige una de las 4 opciones activas de pago antes de confirmar.",
+      );
+      return;
+    }
+
     if (!validateFields()) {
       setFormError(
         "Revisa los campos resaltados en rojo para continuar con tu pedido.",
@@ -396,14 +491,7 @@ export default function CheckoutPage() {
         ? "COD_SHIPPING_PREPAID"
         : "COD_FULL_ON_DELIVERY";
 
-    const transferWalletLabel =
-      transferWalletChoice === "NEQUI"
-        ? "Nequi"
-        : transferWalletChoice === "LLAVE_BREB"
-          ? "Llave (Bre-B / Transfiya)"
-          : transferWalletChoice === "DAVIPLATA"
-            ? "DaviPlata"
-            : "Bancolombia";
+    const transferWalletLabel = TRANSFER_CHANNEL_META[transferWalletChoice].label;
 
     const resolvedMethodLabel =
       paymentChoice === "ONLINE_WOMPI"
@@ -411,13 +499,28 @@ export default function CheckoutPage() {
         : paymentChoice === "ONLINE_MP"
           ? "Pago 100% Online Mercado Pago (Envío Gratis)"
           : paymentChoice === "ONLINE_TRANSFER"
-            ? `Pagar con Nequi, Llave o DaviPlata (${transferWalletLabel} · Envío Gratis)`
+            ? `Pagar con Nequi, Llave, DaviPlata o Bancolombia (${transferWalletLabel} · Envío Gratis)`
             : paymentChoice === "COD_SHIPPING_PREPAID"
               ? "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir"
               : "Contra Entrega Coordinadora · Pago total al recibir";
 
     const normalizedDepartment =
       department === "Bogotá D.C. / Cundinamarca" ? "Cundinamarca" : department;
+
+    if (!idempotencyNonceRef.current) {
+      idempotencyNonceRef.current = `chk-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+    }
+    const cartFingerprint = cart.lines
+      .map((l) => `${l.merchandise.id}:${l.quantity}`)
+      .sort()
+      .join("|");
+    const checkoutIdempotencyKey = `${idempotencyNonceRef.current}:${email
+      .trim()
+      .toLowerCase()}:${paymentChoice}:${
+      paymentChoice === "ONLINE_TRANSFER" ? transferWalletChoice : "STD"
+    }:${cartFingerprint}`;
 
     submittingLockRef.current = true;
     startTransition(async () => {
@@ -447,12 +550,26 @@ export default function CheckoutPage() {
           paymentProvider: resolvedProvider,
           codPaymentMode: resolvedCodMode,
           paymentMethodLabel: resolvedMethodLabel,
+          transferChannel:
+            paymentChoice === "ONLINE_TRANSFER" ? transferWalletChoice : undefined,
+          checkoutIdempotencyKey,
           marketingConsent,
         });
 
         if (result.gatewayUrl) {
           window.location.assign(result.gatewayUrl);
           return;
+        }
+        if (result.paymentProvider === "MANUAL_TRANSFER") {
+          try {
+            window.sessionStorage.setItem(
+              PENDING_TRANSFER_ORDER_STORAGE_KEY,
+              JSON.stringify(result),
+            );
+            setSavedTransferOrder(result);
+          } catch {
+            // Ignore storage error
+          }
         }
         setCompletedOrder(result);
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -469,6 +586,27 @@ export default function CheckoutPage() {
   };
 
   if (completedOrder) {
+    const activeTransferCode: TransferChannelCode =
+      completedOrder.transferChannel ??
+      completedOrder.transferReconciliation?.channel ??
+      transferWalletChoice;
+    const activeChannelMeta = TRANSFER_CHANNEL_META[activeTransferCode];
+    const resolvedChannelLabel =
+      completedOrder.transferReconciliation?.channelLabel ?? activeChannelMeta.label;
+    const resolvedRecipientName =
+      completedOrder.transferReconciliation?.recipientName
+        ? `${completedOrder.transferReconciliation.recipientName} · NIT ${completedOrder.transferReconciliation.recipientNit}`
+        : activeChannelMeta.recipientName;
+    const resolvedChannelInstructions =
+      completedOrder.transferReconciliation?.instructions ??
+      activeChannelMeta.instructions;
+    const formattedDeadline = completedOrder.reservationExpiresAt
+      ? new Date(completedOrder.reservationExpiresAt).toLocaleTimeString("es-CO", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "30 minutos desde el registro";
+
     return (
       <div className="bg-bone pb-24 pt-[calc(var(--header-h)+2.5rem)] text-ink">
         <div className="container-x max-w-3xl">
@@ -479,9 +617,11 @@ export default function CheckoutPage() {
                 <span>
                   {completedOrder.paymentStatus === "paid"
                     ? "Pago 100% Confirmado · Envío Gratis"
-                    : completedOrder.paymentStatus === "partially_paid"
-                      ? "Envío Prepagado Confirmado · Saldo Contra Entrega"
-                      : "Pedido Contra Entrega Registrado · En Confirmación"}
+                    : completedOrder.paymentProvider === "MANUAL_TRANSFER"
+                      ? "Transferencia pendiente de verificación · Envío Gratis"
+                      : completedOrder.paymentStatus === "partially_paid"
+                        ? "Envío Prepagado Confirmado · Saldo Contra Entrega"
+                        : "Pedido Contra Entrega Registrado · En Confirmación"}
                 </span>
               </div>
               <span className="font-mono text-xs font-semibold text-mute">
@@ -490,7 +630,7 @@ export default function CheckoutPage() {
             </div>
 
             <h1 className="display-m mt-5 text-ink">
-              ¡Gracias por tu compra en VIDECOL, {firstName}!
+              ¡Gracias por tu compra en VIDECOL{firstName ? `, ${firstName}` : ""}!
             </h1>
             <p className="mt-2 text-sm text-mute sm:text-base">
               Tu pedido ha quedado registrado con el número{" "}
@@ -500,7 +640,7 @@ export default function CheckoutPage() {
               .
             </p>
 
-            {/* Desglose Financiero Transparente en Confirmación */}
+            {/* Desglose Financiero Transparente en Confirmación: Pagas hoy vs Pagas al recibir */}
             <div className="mt-6 rounded-2xl border border-line bg-bone/60 p-5 text-xs sm:text-sm">
               <div className="flex justify-between py-1 text-mute">
                 <span>Envío a {city}</span>
@@ -516,8 +656,14 @@ export default function CheckoutPage() {
                   ${completedOrder.totalCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
-              <div className="mt-2 flex justify-between border-t border-line pt-2.5 font-semibold text-[#047857]">
-                <span>Saldo a pagar al recibir en {addressLine1}</span>
+              <div className="mt-2 flex justify-between border-t border-line pt-2.5 font-bold text-ink">
+                <span>Pagas hoy</span>
+                <span className="font-mono text-base text-[#047857]">
+                  ${completedOrder.amountDueNowCop.toLocaleString("es-CO")} COP
+                </span>
+              </div>
+              <div className="mt-1.5 flex justify-between font-semibold text-[#047857]">
+                <span>Pagas al recibir{addressLine1 ? ` en ${addressLine1}` : ""}</span>
                 <span className="font-mono text-base">
                   ${completedOrder.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
                 </span>
@@ -526,59 +672,86 @@ export default function CheckoutPage() {
 
             <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-5 text-xs leading-relaxed text-emerald-950 sm:text-sm">
               {completedOrder.paymentProvider === "MANUAL_TRANSFER" ? (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-bold text-[#047857]">
-                      ✓ Pedido Registrado para Pago por Nequi, Llave (Bre-B), DaviPlata o Bancolombia
+                      ✓ Resumen de Transferencia Directa · Canal seleccionado: {resolvedChannelLabel}
                     </p>
                     <span className="rounded-full bg-[#047857] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
                       Envío Gratis ($0 COP)
                     </span>
                   </div>
-                  <p>
-                    Tu pedido <strong>{completedOrder.orderNumber}</strong> por{" "}
-                    <strong>${completedOrder.totalCop.toLocaleString("es-CO")} COP</strong> ya quedó
-                    registrado en el panel de <strong>VIDECOL</strong> con tus unidades reservadas.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#200020]/15 bg-[#200020] px-2.5 py-1 text-[11px] font-extrabold text-white">
-                      <span className="size-2 rounded-full bg-[#DA0081]" />
-                      Nequi
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700/25 bg-teal-900 px-2.5 py-1 text-[11px] font-extrabold text-white">
-                      🔑 Llave Bre-B / Transfiya
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E30613]/25 bg-[#E30613] px-2.5 py-1 text-[11px] font-extrabold text-white">
-                      DaviPlata
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/15 bg-[#002C76] px-2.5 py-1 text-[11px] font-extrabold text-white">
-                      <span className="size-2 rounded-full bg-[#FDDA24]" />
-                      Bancolombia
-                    </span>
+
+                  {/* Tarjeta con únicamente las instrucciones bancarias correspondientes al canal elegido */}
+                  <div className="rounded-xl border border-emerald-800/20 bg-white p-4 shadow-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${activeChannelMeta.badgeClass}`}
+                      >
+                        Canal elegido: {resolvedChannelLabel}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-amber-800">
+                        ⏱ Reserva de stock activa hasta: {formattedDeadline} (30 min)
+                      </span>
+                    </div>
+
+                    <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                      <div>
+                        <dt className="text-mute">Número de orden</dt>
+                        <dd className="font-mono font-bold text-ink">
+                          {completedOrder.orderNumber}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-mute">Destinatario configurado</dt>
+                        <dd className="font-semibold text-ink">{resolvedRecipientName}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-mute">Valor exacto a transferir (Pagas hoy)</dt>
+                        <dd className="font-mono text-sm font-extrabold text-[#047857]">
+                          ${completedOrder.amountDueNowCop.toLocaleString("es-CO")} COP
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-mute">Estado de verificación</dt>
+                        <dd className="font-semibold text-amber-800">
+                          Transferencia pendiente de verificación
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="mt-3 rounded-lg bg-emerald-50/70 p-3 text-xs text-emerald-950">
+                      <p className="font-bold text-[#047857]">
+                        Instrucciones exclusivas para {resolvedChannelLabel}:
+                      </p>
+                      <p className="mt-1">{resolvedChannelInstructions}</p>
+                    </div>
                   </div>
-                  <p className="text-xs text-emerald-900">
-                    Haz clic en el botón de WhatsApp abajo para recibir los datos de transferencia o
-                    enviar tu comprobante y activar tu despacho inmediato:
+
+                  <p className="font-semibold text-emerald-950">
+                    Verificaremos el abono antes de despachar tu pedido
                   </p>
+
                   <div className="pt-1">
                     <a
-                      href={`https://wa.me/${(process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "573000000000").replace(/\D/g, "")}?text=${encodeURIComponent(
-                        `Hola VIDECOL, acabo de registrar mi pedido ${completedOrder.orderNumber} por $${completedOrder.totalCop.toLocaleString("es-CO")} COP para pagar por ${
-                          transferWalletChoice === "NEQUI"
-                            ? "Nequi"
-                            : transferWalletChoice === "LLAVE_BREB"
-                              ? "Llave (Bre-B / Transfiya)"
-                              : transferWalletChoice === "DAVIPLATA"
-                                ? "DaviPlata"
-                                : "Bancolombia"
-                        }. Quedo atento para enviar el comprobante de pago.`,
+                      href={`https://wa.me/${
+                        (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "") &&
+                        (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "") !==
+                          "573000000000"
+                          ? (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "")
+                          : "573155894782"
+                      }?text=${encodeURIComponent(
+                        `Hola VIDECOL, envío el comprobante de mi pedido ${completedOrder.orderNumber} por valor de $${completedOrder.amountDueNowCop.toLocaleString("es-CO")} COP realizado por el canal ${resolvedChannelLabel}. Quedo atento a la verificación del abono para el despacho.`,
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d] sm:text-sm"
                     >
-                      <span>📲 Enviar Comprobante por WhatsApp (Confirmación Inmediata)</span>
+                      <span>Enviar comprobante por WhatsApp</span>
                     </a>
+                    <p className="mt-1.5 text-[11px] font-semibold text-emerald-900">
+                      Línea WhatsApp Oficial VIDECOL: +57 315 589 4782
+                    </p>
                   </div>
                 </div>
               ) : (
@@ -617,6 +790,23 @@ export default function CheckoutPage() {
             <p className="mt-3 text-sm text-mute">
               Explora nuestras líneas de Filtros de agua Geyser Aragon y Productos ecológicos 100% compostables VIDECOL.
             </p>
+            {savedTransferOrder && (
+              <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-4 text-left text-xs text-emerald-950">
+                <p className="font-bold text-[#047857]">
+                  Tienes un pedido por transferencia pendiente ({savedTransferOrder.orderNumber})
+                </p>
+                <p className="mt-1 text-mute">
+                  Puedes reabrir las instrucciones bancarias, el monto exacto y el enlace para enviar tu comprobante por WhatsApp.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCompletedOrder(savedTransferOrder)}
+                  className="btn mt-3 bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065f46]"
+                >
+                  Reabrir resumen del pedido {savedTransferOrder.orderNumber}
+                </button>
+              </div>
+            )}
             <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
               <Link
                 href="/products"
@@ -633,8 +823,6 @@ export default function CheckoutPage() {
       </div>
     );
   }
-
-  const allowFullCod = codSettings?.allowFullCodWithoutAdvance ?? true;
 
   return (
     <div className="bg-bone pb-32 pt-[calc(var(--header-h)+1.5rem)] text-ink sm:pb-28 sm:pt-[calc(var(--header-h)+2.25rem)]">
@@ -660,12 +848,23 @@ export default function CheckoutPage() {
               </h1>
             </div>
           </div>
-          <Link
-            href="/cart"
-            className="text-xs font-semibold text-[#047857] underline hover:text-ink"
-          >
-            Editar carrito ({cart.totalQuantity})
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            {savedTransferOrder && (
+              <button
+                type="button"
+                onClick={() => setCompletedOrder(savedTransferOrder)}
+                className="rounded-xl border border-emerald-700/30 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-[#047857] hover:bg-emerald-100"
+              >
+                Reabrir pedido pendiente ({savedTransferOrder.orderNumber})
+              </button>
+            )}
+            <Link
+              href="/cart"
+              className="text-xs font-semibold text-[#047857] underline hover:text-ink"
+            >
+              Editar carrito ({cart.totalQuantity})
+            </Link>
+          </div>
         </div>
 
         {/* Resumen Desplegable Móvil (< 1024px) */}
@@ -776,11 +975,11 @@ export default function CheckoutPage() {
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-line pt-2 font-bold text-ink">
-                  <span>Pagar ahora</span>
+                  <span>Pagas hoy</span>
                   <span>${amountDueNowCop.toLocaleString("es-CO")} COP</span>
                 </div>
                 <div className="flex justify-between font-semibold text-[#047857]">
-                  <span>Saldo al recibir</span>
+                  <span>Pagas al recibir</span>
                   <span>
                     ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
                   </span>
@@ -808,6 +1007,15 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
+              {legacyCodDraftDetected && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-amber-400 bg-amber-50 p-3 text-xs font-semibold text-amber-950"
+                >
+                  Tu navegador tenía guardada una opción anterior de pago total contra entrega que ya no está habilitada. Por favor selecciona una de las 4 opciones activas de pago abajo antes de confirmar tu pedido.
+                </div>
+              )}
+
               <div className="mt-4 space-y-3">
                 {/* Opción A: Pago 100% Online con Wompi -> ENVÍO GRATIS */}
                 <label
@@ -821,7 +1029,10 @@ export default function CheckoutPage() {
                     type="radio"
                     name="paymentChoice"
                     checked={paymentChoice === "ONLINE_WOMPI"}
-                    onChange={() => setPaymentChoice("ONLINE_WOMPI")}
+                    onChange={() => {
+                      setPaymentChoice("ONLINE_WOMPI");
+                      setLegacyCodDraftDetected(false);
+                    }}
                     className="mt-1 size-4 accent-[#047857]"
                   />
                   <div className="min-w-0 flex-1">
@@ -855,7 +1066,10 @@ export default function CheckoutPage() {
                     type="radio"
                     name="paymentChoice"
                     checked={paymentChoice === "ONLINE_MP"}
-                    onChange={() => setPaymentChoice("ONLINE_MP")}
+                    onChange={() => {
+                      setPaymentChoice("ONLINE_MP");
+                      setLegacyCodDraftDetected(false);
+                    }}
                     className="mt-1 size-4 accent-[#047857]"
                   />
                   <div className="min-w-0 flex-1">
@@ -885,7 +1099,10 @@ export default function CheckoutPage() {
                     type="radio"
                     name="paymentChoice"
                     checked={paymentChoice === "ONLINE_TRANSFER"}
-                    onChange={() => setPaymentChoice("ONLINE_TRANSFER")}
+                    onChange={() => {
+                      setPaymentChoice("ONLINE_TRANSFER");
+                      setLegacyCodDraftDetected(false);
+                    }}
                     className="mt-1 size-4 accent-[#047857]"
                   />
                   <div className="min-w-0 flex-1">
@@ -983,6 +1200,7 @@ export default function CheckoutPage() {
                               ev.preventDefault();
                               setPaymentChoice("ONLINE_TRANSFER");
                               setTransferWalletChoice(w.id);
+                              setLegacyCodDraftDetected(false);
                             }}
                             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-all ${
                               w.pillBg
@@ -1022,6 +1240,7 @@ export default function CheckoutPage() {
                     onChange={() => {
                       setPaymentChoice("COD_SHIPPING_PREPAID");
                       setSelectedCarrier("COORDINADORA");
+                      setLegacyCodDraftDetected(false);
                     }}
                     className="mt-1 size-4 accent-[#047857]"
                   />
@@ -1426,17 +1645,22 @@ export default function CheckoutPage() {
                 )}
               </div>
 
-              <div className="mt-4 flex items-center gap-2.5 text-xs text-mute">
-                <input
-                  id="marketing-consent"
-                  type="checkbox"
-                  checked={marketingConsent}
-                  onChange={(e) => setMarketingConsent(e.target.checked)}
-                  className="size-4 accent-[#047857]"
-                />
-                <label htmlFor="marketing-consent">
-                  Enviarme notificaciones del estado de mi pedido y guía de rastreo por correo electrónico.
-                </label>
+              <div className="mt-4 space-y-2 rounded-xl border border-line bg-bone/40 p-3.5 text-xs text-mute">
+                <p className="text-[11px] font-medium text-ink">
+                  ✓ Recibirás en tu correo los avisos operativos del estado de tu pedido y guía de transporte.
+                </p>
+                <div className="flex items-start gap-2.5 pt-1">
+                  <input
+                    id="marketing-consent"
+                    type="checkbox"
+                    checked={marketingConsent}
+                    onChange={(e) => setMarketingConsent(e.target.checked)}
+                    className="mt-0.5 size-4 shrink-0 accent-[#047857]"
+                  />
+                  <label htmlFor="marketing-consent" className="leading-snug text-ink">
+                    Quiero que VIDECOL me recuerde por correo los productos que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.
+                  </label>
+                </div>
               </div>
             </section>
           </div>
@@ -1485,12 +1709,24 @@ export default function CheckoutPage() {
                 <input
                   value={discountInput}
                   onChange={(e) => setDiscountInput(e.target.value.toUpperCase())}
-                  placeholder="Ej. AGUAPURA10"
+                  placeholder="Ej. VIDECOL5"
                   className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-bone/40 px-3 text-base uppercase text-ink focus:border-[#047857] focus:outline-none sm:text-xs"
                 />
                 <button
                   type="button"
-                  onClick={() => setAppliedDiscountCode(discountInput.trim())}
+                  onClick={() => {
+                    const code = discountInput.trim().toUpperCase();
+                    setAppliedDiscountCode(code);
+                    try {
+                      if (code) {
+                        window.sessionStorage.setItem("videcol_active_coupon_v1", code);
+                      } else {
+                        window.sessionStorage.removeItem("videcol_active_coupon_v1");
+                      }
+                    } catch {
+                      // Ignore storage error
+                    }
+                  }}
                   className="btn btn-ghost min-h-10 shrink-0 px-4 text-xs"
                 >
                   Aplicar
@@ -1549,16 +1785,16 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
-              {/* Caja destacada de Pagar Ahora vs Saldo Pendiente al Recibir */}
+              {/* Caja destacada de Pagas hoy vs Pagas al recibir */}
               <div className="mt-3 space-y-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3.5 text-xs">
                 <div className="flex items-center justify-between font-bold text-ink">
-                  <span>Valor a pagar ahora (Online)</span>
+                  <span>Pagas hoy</span>
                   <span className="font-mono text-sm text-[#047857]">
                     ${amountDueNowCop.toLocaleString("es-CO")} COP
                   </span>
                 </div>
                 <div className="flex items-center justify-between font-semibold text-mute">
-                  <span>Saldo pendiente al recibir en casa</span>
+                  <span>Pagas al recibir</span>
                   <span className="font-mono text-sm text-ink">
                     ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
                   </span>
