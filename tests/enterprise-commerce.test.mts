@@ -5778,8 +5778,8 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       );
       assert.equal(
         ecoCutleryVar.sellingPrice,
-        25_999,
-        "ECO-003-P50 package of 50 kits must be $25.999 COP (~$520 COP per individual kit)",
+        1_500,
+        "ECO-003-P50 test purchase price must be $1.500 COP (compatible with Wompi, Mercado Pago & Transfer)",
       );
       assert.ok(
         filProd.description.includes("0,5 L/min") &&

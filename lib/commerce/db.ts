@@ -390,23 +390,12 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         }
         if (
           existingVar.sku === "CAR-002-PACK3" &&
-          (existingVar.sellingPrice === 130000 || existingVar.sellingPrice === 109900)
+          existingVar.sellingPrice === 130000
         ) {
           existingVar.sellingPrice = 124999;
           existingVar.compareAtPrice = 134997;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
-        }
-        if (
-          existingVar.sku === "ECO-003-P50" &&
-          (existingVar.sellingPrice === 500 || existingVar.sellingPrice === 25000)
-        ) {
-          existingVar.sellingPrice = 25999;
-          existingVar.purchaseCost = 10000;
-          existingVar.compareAtPrice = 29999;
-          existingVar.title = seedVar.title;
-          existingVar.selectedOptions = seedVar.selectedOptions;
-          existingVar.stockUnitLabel = seedVar.stockUnitLabel;
         }
       }
       existingProd.options = [
