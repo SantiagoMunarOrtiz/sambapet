@@ -43,7 +43,7 @@ export function WhatsAppFloat() {
   return (
     <div
       className={cn(
-        "fixed bottom-4 right-4 z-[55] transition-all duration-300 sm:bottom-6 sm:right-6",
+        "fixed bottom-24 right-4 z-[55] transition-all duration-300 sm:bottom-6 sm:right-6",
         hiddenByFooter
           ? "pointer-events-none translate-y-4 scale-90 opacity-0"
           : "pointer-events-auto translate-y-0 scale-100 opacity-100",
