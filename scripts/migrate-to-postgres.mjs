@@ -15,19 +15,28 @@ async function main() {
     process.exit(1);
   }
 
-  // Purge discontinued prod-fil-002 (Edición Titanio Mate) and split inventory rows from relational PostgreSQL tables
+  // Purge discontinued prod-fil-002, test products, split inventory rows, and demo/test records from relational PostgreSQL tables
   const pool = getPostgresPool();
+  const officialProductIds = [
+    "prod-fil-001",
+    "prod-car-001",
+    "prod-eco-001",
+    "prod-eco-002",
+    "prod-eco-003",
+    "prod-eco-004",
+  ];
   await pool.query(`DELETE FROM customer_reviews WHERE product_id = 'prod-fil-002' OR product_handle = 'quavite-titanium-matte'`);
-  await pool.query(`DELETE FROM inventory_levels WHERE product_id = 'prod-fil-002'`);
-  await pool.query(`DELETE FROM product_variants WHERE product_id = 'prod-fil-002'`);
-  await pool.query(`DELETE FROM products WHERE id = 'prod-fil-002' OR handle = 'quavite-titanium-matte'`);
+  await pool.query(`DELETE FROM inventory_levels WHERE product_id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
+  await pool.query(`DELETE FROM product_variants WHERE product_id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
+  await pool.query(`DELETE FROM products WHERE id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
   await pool.query(
     `DELETE FROM inventory_levels WHERE id IN ('inv-med-fil001','inv-cal-fil001','inv-med-car001','inv-cal-car001','inv-med-eco001','inv-med-eco002')`,
   );
   await pool.query(`DELETE FROM payments WHERE status = 'PENDING'`);
   await pool.query(`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE payment_status = 'pending')`);
   await pool.query(`DELETE FROM orders WHERE payment_status = 'pending'`);
-  await pool.query(`DELETE FROM inventory_movements WHERE category = 'SALE_RESERVATION'`);
+  await pool.query(`DELETE FROM inventory_movements`);
+  await pool.query(`DELETE FROM customers WHERE total_orders = 0 OR email IN ('josesantaigo@gmail.com', 'munarsantiago1@gmail.com')`);
 
   await prodDb.withTransaction((db) => {
     db.wompiRuntimeAuth = {
@@ -36,42 +45,23 @@ async function main() {
       authorizedAt: new Date().toISOString(),
     };
 
-    db.products = db.products.filter(
-      (p) => p.id !== "prod-fil-002" && p.handle !== "quavite-titanium-matte",
-    );
+    const allowedProductSet = new Set(officialProductIds);
+    db.products = db.products.filter((p) => allowedProductSet.has(p.id));
 
-    // Remove unconfirmed pending payment attempts and phantom reservations
-    const unconfirmedOrderIds = new Set(
-      (db.orders ?? []).filter((o) => o.paymentStatus === "pending").map((o) => o.id),
-    );
-    if (unconfirmedOrderIds.size > 0) {
-      db.orders = (db.orders ?? []).filter((o) => !unconfirmedOrderIds.has(o.id));
-      db.payments = (db.payments ?? []).filter((p) => !unconfirmedOrderIds.has(p.orderId));
-      db.reservations = (db.reservations ?? []).filter(
-        (r) => !r.orderId || !unconfirmedOrderIds.has(r.orderId),
-      );
-      db.inventoryMovements = (db.inventoryMovements ?? []).filter(
-        (m) =>
-          m.category !== "SALE_RESERVATION" &&
-          (!m.relatedDocumentId || !unconfirmedOrderIds.has(m.relatedDocumentId)),
-      );
-    }
-
-    // Recalculate customer totalOrders & totalSpentCop strictly from confirmed orders
-    for (const cust of db.customers ?? []) {
-      const confirmedForCust = (db.orders ?? []).filter(
+    // Remove all unconfirmed or demo orders, payments, reservations, movements, and demo customers
+    db.orders = (db.orders ?? []).filter((o) => o.paymentStatus === "paid");
+    const paidOrderIds = new Set(db.orders.map((o) => o.id));
+    db.payments = (db.payments ?? []).filter((p) => paidOrderIds.has(p.orderId));
+    db.reservations = [];
+    db.inventoryMovements = [];
+    db.abandonedCarts = [];
+    db.customers = (db.customers ?? []).filter((c) =>
+      db.orders.some(
         (o) =>
-          o.status !== "cancelled" &&
-          (o.paymentStatus === "paid" ||
-            o.paymentStatus === "partially_paid" ||
-            (o.paymentProvider === "CASH_ON_DELIVERY" &&
-              o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID")) &&
-          (o.customerId === cust.id ||
-            o.customerEmail.toLowerCase() === cust.email.toLowerCase()),
-      );
-      cust.totalOrders = confirmedForCust.length;
-      cust.totalSpentCop = confirmedForCust.reduce((s, o) => s + o.total, 0);
-    }
+          o.customerId === c.id ||
+          o.customerEmail.toLowerCase() === c.email.toLowerCase(),
+      ),
+    );
 
     const legacySplitIds = new Set([
       "inv-med-fil001",

@@ -905,7 +905,7 @@ export function EnterpriseAdminClient({
   };
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F8FAFC] text-[#0F172A]">
+    <div data-admin-view="true" className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F8FAFC] text-[#0F172A]">
       {toast && (
         <div
           role="status"
@@ -919,8 +919,8 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
-      {/* Barra Superior Móvil con Menú Hamburguesa Único (< 1024px) */}
-      <div className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A] text-white shadow-md lg:hidden">
+      {/* Barra Superior Móvil Fija con Menú Hamburguesa Único (< 1024px) */}
+      <div className="fixed inset-x-0 top-0 z-40 border-b border-slate-800 bg-[#0F172A] text-white shadow-md lg:hidden">
         <div className="flex w-full items-center justify-between gap-2 px-3.5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -1062,9 +1062,9 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
-      <div className="flex min-h-dvh flex-col lg:flex-row">
-        {/* Sidebar Administrativo de Escritorio (7 Secciones Claras en Español) */}
-        <aside className="hidden w-72 shrink-0 bg-[#0F172A] text-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto">
+      <div className="flex min-h-dvh flex-col pt-16 lg:flex-row lg:pl-72 lg:pt-0">
+        {/* Sidebar Administrativo de Escritorio Fijo al Viewport (Nunca se corta ni queda vacío al hacer scroll) */}
+        <aside className="hidden w-72 shrink-0 border-r border-slate-800 bg-[#0F172A] text-white lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto">
           <div className="border-b border-slate-800 p-5">
             <div className="flex items-center justify-between">
               <div>
@@ -7002,59 +7002,6 @@ export function EnterpriseAdminClient({
                     <p className="mt-1 text-[11px] text-slate-600">
                       La misma autoridad ejecutiva y financiera que Cristian, con cuenta propia, autenticador TOTP individual y auditoría independiente.
                     </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Simulador de Roles RBAC en Tiempo Real (Solo para sesión base OWNER) */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Simulador de Control de Acceso Basado en Roles (RBAC)
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Rol activo en sesión: <strong className="font-mono text-[#047857]">{data.session.role}</strong> ({data.session.email}). Si iniciaste sesión como <strong>OWNER (Santi)</strong>, puedes simular cualquier rol operativo para verificar sus restricciones de permisos.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(
-                      [
-                        "OWNER",
-                        "ADMIN_PRO",
-                        "ADMIN",
-                        "SALES_MANAGER",
-                        "INVENTORY_MANAGER",
-                        "WAREHOUSE_OPERATOR",
-                        "SUPPORT",
-                        "MARKETING",
-                        "VIEWER",
-                      ] as UserRole[]
-                    ).map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        disabled={isPending}
-                        onClick={() =>
-                          startTransition(async () => {
-                            try {
-                              await switchAdminRoleAction(r);
-                              await refreshSnapshot();
-                              showToast("ok", `Rol de sesión cambiado a ${r}.`);
-                            } catch (e) {
-                              showToast("err", e instanceof Error ? e.message : "Error cambiando rol");
-                            }
-                          })
-                        }
-                        className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors ${
-                          data.session.role === r
-                            ? "border-[#047857] bg-[#047857] text-white"
-                            : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        {r}
-                      </button>
-                    ))}
                   </div>
                 </div>
               </div>

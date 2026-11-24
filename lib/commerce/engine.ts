@@ -7773,7 +7773,13 @@ export function filterAdminSnapshotForSession(
       : [],
     abandonedCartConfig: db.abandonedCartConfig,
     codSettings: db.codSettings,
-    reviews: db.reviews ?? [],
+    reviews: (db.reviews ?? []).filter(
+      (r) =>
+        !r.isTestData &&
+        !r.id.startsWith("sim-rev-") &&
+        !r.id.startsWith("rev-0") &&
+        !r.id.startsWith("rev-eco-"),
+    ),
     staffAccounts: effectiveAccess.isExecutive
       ? (db.staffAccounts ?? []).map(
           ({

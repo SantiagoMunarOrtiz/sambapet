@@ -82,7 +82,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationLd) }}
         />
       </head>
-      <body className="min-h-dvh w-full max-w-full overflow-x-hidden">
+      <body className="min-h-dvh w-full max-w-full overflow-x-hidden [&:has([data-admin-view])_#site-footer]:hidden">
         <CartProvider>
           <Header />
           <main id="main" className="w-full max-w-full overflow-x-hidden">{children}</main>
