@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
-import { ArrowRight } from "@/components/ui/Icons";
+import { ArrowRight, CheckIcon } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 import type { Collection, Product } from "@/lib/shopify/types";
 import { sortProductsWaterFilterFirst } from "@/lib/utils";
@@ -24,6 +24,52 @@ export function ProductsSection({
   const [selectedLine, setSelectedLine] = useState<
     "ALL" | "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS"
   >("ALL");
+  const [couponInput, setCouponInput] = useState("VIDECOL5");
+  const [couponApplied, setCouponApplied] = useState(false);
+  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncCoupon = () => {
+      try {
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
+        const isVidecol5 = saved.trim().toUpperCase() === "VIDECOL5";
+        setCouponApplied(isVidecol5);
+        if (isVidecol5) {
+          setCouponInput("VIDECOL5");
+        }
+      } catch {
+        // Ignore storage error
+      }
+    };
+    const rafId = window.requestAnimationFrame(syncCoupon);
+    window.addEventListener("videcol-coupon-change", syncCoupon);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("videcol-coupon-change", syncCoupon);
+    };
+  }, []);
+
+  const handleApplyHomepageCoupon = (codeToApply?: string) => {
+    const clean = (codeToApply ?? couponInput).trim().toUpperCase();
+    if (clean === "VIDECOL5") {
+      try {
+        window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+        window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
+      } catch {
+        // Ignore storage error
+      }
+      setCouponInput("VIDECOL5");
+      setCouponApplied(true);
+      setCouponFeedback(
+        "¡Bono VIDECOL5 activado! El Purificador queda en $303.999 COP (-$16.000) y el Cartucho en $42.749 COP (-$2.250).",
+      );
+      setSelectedLine("WATER_FILTERS");
+    } else {
+      setCouponFeedback(
+        "Usa el código oficial VIDECOL5 para aplicar tu 5% de descuento en el filtro y el cartucho individual.",
+      );
+    }
+  };
 
   const filteredProducts = useMemo(() => {
     const prioritized = sortProductsWaterFilterFirst(products);
@@ -122,6 +168,80 @@ export function ProductsSection({
               Ver Catálogo Completo <ArrowRight />
             </Link>
           </div>
+        </div>
+
+        {/* Banner Interactivo de Bono de Descuento en Página Principal */}
+        <div className="mt-6 rounded-2xl border-2 border-[#047857] bg-gradient-to-r from-[#ECFDF5] via-white to-[#ECFDF5] p-4 shadow-sm sm:p-5">
+          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                  🎟️ Bono Oficial en Filtros de Agua
+                </span>
+                <span className="rounded-lg border border-dashed border-[#047857] bg-white px-2.5 py-0.5 font-mono text-xs font-black text-[#047857]">
+                  VIDECOL5
+                </span>
+              </div>
+              <p className="text-sm font-bold text-ink sm:text-base">
+                {couponApplied
+                  ? "✓ Bono VIDECOL5 aplicado en la tienda: Filtro a $303.999 COP (ahorras $16.000) y Cartucho a $42.749 COP"
+                  : "Aplica el bono VIDECOL5 aquí y lleva el Purificador Geyser Euro a $303.999 COP (Precio sin bono $319.999)"}
+              </p>
+              <p className="text-xs text-mute">
+                5% de descuento directo en el Filtro Individual (FIL-001-IND) y Cartucho Aragon Individual (CAR-001-UNI) + Envío GRATIS pagando en línea.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Código: VIDECOL5"
+                  aria-label="Ingresa el código de bono de descuento"
+                  className="h-11 w-full rounded-xl border border-[#047857]/40 bg-white px-3.5 font-mono text-sm font-bold uppercase text-ink focus:border-[#047857] focus:outline-none sm:w-40"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleApplyHomepageCoupon()}
+                  className="btn h-11 shrink-0 bg-[#047857] px-4 text-xs font-extrabold text-white shadow-xs hover:bg-[#065F46]"
+                >
+                  {couponApplied ? (
+                    <>
+                      <CheckIcon size={14} />
+                      <span>Bono Aplicado</span>
+                    </>
+                  ) : (
+                    <span>Aplicar Bono -5%</span>
+                  )}
+                </button>
+              </div>
+              {couponApplied && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.removeItem("videcol_active_coupon_v1");
+                      window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "" }));
+                    } catch {
+                      // Ignore storage error
+                    }
+                    setCouponApplied(false);
+                    setCouponFeedback(null);
+                  }}
+                  className="text-xs font-semibold text-mute underline hover:text-ink"
+                >
+                  Quitar bono
+                </button>
+              )}
+            </div>
+          </div>
+          {couponFeedback && (
+            <p className="mt-2.5 border-t border-[#047857]/15 pt-2 text-xs font-bold text-[#047857]">
+              {couponFeedback}
+            </p>
+          )}
         </div>
 
         {/* Selector Deslizable de Línea de Negocio (Optimizado para Mobile, Tablet y Desktop) */}

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import {
   CheckIcon,
@@ -40,7 +40,25 @@ export function ProductCard({
   const [adding, setAdding] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
+  const [couponActive, setCouponActive] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const syncCoupon = () => {
+      try {
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
+        setCouponActive(saved.trim().toUpperCase() === "VIDECOL5");
+      } catch {
+        // Ignore storage error
+      }
+    };
+    const rafId = window.requestAnimationFrame(syncCoupon);
+    window.addEventListener("videcol-coupon-change", syncCoupon);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("videcol-coupon-change", syncCoupon);
+    };
+  }, []);
 
   const activeVariant =
     product.variants[selectedVariantIdx] ??
@@ -415,18 +433,29 @@ export function ProductCard({
           </div>
         </div>
 
-        {/* 3. Footer Anclado al Fondo (mt-auto): Oferta Antes/Después en COP + Envío + Botones 50/50 */}
+        {/* 3. Footer Anclado al Fondo (mt-auto): Oferta Antes/Después en COP + Bono VIDECOL5 + Envío + Botones 50/50 */}
         <div className="mt-auto border-t border-line pt-3.5">
           <div className="flex items-end justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                  {hasValidDiscount ? "🔥 Oferta Hoy" : "Precio Oficial"}
+                  {isEligibleForVidecol5Card && couponActive
+                    ? "✓ Bono VIDECOL5 Activo"
+                    : hasValidDiscount
+                      ? "🔥 Oferta Hoy"
+                      : "Precio Oficial"}
                 </span>
-                {hasValidDiscount && discountPercent > 0 && (
+                {isEligibleForVidecol5Card && couponActive ? (
                   <span className="inline-flex items-center rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                    -{discountPercent}%
+                    -5% BONO
                   </span>
+                ) : (
+                  hasValidDiscount &&
+                  discountPercent > 0 && (
+                    <span className="inline-flex items-center rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      -{discountPercent}%
+                    </span>
+                  )
                 )}
                 {activeVariant?.unitsPerPack && activeVariant.unitsPerPack > 1 && (
                   <span className="inline-block rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-bold text-[#047857]">
@@ -434,7 +463,14 @@ export function ProductCard({
                   </span>
                 )}
               </div>
-              {hasValidDiscount && activeVariant?.compareAtPrice ? (
+              {isEligibleForVidecol5Card && couponActive ? (
+                <p className="mt-0.5 text-[11px] text-mute">
+                  Sin bono:{" "}
+                  <span className="font-mono font-semibold line-through tabular-nums">
+                    ${currentPriceNum.toLocaleString("es-CO")} COP
+                  </span>
+                </p>
+              ) : hasValidDiscount && activeVariant?.compareAtPrice ? (
                 <p className="mt-0.5 text-[11px] text-mute">
                   Antes:{" "}
                   <span className="font-mono font-semibold line-through tabular-nums">
@@ -448,33 +484,76 @@ export function ProductCard({
             <div className="shrink-0 text-right">
               <span
                 data-testid="product-card-price"
-                className="block font-[family-name:var(--font-display)] text-lg font-extrabold tabular-nums text-ink sm:text-xl"
+                className={`block font-[family-name:var(--font-display)] text-lg font-extrabold tabular-nums sm:text-xl ${
+                  isEligibleForVidecol5Card && couponActive ? "text-[#047857]" : "text-ink"
+                }`}
               >
-                {formatMoney(activeVariant?.price ?? product.priceRange.minVariantPrice)}
+                {isEligibleForVidecol5Card && couponActive
+                  ? `$${videcol5CardFinalPrice.toLocaleString("es-CO")} COP`
+                  : formatMoney(activeVariant?.price ?? product.priceRange.minVariantPrice)}
               </span>
-              {hasValidDiscount && compareAtPriceNum > currentPriceNum && (
+              {isEligibleForVidecol5Card && couponActive ? (
                 <span className="block text-[10px] font-bold text-[#047857]">
-                  Ahorras{" "}
-                  {formatMoney({
-                    amount: String(compareAtPriceNum - currentPriceNum),
-                    currencyCode:
-                      activeVariant?.price.currencyCode ??
-                      product.priceRange.minVariantPrice.currencyCode,
-                  })}
+                  Ahorras ${videcol5CardDiscount.toLocaleString("es-CO")} COP con VIDECOL5
                 </span>
+              ) : (
+                hasValidDiscount &&
+                compareAtPriceNum > currentPriceNum && (
+                  <span className="block text-[10px] font-bold text-[#047857]">
+                    Ahorras{" "}
+                    {formatMoney({
+                      amount: String(compareAtPriceNum - currentPriceNum),
+                      currencyCode:
+                        activeVariant?.price.currencyCode ??
+                        product.priceRange.minVariantPrice.currencyCode,
+                    })}
+                  </span>
+                )
               )}
             </div>
           </div>
 
           {isEligibleForVidecol5Card && videcol5CardDiscount > 0 && (
-            <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-700/25 bg-emerald-50/80 px-2.5 py-1.5 text-[11px]">
-              <span className="font-bold text-[#047857]">
-                🎁 Con bono VIDECOL5: ${videcol5CardFinalPrice.toLocaleString("es-CO")} COP
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  if (couponActive) {
+                    window.sessionStorage.removeItem("videcol_active_coupon_v1");
+                    window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "" }));
+                    setCouponActive(false);
+                  } else {
+                    window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                    window.dispatchEvent(
+                      new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                    );
+                    setCouponActive(true);
+                  }
+                } catch {
+                  // Ignore storage error
+                }
+              }}
+              className={`mt-2 flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-all ${
+                couponActive
+                  ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
+                  : "border-emerald-700/35 bg-emerald-50/90 text-[#047857] hover:bg-emerald-100"
+              }`}
+            >
+              <span className="font-bold">
+                {couponActive
+                  ? `✓ Bono VIDECOL5 aplicado (-$${videcol5CardDiscount.toLocaleString("es-CO")} COP)`
+                  : `🎟️ Aplicar bono VIDECOL5 → $${videcol5CardFinalPrice.toLocaleString("es-CO")} COP`}
               </span>
-              <span className="rounded bg-[#047857] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                -${videcol5CardDiscount.toLocaleString("es-CO")}
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold ${
+                  couponActive
+                    ? "bg-white/20 text-white"
+                    : "bg-[#047857] text-white"
+                }`}
+              >
+                {couponActive ? "Activo" : "Aplicar -5%"}
               </span>
-            </div>
+            </button>
           )}
 
           <p className="mt-1.5 line-clamp-2 min-h-[2.1rem] text-[11px] leading-snug text-mute">

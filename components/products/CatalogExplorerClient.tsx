@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
-import { SearchIcon } from "@/components/ui/Icons";
+import { CheckIcon, SearchIcon } from "@/components/ui/Icons";
 import { getProductRatingSummary } from "@/lib/reviews/data";
 import type { Product } from "@/lib/shopify/types";
 import { sortProductsWaterFilterFirst } from "@/lib/utils";
@@ -41,6 +41,25 @@ export function CatalogExplorerClient({
   const [priceBand, setPriceBand] = useState<PriceBand>("ALL");
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>("FEATURED");
+  const [couponInput, setCouponInput] = useState("VIDECOL5");
+  const [couponApplied, setCouponApplied] = useState(false);
+
+  useEffect(() => {
+    const syncCoupon = () => {
+      try {
+        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
+        setCouponApplied(saved.trim().toUpperCase() === "VIDECOL5");
+      } catch {
+        // Ignore storage error
+      }
+    };
+    const rafId = window.requestAnimationFrame(syncCoupon);
+    window.addEventListener("videcol-coupon-change", syncCoupon);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("videcol-coupon-change", syncCoupon);
+    };
+  }, []);
 
   const waterFilterProducts = useMemo(
     () =>
@@ -169,6 +188,63 @@ export function CatalogExplorerClient({
 
   return (
     <div className="space-y-6">
+      {/* Banner Interactivo de Bono VIDECOL5 en el Catálogo */}
+      <div className="mt-3 rounded-2xl border-2 border-[#047857] bg-gradient-to-r from-[#ECFDF5] via-white to-[#ECFDF5] p-4 shadow-sm sm:mt-4 sm:p-5">
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                🎟️ Bono Oficial en Filtros y Cartuchos
+              </span>
+              <span className="rounded-lg border border-dashed border-[#047857] bg-white px-2.5 py-0.5 font-mono text-xs font-black text-[#047857]">
+                VIDECOL5
+              </span>
+            </div>
+            <p className="mt-1 text-sm font-bold text-ink">
+              {couponApplied
+                ? "✓ Bono VIDECOL5 activo: Purificador a $303.999 COP (-$16.000) y Cartucho a $42.749 COP (-$2.250)"
+                : "Aplica el código VIDECOL5 aquí para ver y comprar tu Filtro Purificador a $303.999 COP (Antes $319.999)"}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={couponInput}
+              onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+              placeholder="VIDECOL5"
+              aria-label="Código de bono para filtros"
+              className="h-10 w-36 rounded-xl border border-[#047857]/40 bg-white px-3 font-mono text-xs font-bold uppercase text-ink focus:border-[#047857] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                  window.dispatchEvent(
+                    new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                  );
+                } catch {
+                  // Ignore storage error
+                }
+                setCouponInput("VIDECOL5");
+                setCouponApplied(true);
+                setSelectedLine("WATER_FILTERS");
+              }}
+              className="btn h-10 shrink-0 bg-[#047857] px-4 text-xs font-extrabold text-white hover:bg-[#065F46]"
+            >
+              {couponApplied ? (
+                <>
+                  <CheckIcon size={14} />
+                  <span>Bono Aplicado</span>
+                </>
+              ) : (
+                <span>Aplicar Bono -5%</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Panel Consolidado de Búsqueda, Líneas, Categorías, Precios y Ordenamiento */}
       <div className="mt-3 rounded-2xl border border-[#047857]/20 bg-white p-4 shadow-2xs sm:mt-4 sm:p-5">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">

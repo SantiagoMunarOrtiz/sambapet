@@ -483,15 +483,39 @@ export function ImageSequence() {
             <li>✓ Envío gratis pagando en línea · En contraentrega pagas el envío hoy y los productos al recibir</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
-            <Link id="hero-cta-products" href="/products/quavite-chrome-pro" className="btn btn-light arrow-link w-full md:w-auto">
-              Ver el filtro <ArrowRight />
+            <Link
+              id="hero-cta-products"
+              href="/products/quavite-chrome-pro"
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                  window.dispatchEvent(
+                    new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                  );
+                } catch {
+                  // Ignore storage error
+                }
+              }}
+              className="btn btn-light arrow-link w-full md:w-auto"
+            >
+              Ver Filtro con Bono VIDECOL5 ($303.999) <ArrowRight />
             </Link>
             <Link
               id="hero-cta-process"
-              href="/#manufacturing"
+              href="/#products"
+              onClick={() => {
+                try {
+                  window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                  window.dispatchEvent(
+                    new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                  );
+                } catch {
+                  // Ignore storage error
+                }
+              }}
               className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
             >
-              Comprobar compatibilidad
+              🎟️ Aplicar Bono VIDECOL5 en Tienda
             </Link>
           </div>
         </div>
