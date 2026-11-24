@@ -5760,12 +5760,17 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       const carPack3 = carProd.variants.find((v) => v.sku === "CAR-002-PACK3")!;
       const ecoCutleryVar = ecoCutleryProd.variants.find((v) => v.sku === "ECO-003-P50")!;
 
-      assert.equal(filIndiv.sellingPrice, 300_000, "FIL-001-IND public price must be $300.000 COP");
-      assert.equal(carIndiv.sellingPrice, 40_000, "CAR-001-UNI public price must be $40.000 COP");
+      assert.equal(filIndiv.sellingPrice, 319_999, "FIL-001-IND public price must be $319.999 COP");
+      assert.equal(carIndiv.sellingPrice, 44_999, "CAR-001-UNI public price must be $44.999 COP");
       assert.equal(
         carPack3.sellingPrice,
-        109_900,
-        "Pack of 3 cartridges (CAR-002-PACK3) must be $109.900 COP (~$36.633/ud, cheaper than 3 individual units)",
+        124_999,
+        "Pack of 3 cartridges (CAR-002-PACK3) must be $124.999 COP (~$41.666/ud, cheaper than 3 individual units)",
+      );
+      assert.equal(
+        filFamily.sellingPrice,
+        379_999,
+        "Family pack (KIT-001-FAM) must be $379.999 COP (cheaper than filter + 2 cartridges separately)",
       );
       assert.ok(
         filFamily.title.includes("3 Cartuchos en total"),
@@ -5773,8 +5778,8 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       );
       assert.equal(
         ecoCutleryVar.sellingPrice,
-        25_000,
-        "ECO-003-P50 package of 50 kits must be $25.000 COP ($500 COP per individual kit)",
+        25_999,
+        "ECO-003-P50 package of 50 kits must be $25.999 COP (~$520 COP per individual kit)",
       );
       assert.ok(
         filProd.description.includes("0,5 L/min") &&
@@ -5782,29 +5787,29 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "Geyser Euro Ref. 61005 must document optimal filtration flow rate up to 0,5 L/min",
       );
 
-      // 2. Verify VIDECOL5 single server rule:
-      // - 1x FIL-001-IND ($300.000) -> -$15.000 -> $285.000
+      // 2. Verify VIDECOL5 single server rule with profitable psychological pricing:
+      // - 1x FIL-001-IND ($319.999) -> -$16.000 -> $303.999 (nets > $300.000 even with coupon!)
       const evalFil = commerceDb.read((db) =>
-        evaluateDiscountCode(db, "VIDECOL5", 300_000, 1, false, [
-          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 300_000 },
+        evaluateDiscountCode(db, "VIDECOL5", 319_999, 1, false, [
+          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 319_999 },
         ]),
       );
       assert.equal(evalFil.error, null);
-      assert.equal(evalFil.discountAmountCop, 15_000);
-      assert.equal(300_000 - evalFil.discountAmountCop, 285_000);
+      assert.equal(evalFil.discountAmountCop, 16_000);
+      assert.equal(319_999 - evalFil.discountAmountCop, 303_999);
 
-      // - 1x CAR-001-UNI ($40.000) -> -$2.000 -> $38.000
+      // - 1x CAR-001-UNI ($44.999) -> -$2.250 -> $42.749 (nets > $40.000 even with coupon!)
       const evalCar = commerceDb.read((db) =>
-        evaluateDiscountCode(db, "VIDECOL5", 40_000, 1, false, [
-          { variantId: "var-car-001-uni", sku: "CAR-001-UNI", quantity: 1, lineTotal: 40_000 },
+        evaluateDiscountCode(db, "VIDECOL5", 44_999, 1, false, [
+          { variantId: "var-car-001-uni", sku: "CAR-001-UNI", quantity: 1, lineTotal: 44_999 },
         ]),
       );
       assert.equal(evalCar.error, null);
-      assert.equal(evalCar.discountAmountCop, 2_000);
-      assert.equal(40_000 - evalCar.discountAmountCop, 38_000);
+      assert.equal(evalCar.discountAmountCop, 2_250);
+      assert.equal(44_999 - evalCar.discountAmountCop, 42_749);
 
-      // - 1x FIL-001-IND + 1x CAR-001-UNI ($340.000) -> -$17.000 -> $323.000
-      //   In COD_SHIPPING_PREPAID with $15.200 quoted freight: total = $338.200 ($15.200 Pagas hoy + $323.000 Pagas al recibir)
+      // - 1x FIL-001-IND + 1x CAR-001-UNI ($364.998) -> -$18.250 -> $346.748
+      //   In COD_SHIPPING_PREPAID with $15.200 quoted freight: total = $361.948 ($15.200 Pagas hoy + $346.748 Pagas al recibir)
       const comboCodOrder = await createCheckoutOrder({
         customer: {
           firstName: "Piloto",
@@ -5830,19 +5835,19 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         enforceActiveModalitiesOnly: true,
       });
 
-      assert.equal(comboCodOrder.subtotal, 340_000);
-      assert.equal(comboCodOrder.discountTotal, 17_000);
+      assert.equal(comboCodOrder.subtotal, 364_998);
+      assert.equal(comboCodOrder.discountTotal, 18_250);
       assert.equal(comboCodOrder.shippingCost, 15_200);
-      assert.equal(comboCodOrder.total, 338_200);
+      assert.equal(comboCodOrder.total, 361_948);
       assert.equal(comboCodOrder.amountDueNowCop, 15_200, "Pagas hoy must be $15.200 COP");
       assert.equal(
         comboCodOrder.remainingBalanceOnDeliveryCop,
-        323_000,
-        "Pagas al recibir must be $323.000 COP",
+        346_748,
+        "Pagas al recibir must be $346.748 COP",
       );
 
       // 3. Mixed cart & exclusions:
-      // - Mixed cart with 1x FIL-001-IND ($300.000) + 1x CAR-002-PACK3 ($109.900) applies 5% ONLY to FIL-001-IND (-$15.000)
+      // - Mixed cart with 1x FIL-001-IND ($319.999) + 1x CAR-002-PACK3 ($124.999) applies 5% ONLY to FIL-001-IND (-$16.000)
       const mixedOrder = await createCheckoutOrder({
         customer: {
           firstName: "Carrito",
@@ -5869,30 +5874,30 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         enforceActiveModalitiesOnly: true,
       });
 
-      assert.equal(mixedOrder.subtotal, 409_900);
+      assert.equal(mixedOrder.subtotal, 444_998);
       assert.equal(
         mixedOrder.discountTotal,
-        15_000,
-        "VIDECOL5 in mixed cart must discount only the eligible individual filter ($15.000) and exclude the pack of 3",
+        16_000,
+        "VIDECOL5 in mixed cart must discount only the eligible individual filter ($16.000) and exclude the pack of 3",
       );
-      assert.equal(mixedOrder.total, 394_900);
+      assert.equal(mixedOrder.total, 428_998);
       const filLine = mixedOrder.items.find((i) => i.sku === "FIL-001-IND")!;
       const packLine = mixedOrder.items.find((i) => i.sku === "CAR-002-PACK3")!;
-      assert.equal(filLine.discountSnapshot, 15_000);
+      assert.equal(filLine.discountSnapshot, 16_000);
       assert.equal(packLine.discountSnapshot, 0);
 
       // - Pack-only cart and wholesale customer are rejected by VIDECOL5
       const packOnlyEval = commerceDb.read((db) =>
-        evaluateDiscountCode(db, "VIDECOL5", 109_900, 1, false, [
-          { variantId: "var-car-001-anu", sku: "CAR-002-PACK3", quantity: 1, lineTotal: 109_900 },
+        evaluateDiscountCode(db, "VIDECOL5", 124_999, 1, false, [
+          { variantId: "var-car-001-anu", sku: "CAR-002-PACK3", quantity: 1, lineTotal: 124_999 },
         ]),
       );
       assert.equal(packOnlyEval.discount, null);
       assert.ok(packOnlyEval.error?.includes("no es acumulable con packs"));
 
       const wholesaleEval = commerceDb.read((db) =>
-        evaluateDiscountCode(db, "VIDECOL5", 300_000, 1, true, [
-          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 300_000 },
+        evaluateDiscountCode(db, "VIDECOL5", 319_999, 1, true, [
+          { variantId: "var-fil-001-ind", sku: "FIL-001-IND", quantity: 1, lineTotal: 319_999 },
         ]),
       );
       assert.equal(wholesaleEval.discount, null);

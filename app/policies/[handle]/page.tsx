@@ -31,7 +31,7 @@ const POLICIES: Record<
     sections: [
       {
         heading: "1. Productos, Especificaciones y Bono Piloto VIDECOL5",
-        body: "Los precios están expresados en pesos colombianos (COP) con IVA incluido. El bono promocional VIDECOL5 otorga un 5 % de descuento exclusivamente sobre las referencias individuales elegibles FIL-001-IND ($300.000 -> $285.000 COP) y CAR-001-UNI ($40.000 -> $38.000 COP) durante su vigencia publicada (24 de noviembre de 2026 al 31 de enero de 2027 o hasta agotar existencias). Un uso por pedido; no aplica ni es acumulable con packs (CAR-002-PACK3, KIT-001-FAM), tarifas mayoristas B2B, flete ni otros cupones.",
+        body: "Los precios están expresados en pesos colombianos (COP) con IVA incluido. El bono promocional VIDECOL5 otorga un 5 % de descuento exclusivamente sobre las referencias individuales elegibles FIL-001-IND ($319.999 -> $303.999 COP) y CAR-001-UNI ($44.999 -> $42.749 COP) durante su vigencia publicada (24 de noviembre de 2026 al 31 de enero de 2027 o hasta agotar existencias). Un uso por pedido; no aplica ni es acumulable con packs (CAR-002-PACK3, KIT-001-FAM), tarifas mayoristas B2B, flete ni otros cupones.",
       },
       {
         heading: "2. Pago y Checkout",

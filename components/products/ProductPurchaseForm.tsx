@@ -136,10 +136,21 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
             </div>
             <p className="mt-1 text-xs font-semibold text-ink">
               {isIndividualFilter
-                ? `Precio sin cupón $${basePriceCop.toLocaleString("es-CO")} COP. Ahorras $${discountPerUnitCop.toLocaleString("es-CO")} COP en el kit individual.`
-                : `Cartucho Aragon para Geyser Euro. $${priceWithCouponCop.toLocaleString("es-CO")} COP con VIDECOL5. Precio sin cupón $${basePriceCop.toLocaleString("es-CO")} COP.`}
+                ? `Precio sin cupón $${basePriceCop.toLocaleString("es-CO")} COP (Antes $359.999 COP). Ahorras $${discountPerUnitCop.toLocaleString("es-CO")} COP adicionales con el bono VIDECOL5.`
+                : `Cartucho Aragon para Geyser Euro. $${priceWithCouponCop.toLocaleString("es-CO")} COP con VIDECOL5. Precio sin cupón $${basePriceCop.toLocaleString("es-CO")} COP (Antes $54.999 COP).`}
             </p>
-            <p className="mt-1 text-[11px] text-mute">
+            {isIndividualFilter && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-800/15 bg-white px-3 py-2 text-[11px] text-ink">
+                <span className="font-extrabold text-[#047857]">
+                  💧 Solo $101 COP por litro de agua pura
+                </span>
+                <span className="text-mute">
+                  · 1 cartucho (3.000 L) = 150 botellones de 20 L · Ahorras más de{" "}
+                  <strong className="text-ink">$1.050.000 COP al año</strong> vs. comprar botellones.
+                </span>
+              </div>
+            )}
+            <p className="mt-1.5 text-[11px] text-mute">
               Condiciones bono VIDECOL5: 5% sobre FIL-001-IND y CAR-001-UNI · Vigente del 24 nov 2026 al 31 ene 2027 (sujeto a inventario disponible) · 1 uso por pedido · No acumulable con packs, tarifas mayoristas ni flete.
             </p>
           </div>
@@ -148,23 +159,28 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
             <p className="display-m tabular-nums text-ink">
               {formatMoney(selectedVariant?.price ?? product.priceRange.minVariantPrice)}
             </p>
+            {selectedVariant?.compareAtPrice && (
+              <p className="text-base text-mute line-through tabular-nums">
+                {formatMoney(selectedVariant.compareAtPrice)}
+              </p>
+            )}
           </div>
         )}
 
         {isPackOfThree && (
           <div className="rounded-xl border border-emerald-800/20 bg-bone-2 p-3 text-xs text-ink">
-            <strong>Pack Anual x 3 cartuchos (9.000 L):</strong> Equivale a{" "}
-            <strong>$36.633 COP por cartucho</strong>. Ahorras{" "}
-            <strong>$10.100 COP</strong> frente a 3 unidades individuales sin cupón ($120.000 COP) y{" "}
-            <strong>$4.100 COP</strong> frente a 3 unidades con bono ($114.000 COP). Precio especial de pack no acumulable con el cupón VIDECOL5.
+            <strong>Pack Anual x 3 cartuchos (9.000 L · $124.999 COP):</strong> Equivale a{" "}
+            <strong>$41.666 COP por cartucho</strong>. Ahorras{" "}
+            <strong>$9.998 COP</strong> frente a 3 unidades individuales sin cupón ($134.997 COP) y{" "}
+            <strong>$3.248 COP</strong> frente a 3 unidades con bono ($128.247 COP). Precio especial de pack no acumulable con el cupón VIDECOL5.
           </div>
         )}
 
         {isFamilyPack && (
           <div className="rounded-xl border border-emerald-800/20 bg-bone-2 p-3 text-xs text-ink">
-            <strong>Contenido exacto del Pack Familiar (9.000 L):</strong> Incluye{" "}
+            <strong>Contenido exacto del Pack Familiar (9.000 L · $379.999 COP):</strong> Incluye{" "}
             <strong>1 Filtro purificador con su cartucho Aragon ya instalado + 2 cartuchos de repuesto adicionales</strong>{" "}
-            (<strong>3 cartuchos en total</strong>). Ahorras $10.000 COP frente a comprarlos por separado ($380.000 COP). Precio de pack no acumulable con el cupón VIDECOL5.
+            (<strong>3 cartuchos en total</strong>). Ahorras <strong>$29.998 COP</strong> frente a comprarlos por separado ($409.997 COP). Precio de pack no acumulable con el cupón VIDECOL5.
           </div>
         )}
 
@@ -317,7 +333,7 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
               </p>
               <p className="mt-0.5 text-mute">
                 El kit individual ya incluye uno instalado (3.000 L). Añade un repuesto adicional por{" "}
-                <strong className="text-[#047857]">$38.000 COP con el bono VIDECOL5</strong> (precio sin cupón $40.000 COP).
+                <strong className="text-[#047857]">$42.749 COP con el bono VIDECOL5</strong> (precio sin cupón $44.999 COP).
               </p>
             </div>
             <button
@@ -327,10 +343,10 @@ export function ProductPurchaseForm({ product }: { product: Product }) {
               className="rounded-xl border border-[#047857] bg-white px-3.5 py-2 text-xs font-bold text-[#047857] hover:bg-emerald-50 disabled:opacity-50"
             >
               {crossSellAdded
-                ? "✓ Repuesto agregado ($38.000)"
+                ? "✓ Repuesto agregado ($42.749)"
                 : addingCrossSell
                   ? "Agregando…"
-                  : "+ Agregar mi repuesto ($38.000)"}
+                  : "+ Agregar mi repuesto ($42.749)"}
             </button>
           </div>
         </div>

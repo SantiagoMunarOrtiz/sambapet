@@ -18,7 +18,7 @@ import { cn, formatMoney } from "@/lib/utils";
  */
 export function CartDrawer() {
   const pathname = usePathname();
-  const { cart, isOpen, open, close, updateItem, removeItem, isPending, error } = useCart();
+  const { cart, isOpen, open, close, addItem, updateItem, removeItem, isPending, error } = useCart();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -66,6 +66,10 @@ export function CartDrawer() {
       : 0;
   const subtotalNumCop = Number(cart.cost.subtotalAmount.amount) || 0;
   const netMerchandiseCop = Math.max(0, subtotalNumCop - videcol5DiscountCop);
+  const hasFilterInCart = cart.lines.some((l) => l.merchandise.id === "var-fil-001-ind");
+  const hasSpareCartridgeInCart = cart.lines.some(
+    (l) => l.merchandise.id === "var-car-001-uni" || l.merchandise.id === "var-car-001-anu",
+  );
 
   const isCheckoutOrAdmin =
     pathname?.startsWith("/checkout") ||
@@ -336,6 +340,40 @@ export function CartDrawer() {
                   <p className="mt-1.5 text-[11px] font-medium text-red-700">{reminderError}</p>
                 )}
               </div>
+
+              {/* In-Cart Smart Upsell cuando lleva filtro sin cartucho adicional */}
+              {hasFilterInCart && !hasSpareCartridgeInCart && (
+                <div className="rounded-xl border border-emerald-700/25 bg-bone-2 p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-ink">
+                        💡 ¿Agregas 1 cartucho de repuesto adicional?
+                      </p>
+                      <p className="text-[11px] text-mute">
+                        Duplica a 6.000 L por solo <strong className="text-[#047857]">$42.749 COP con VIDECOL5</strong> (sin cupón $44.999).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                          window.dispatchEvent(
+                            new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                          );
+                          setActiveCouponCode("VIDECOL5");
+                        } catch {
+                          // Ignore storage error
+                        }
+                        void addItem("var-car-001-uni", 1);
+                      }}
+                      className="shrink-0 rounded-lg border border-[#047857] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#047857] hover:bg-emerald-50"
+                    >
+                      + Agregar ($42.749)
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Botón Directo Aplicar Bono VIDECOL5 en Carrito */}
               <div className="rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3 text-xs">

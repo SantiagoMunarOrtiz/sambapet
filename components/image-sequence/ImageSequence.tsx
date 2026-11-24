@@ -457,7 +457,7 @@ export function ImageSequence() {
           className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4vh,3.5rem))] text-center will-change-[opacity,transform]"
         >
           <p data-hero-line className="eyebrow text-sand">
-            Purificación de Grifo Geyser Euro · VIDECOL Colombia
+            Purificación de Grifo Geyser Euro · Bono VIDECOL5: $303.999 COP (Antes $319.999)
           </p>
           <h1 id="hero-title" className="display-xl mt-2.5 max-w-[14ch] text-bone sm:mt-4">
             <span className="block overflow-hidden pb-1">

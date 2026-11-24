@@ -103,6 +103,17 @@ export function ProductCard({
 
   const handleQuickAdd = async () => {
     if (!activeVariant || !isAvailable || adding || buyingNow) return;
+    if (
+      activeVariant.id === "var-fil-001-ind" ||
+      activeVariant.id === "var-car-001-uni"
+    ) {
+      try {
+        window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+        window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
+      } catch {
+        // Ignore storage error
+      }
+    }
     setAdding(true);
     const ok = await addItem(activeVariant.id, 1);
     setAdding(false);
@@ -114,6 +125,17 @@ export function ProductCard({
 
   const handleBuyNow = async () => {
     if (!activeVariant || !isAvailable || adding || buyingNow) return;
+    if (
+      activeVariant.id === "var-fil-001-ind" ||
+      activeVariant.id === "var-car-001-uni"
+    ) {
+      try {
+        window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+        window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
+      } catch {
+        // Ignore storage error
+      }
+    }
     setBuyingNow(true);
     const ok = await addItem(activeVariant.id, 1);
     setBuyingNow(false);
@@ -121,6 +143,13 @@ export function ProductCard({
       router.push("/checkout");
     }
   };
+
+  const isEligibleForVidecol5Card =
+    activeVariant?.id === "var-fil-001-ind" || activeVariant?.id === "var-car-001-uni";
+  const videcol5CardDiscount = isEligibleForVidecol5Card
+    ? Math.round(currentPriceNum * 0.05)
+    : 0;
+  const videcol5CardFinalPrice = currentPriceNum - videcol5CardDiscount;
 
   return (
     <article
@@ -437,8 +466,19 @@ export function ProductCard({
             </div>
           </div>
 
+          {isEligibleForVidecol5Card && videcol5CardDiscount > 0 && (
+            <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-700/25 bg-emerald-50/80 px-2.5 py-1.5 text-[11px]">
+              <span className="font-bold text-[#047857]">
+                🎁 Con bono VIDECOL5: ${videcol5CardFinalPrice.toLocaleString("es-CO")} COP
+              </span>
+              <span className="rounded bg-[#047857] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                -${videcol5CardDiscount.toLocaleString("es-CO")}
+              </span>
+            </div>
+          )}
+
           <p className="mt-1.5 line-clamp-2 min-h-[2.1rem] text-[11px] leading-snug text-mute">
-            Envío gratis pagando en línea. Contraentrega con costo de envío informado antes de confirmar.
+            Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir.
           </p>
 
           {/* Botones Unificados en Verde VIDECOL (h-11 = 44px altura exacta) */}

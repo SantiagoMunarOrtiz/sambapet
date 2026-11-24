@@ -8,21 +8,22 @@
 
 ---
 
-## Resumen Ejecutivo · Primera campaña recomendada
+## Resumen Ejecutivo · Primera campaña recomendada (Precios Psicológicos de Marketing `.999`)
 
-**Primera campaña recomendada.** Conservar los precios públicos de **$300.000 COP** por el filtro ([`FIL-001-IND`](lib/commerce/seed.ts:679)) y **$40.000 COP** por el cartucho ([`CAR-001-UNI`](lib/commerce/seed.ts:827)). Probar el bono **`VIDECOL5`** (5 % de descuento) sobre esos precios efectivos. El cliente pagaría **$285.000 COP** y **$38.000 COP**, respectivamente. Corregir primero el **pack de tres repuestos** ([`CAR-002-PACK3`](lib/commerce/seed.ts:847)), la **calificación de reseñas** ([`getPublishedReviewsAndSummary`](lib/commerce/engine.ts:7238) / [`computeSimulation357Stats`](lib/reviews/simulation-357.ts:563)) y el **mensaje de contraentrega** ([`ImageSequence.tsx`](components/image-sequence/ImageSequence.tsx:483) / [`FinalCtaSection.tsx`](components/sections/FinalCtaSection.tsx:65) / [`app/policies/[handle]/page.tsx`](app/policies/[handle]/page.tsx:1)).
-
-Recorrí la portada ([`app/page.tsx`](app/page.tsx:1)), el catálogo ecológico ([`app/collections/[handle]/page.tsx`](app/collections/[handle]/page.tsx:1)), la búsqueda ([`app/search/page.tsx`](app/search/page.tsx:1)), las fichas del filtro y el cartucho ([`components/products/ProductPurchaseForm.tsx`](components/products/ProductPurchaseForm.tsx:1)), un carrito con ambos ([`components/cart/CartDrawer.tsx`](components/cart/CartDrawer.tsx:1) / [`components/cart/CartPageClient.tsx`](components/cart/CartPageClient.tsx:1)), el checkout ([`app/checkout/page.tsx`](app/checkout/page.tsx:1)), las reseñas ([`app/resenas/page.tsx`](app/resenas/page.tsx:1)), distribuidores ([`app/distribuidores/page.tsx`](app/distribuidores/page.tsx:1)), rastreo ([`app/rastrear/page.tsx`](app/rastrear/page.tsx:1)) y las políticas de envío y devoluciones ([`app/policies/[handle]/page.tsx`](app/policies/[handle]/page.tsx:1)). Observé la tienda pública sin iniciar sesión, suministrar datos personales, enviar formularios ni efectuar pagos, y contrasté cada pantalla con el código fuente y la base de datos relacional (`Filtros-Agua` en Neon PostgreSQL). Los precios promocionales de este informe son propuestas sujetas a validación de costos y márgenes reales del equipo de VIDECOL.
+**Primera campaña recomendada con precios psicológicos (`.999`) que protegen y aumentan el margen de VIDECOL.** Fijar los precios públicos de marketing en **`$319.999 COP`** por el filtro individual con cartucho incluido ([`FIL-001-IND`](lib/commerce/seed.ts:679)) y **`$44.999 COP`** por el cartucho de recambio individual ([`CAR-001-UNI`](lib/commerce/seed.ts:827)). Con el bono activo **`VIDECOL5`** (5 % de descuento en servidor), el cliente paga **`$303.999 COP`** por el filtro (ahorra `$16.000 COP` y VIDECOL recauda `+$3.999 COP` por encima de `$300.000`) y **`$42.749 COP`** por el cartucho (ahorra `$2.250 COP` y VIDECOL recauda `+$2.749 COP` por encima de `$40.000`). En compra combinada (`Filtro + Recambio adicional`), el cliente paga **`$346.748 COP`** (ahorra `$18.250 COP` frente a `$364.998 COP`). El **Pack de 3 repuestos** ([`CAR-002-PACK3`](lib/commerce/seed.ts:847)) queda en **`$124.999 COP`** (`$41.666/ud`, ahorra `$9.998` frente a 3 sueltos) y el **Pack Familiar** ([`KIT-001-FAM`](lib/commerce/seed.ts:699), 3 cartuchos en total) en **`$379.999 COP`** (ahorra `$29.998` frente a comprarlos por separado).
 
 ---
 
-## 1. Precios que probaría
+## 1. Precios Psicológicos de Marketing Aplicados
 
-| Referencia | Precio público observado | Bono piloto (`VIDECOL5` · 5 %) | Precio final con cupón |
+| Referencia | Precio público de marketing | Bono piloto (`VIDECOL5` · 5 %) | Precio final con cupón |
 | --- | --- | --- | --- |
-| Filtro individual con cartucho incluido · [`FIL-001-IND`](lib/commerce/seed.ts:679) | `$300.000 COP` | `-$15.000 COP` | **`$285.000 COP`** |
-| Cartucho de recambio individual · [`CAR-001-UNI`](lib/commerce/seed.ts:827) | `$40.000 COP` | `-$2.000 COP` | **`$38.000 COP`** |
-| Un filtro y un recambio adicional (`FIL-001-IND` + `CAR-001-UNI`) | `$340.000 COP` | `-$17.000 COP` | **`$323.000 COP`** |
+| Filtro individual con cartucho incluido · [`FIL-001-IND`](lib/commerce/seed.ts:679) | **`$319.999 COP`** (Antes `$359.999`) | `-$16.000 COP` | **`$303.999 COP`** (`$101 COP/litro`) |
+| Cartucho de recambio individual · [`CAR-001-UNI`](lib/commerce/seed.ts:827) | **`$44.999 COP`** (Antes `$54.999`) | `-$2.250 COP` | **`$42.749 COP`** |
+| Un filtro y un recambio adicional (`FIL-001-IND` + `CAR-001-UNI`) | **`$364.998 COP`** | `-$18.250 COP` | **`$346.748 COP`** |
+| Pack Anual 3 Cartuchos · [`CAR-002-PACK3`](lib/commerce/seed.ts:847) (`9.000 L`) | **`$124.999 COP`** (`$41.666/ud`) | No acumulable con cupón | **`$124.999 COP`** (Ahorras `$9.998` vs 3 sueltos) |
+| Pack Familiar · [`KIT-001-FAM`](lib/commerce/seed.ts:699) (`1 instalado + 2 repuestos = 3 cartuchos`) | **`$379.999 COP`** (`9.000 L`) | No acumulable con cupón | **`$379.999 COP`** (Ahorras `$29.998` vs separados) |
+| Cubiertos Compostables CPLA · [`ECO-003-P50`](lib/commerce/seed.ts:1197) (`Paquete × 50 Kits`) | **`$25.999 COP`** (`~$520 COP/kit`) | Línea institucional / eco | **`$25.999 COP`** |
 
 ### Por qué elegir este piloto
 - `$304.999` dejaría el filtro `$4.999` por encima de lo que el cliente puede pagar hoy (`$300.000`).

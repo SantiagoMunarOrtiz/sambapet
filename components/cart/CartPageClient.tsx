@@ -9,7 +9,7 @@ import { MinusIcon, PlusIcon } from "@/components/ui/Icons";
 import { formatMoney } from "@/lib/utils";
 
 export function CartPageClient() {
-  const { cart, updateItem, removeItem, isPending, error } = useCart();
+  const { cart, addItem, updateItem, removeItem, isPending, error } = useCart();
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [activeCouponCode, setActiveCouponCode] = useState<string>("");
 
@@ -41,6 +41,10 @@ export function CartPageClient() {
       : 0;
   const subtotalNumCop = Number(cart.cost.subtotalAmount.amount) || 0;
   const netMerchandiseCop = Math.max(0, subtotalNumCop - videcol5DiscountCop);
+  const hasFilterInCart = cart.lines.some((l) => l.merchandise.id === "var-fil-001-ind");
+  const hasSpareCartridgeInCart = cart.lines.some(
+    (l) => l.merchandise.id === "var-car-001-uni" || l.merchandise.id === "var-car-001-anu",
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -161,6 +165,40 @@ export function CartPageClient() {
             {error}
           </p>
         )}
+        {/* In-Cart Smart Upsell en /cart */}
+        {hasFilterInCart && !hasSpareCartridgeInCart && (
+          <div className="mt-4 rounded-xl border border-emerald-700/25 bg-bone p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-ink">
+                  💡 ¿Quieres un cartucho de repuesto adicional (+3.000 L)?
+                </p>
+                <p className="mt-0.5 text-[11px] text-mute">
+                  Llévalo hoy por <strong className="text-[#047857]">$42.749 COP con VIDECOL5</strong> (precio sin cupón $44.999 COP).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                    window.dispatchEvent(
+                      new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                    );
+                    setActiveCouponCode("VIDECOL5");
+                  } catch {
+                    // Ignore storage error
+                  }
+                  void addItem("var-car-001-uni", 1);
+                }}
+                className="rounded-lg border border-[#047857] bg-white px-3 py-1.5 text-xs font-bold text-[#047857] hover:bg-emerald-50"
+              >
+                + Agregar repuesto ($42.749)
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Bloque Aplicar Bono VIDECOL5 en /cart */}
         <div className="mt-5 rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3.5 text-xs">
           {videcol5DiscountCop > 0 ? (

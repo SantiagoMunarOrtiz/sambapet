@@ -62,11 +62,11 @@ export function FinalCtaSection() {
               </div>
 
               <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-3.5 text-bone sm:mt-5">
-                Filtro de agua para tu grifo, con cartucho reemplazable.
+                Filtro de agua para tu grifo: hoy $303.999 COP con bono VIDECOL5.
               </h2>
 
               <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
-                Envío gratis pagando en línea (Wompi, Mercado Pago o Nequi / Llave / DaviPlata / Bancolombia). En contraentrega pagas el envío hoy y los productos al recibir en casa.
+                Precio sin cupón $319.999 COP (ahorras $16.000 COP). Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir en casa.
               </p>
 
               <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">

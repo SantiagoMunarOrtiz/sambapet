@@ -353,18 +353,19 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       if (!Array.isArray(existingProd.images) || existingProd.images.length === 0) {
         existingProd.images = seedProd.images;
       }
-      // Reconcile variant titles and pack pricing fixes from the Marketing Audit
+      // Reconcile variant titles, psychological marketing prices (.999) and pack pricing fixes
+      // Only migrate legacy un-migrated rows (leaving subsequent admin or test price edits untouched)
       for (const seedVar of seedProd.variants) {
         const existingVar = existingProd.variants.find(
           (v) => v.id === seedVar.id || v.sku === seedVar.sku,
         );
         if (!existingVar) continue;
         if (
-          existingVar.sku === "CAR-002-PACK3" &&
-          existingVar.sellingPrice === 130000
+          existingVar.sku === "FIL-001-IND" &&
+          existingVar.title === "Kit Individual (Filtro + Cartucho Aragon)"
         ) {
-          existingVar.sellingPrice = 109900;
-          existingVar.compareAtPrice = 120000;
+          existingVar.sellingPrice = 319999;
+          existingVar.compareAtPrice = 359999;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
         }
@@ -372,20 +373,37 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
           existingVar.sku === "KIT-001-FAM" &&
           existingVar.title === "Pack Familiar (Filtro + 2 Cartuchos)"
         ) {
+          existingVar.sellingPrice = 379999;
+          existingVar.compareAtPrice = 429999;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
         }
-        if (existingVar.sku === "FIL-001-IND" && existingVar.title === "Kit Individual (Filtro + Cartucho Aragon)") {
+        if (
+          existingVar.sku === "CAR-001-UNI" &&
+          existingVar.sellingPrice === 40000 &&
+          existingVar.compareAtPrice === 52000
+        ) {
+          existingVar.sellingPrice = 44999;
+          existingVar.compareAtPrice = 54999;
+          existingVar.title = seedVar.title;
+          existingVar.selectedOptions = seedVar.selectedOptions;
+        }
+        if (
+          existingVar.sku === "CAR-002-PACK3" &&
+          (existingVar.sellingPrice === 130000 || existingVar.sellingPrice === 109900)
+        ) {
+          existingVar.sellingPrice = 124999;
+          existingVar.compareAtPrice = 134997;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
         }
         if (
           existingVar.sku === "ECO-003-P50" &&
-          existingVar.sellingPrice === 500
+          (existingVar.sellingPrice === 500 || existingVar.sellingPrice === 25000)
         ) {
-          existingVar.sellingPrice = 25000;
+          existingVar.sellingPrice = 25999;
           existingVar.purchaseCost = 10000;
-          existingVar.compareAtPrice = 29500;
+          existingVar.compareAtPrice = 29999;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
           existingVar.stockUnitLabel = seedVar.stockUnitLabel;
