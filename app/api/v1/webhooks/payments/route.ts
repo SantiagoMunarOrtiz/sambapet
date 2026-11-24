@@ -65,6 +65,58 @@ function verifyMercadoPagoSignature(input: {
 }
 
 /**
+ * GET / HEAD health & browser verification handler for `/api/v1/webhooks/payments`.
+ * Prevents HTTP 405 when verifying the webhook URL in a browser or when payment gateways
+ * perform a GET reachability check upon saving the event URL.
+ */
+export async function GET(req: NextRequest) {
+  const topic =
+    req.nextUrl.searchParams.get("type") ??
+    req.nextUrl.searchParams.get("topic");
+  const dataId =
+    req.nextUrl.searchParams.get("data.id") ??
+    req.nextUrl.searchParams.get("id");
+
+  if (topic === "payment" && dataId) {
+    const sigCheck = verifyMercadoPagoSignature({
+      dataId,
+      xSignature: req.headers.get("x-signature"),
+      xRequestId: req.headers.get("x-request-id"),
+      webhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET,
+    });
+    if (!sigCheck.valid) {
+      return NextResponse.json({ ok: false, error: sigCheck.reason }, { status: 401 });
+    }
+    const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+      mpPaymentId: dataId,
+    });
+    return NextResponse.json({
+      ok: syncRes.ok,
+      provider: "MERCADO_PAGO",
+      mpPaymentId: dataId,
+    });
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      status: "active",
+      service: "VIDECOL Payment Webhooks Receiver (Wompi & Mercado Pago)",
+      endpoint: "https://www.videcol.com/api/v1/webhooks/payments",
+      supportedMethods: ["POST", "GET"],
+      signatureVerification: "SHA-256 (x-event-checksum / signature.properties) & HMAC-SHA256 (x-signature)",
+      checkedAt: new Date().toISOString(),
+    },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    },
+  );
+}
+
+/**
  * Hardened Wompi & Mercado Pago Webhook Endpoint (/api/v1/webhooks/payments)
  * - Enforces cryptographic signature verification (official Wompi SHA-256 event checksum
  *   using signature.properties + timestamp + WOMPI_EVENTS_SECRET, or signed HMAC/Integrity).
