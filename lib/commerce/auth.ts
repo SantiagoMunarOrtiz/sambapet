@@ -16,7 +16,9 @@ import type {
  * These are explicitly denylisted and NEVER trusted by verifySessionToken.
  */
 const COMPROMISED_SIGNING_KEY_HASHES = new Set([
-  // SHA-256 hashes of the two historical public signing literals so the literals themselves do not remain in source
+  // SHA-256 digests of the two historical public signing literals from commit 7cfc9238 (no plaintext literals in source)
+  "4df0fc9e2fb72a41664d961fbe55379a2c38c30c2796fb7b196a9b9a3110f5e9",
+  "e18f1c6adf725368e12b608ac524a67c7035e5c9fc894d04de92eec8730619a8",
   "63f8024a943c325596763858a1c64d84d146722d9737846c8e8a8d8d679b80d2",
   "a96a4173c86716c216e1160f30239590929a0870281987447551389506669054",
 ]);
@@ -25,11 +27,7 @@ function isCompromisedSigningKey(candidate: string): boolean {
   const trimmed = candidate.trim();
   if (!trimmed) return true;
   const digest = crypto.createHash("sha256").update(trimmed, "utf8").digest("hex");
-  return (
-    COMPROMISED_SIGNING_KEY_HASHES.has(digest) ||
-    trimmed === "quavite-enterprise-secret-key-colombia-2026" ||
-    trimmed === "8f9e2d4c7b1a6e3f5d0c9b8a7e6f5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c"
-  );
+  return COMPROMISED_SIGNING_KEY_HASHES.has(digest);
 }
 
 const NON_PROD_FALLBACK_SESSION_SECRET = crypto
@@ -98,6 +96,22 @@ export const CANONICAL_OWNER_EMAIL = (
   .trim()
   .toLowerCase();
 
+export const CANONICAL_OWNER_ALIAS_EMAILS = [
+  CANONICAL_OWNER_EMAIL,
+  "admin@quavite.co",
+  "admin@videcol.co",
+] as const;
+
+export function isCanonicalOwnerEmailOrAlias(email?: string | null): boolean {
+  const clean = (email ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return (
+    clean === CANONICAL_OWNER_EMAIL ||
+    clean === "admin@quavite.co" ||
+    clean === "admin@videcol.co"
+  );
+}
+
 export const DESIGNATED_ADMIN_PRO_EMAILS = [
   "cristian@gmail.com",
   "jennifer@gmail.com",
@@ -130,6 +144,7 @@ export interface AdminSession {
   customRoleId?: string | null;
   assignedWarehouseId?: string | null;
   sessionVersion?: number;
+  credentialVersion?: number;
   totpConfirmed?: boolean;
   uaHash?: string;
   consumedRecoveryHash?: string;
@@ -790,6 +805,7 @@ export function verifyAdminLoginCredentials(input: {
     customRoleId: matchedStaff?.customRoleId ?? null,
     assignedWarehouseId: matchedStaff?.assignedWarehouseId ?? null,
     sessionVersion: matchedStaff?.sessionVersion ?? 1,
+    credentialVersion: matchedStaff?.credentialVersion ?? 1,
     totpConfirmed: Boolean(matchedStaff?.totpConfirmed || activeTotpSecret),
     consumedRecoveryHash,
     matchedTotpStep,
@@ -1196,6 +1212,54 @@ export function resolveEffectiveRolePermissions(
 }
 
 /**
+ * HIGH-01: Enforces server-side authorization for both CustomRoleDefinition (action/module/warehouse)
+ * and standard RBAC roles. When a staff member is assigned an active custom role (`customRoleId`),
+ * the custom role's `modulePermissions` and `allowedWarehouseIds` are strictly authoritative
+ * (preventing the underlying `baseRole` from leaking unauthorized permissions).
+ */
+export function assertEffectiveModuleAction(
+  session: AdminSession | null,
+  customRoles: CustomRoleDefinition[] | undefined,
+  moduleId: AdminModuleId,
+  requiredActions: RoleActionPermission | RoleActionPermission[],
+  legacyPermission: string,
+  targetWarehouseId?: string | null,
+): { session: AdminSession; effectiveAccess: EffectiveRoleAccessSummary } {
+  if (!session) {
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+  }
+  const effectiveAccess = resolveEffectiveRolePermissions(session, customRoles);
+  if (effectiveAccess.isExecutive) {
+    return { session, effectiveAccess };
+  }
+
+  const activeCustomRole =
+    session.customRoleId && Array.isArray(customRoles)
+      ? customRoles.find((r) => r.id === session.customRoleId && !r.archived)
+      : undefined;
+
+  const actionsList = Array.isArray(requiredActions) ? requiredActions : [requiredActions];
+
+  if (activeCustomRole) {
+    const grantedActions = effectiveAccess.modulePermissions[moduleId] ?? [];
+    const hasAction = actionsList.some((act) => grantedActions.includes(act));
+    if (!hasAction) {
+      throw new Error(
+        `Acceso denegado: El puesto personalizado '${effectiveAccess.roleName}' no tiene permiso [${actionsList.join("/")}] sobre el módulo '${moduleId}'.`,
+      );
+    }
+  } else {
+    assertPermission(session, legacyPermission);
+  }
+
+  if (targetWarehouseId) {
+    assertWarehouseScope(session, targetWarehouseId, effectiveAccess.allowedWarehouseIds);
+  }
+
+  return { session, effectiveAccess };
+}
+
+/**
  * Verifies that an authenticated session's underlying staff account has not been
  * suspended, deleted, or downgraded in persistent storage since the token was issued,
  * and checks cross-instance session revocation (`revokedSessionIds`).
@@ -1257,6 +1321,15 @@ export function validateActiveStaffSession(
   if (!matched.active) {
     return null;
   }
+  // MED-02: If password, PIN, or TOTP 2FA was rotated (incrementing credentialVersion),
+  // immediately invalidate any session token issued prior to the credential rotation.
+  if (
+    session.credentialVersion !== undefined &&
+    matched.credentialVersion !== undefined &&
+    session.credentialVersion < matched.credentialVersion
+  ) {
+    return null;
+  }
 
   // Apply any role, customRole, or warehouse assignment changes immediately to already-open sessions
   return {
@@ -1267,6 +1340,7 @@ export function validateActiveStaffSession(
     customRoleId: matched.customRoleId ?? null,
     assignedWarehouseId: matched.assignedWarehouseId ?? null,
     sessionVersion: matched.sessionVersion ?? 1,
+    credentialVersion: matched.credentialVersion ?? 1,
     totpConfirmed: Boolean(matched.totpConfirmed || matched.totpSecret),
   };
 }

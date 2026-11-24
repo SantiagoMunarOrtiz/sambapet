@@ -15,6 +15,7 @@ import {
   hashPasswordScrypt,
   hasPermission,
   isAdminProRole,
+  isCanonicalOwnerEmailOrAlias,
   isExecutiveAdminRole,
   isOwnerRole,
   resolveEffectiveRolePermissions,
@@ -1987,6 +1988,10 @@ export async function createCheckoutOrder(input: {
     if (effectiveCodMode === "COD_SHIPPING_PREPAID") {
       orderTags.push("Anticipo Envío Online + Productos al Recibir");
     }
+    const isPreviewDeployment = process.env.VERCEL_ENV === "preview";
+    if (isPreviewDeployment) {
+      orderTags.push("PREVIEW_TEST_ORDER");
+    }
 
     // Evaluate actual customer delivery history from historical orders in db.orders
     const docClean = `${input.customer.documentType} ${input.customer.documentNumber.trim()}`.toLowerCase();
@@ -2091,7 +2096,9 @@ export async function createCheckoutOrder(input: {
       total,
       amountDueNowCop,
       paidAmountCop: 0,
+      refundedAmountCop: 0,
       remainingBalanceOnDeliveryCop,
+      isTestOrder: isPreviewDeployment,
       codControl,
       paymentProvider: input.paymentProvider,
       paymentMethodLabel: input.paymentMethodLabel,
@@ -2277,6 +2284,50 @@ function confirmOrderPaymentInternal(
 
   // If already paid, idempotently return without double-deducting
   if (order.paymentStatus === "paid" || order.paymentLifecycleStatus === "APPROVED") {
+    db.processedIdempotencyKeys.push(input.idempotencyKey);
+    return { order, duplicateIgnored: true };
+  }
+
+  // CRIT-01: Prevent cross-order transaction ID binding (an externalProviderRef already bound
+  // to another orderId in db.orders or db.payments must never be reused to approve a different order)
+  const cleanExtRef = input.externalProviderRef?.trim();
+  if (cleanExtRef) {
+    const conflictingOrder = db.orders.find(
+      (o) =>
+        o.id !== order.id &&
+        ((o.externalProviderRef && o.externalProviderRef.trim() === cleanExtRef) ||
+          (o.codControl?.shippingPrepaidTransactionRef &&
+            o.codControl.shippingPrepaidTransactionRef.trim() === cleanExtRef)),
+    );
+    const conflictingPayment = (db.payments ?? []).find(
+      (p) =>
+        p.orderId !== order.id &&
+        p.status === "APPROVED" &&
+        p.externalTransactionId &&
+        p.externalTransactionId.trim() === cleanExtRef,
+    );
+    if (conflictingOrder || conflictingPayment) {
+      throw new Error(
+        `Conflicto de integridad de pagos (CRIT-01): El identificador de transacción externa '${cleanExtRef}' ya está vinculado a otro pedido y no puede reutilizarse para aprobar '${order.orderNumber}'.`,
+      );
+    }
+  }
+
+  // CRIT-02: If this is a COD_SHIPPING_PREPAID order whose freight advance ($15,000 COP) is ALREADY
+  // confirmed (`partially_paid`), and a duplicate/retry notification for that same freight advance
+  // arrives (even with a new idempotencyKey from API sync), idempotently ignore it while preserving
+  // paidAmountCop, remainingBalanceOnDeliveryCop, and refundedAmountCop!
+  const freightAdvanceCents = Math.round(
+    (order.amountDueNowCop ?? order.shippingCost) * 100,
+  );
+  if (
+    order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+    (order.paymentStatus === "partially_paid" ||
+      order.paymentLifecycleStatus === "PARTIALLY_PAID") &&
+    (input.amountInCents === undefined ||
+      input.amountInCents === null ||
+      Math.round(input.amountInCents) === freightAdvanceCents)
+  ) {
     db.processedIdempotencyKeys.push(input.idempotencyKey);
     return { order, duplicateIgnored: true };
   }
@@ -2790,6 +2841,32 @@ export async function processAuthoritativePaymentTransition(input: {
       };
     }
 
+    // CRIT-02: Never allow a late or out-of-order DECLINED / EXPIRED notification from an earlier
+    // attempt to cancel or downgrade an order that already has an approved payment (`paid` or `partially_paid`)!
+    if (
+      targetOrder.paymentStatus === "paid" ||
+      targetOrder.paymentLifecycleStatus === "APPROVED" ||
+      targetOrder.paymentStatus === "partially_paid" ||
+      targetOrder.paymentLifecycleStatus === "PARTIALLY_PAID" ||
+      targetOrder.paymentStatus === "partially_refunded" ||
+      targetOrder.paymentStatus === "refunded"
+    ) {
+      await commerceDb.withTransaction((db) => {
+        if (!db.processedIdempotencyKeys.includes(input.idempotencyKey)) {
+          db.processedIdempotencyKeys.push(input.idempotencyKey);
+        }
+      });
+      return {
+        order: targetOrder,
+        duplicateIgnored: true,
+        paymentLifecycleStatus:
+          targetOrder.paymentLifecycleStatus ??
+          (targetOrder.paymentStatus === "partially_paid"
+            ? "PARTIALLY_PAID"
+            : "APPROVED"),
+      };
+    }
+
     await commerceDb.withTransaction((db) => {
       db.processedIdempotencyKeys.push(input.idempotencyKey);
       const tx = db.payments.find((p) => p.orderId === targetOrder.id);
@@ -2821,13 +2898,14 @@ export async function processAuthoritativePaymentTransition(input: {
     };
   }
 
-  // PENDING state: record heartbeat/attempt without deducting or releasing stock
+  // PENDING state: record heartbeat/attempt without deducting or releasing stock.
+  // CRIT-02: If the order is already paid or partially_paid, preserve its current lifecycle status.
   const updatedOrder = await commerceDb.withTransaction((db) => {
     const ord = db.orders.find((o) => o.id === targetOrder.id)!;
     const tx = db.payments.find((p) => p.orderId === ord.id);
     const nowIso = new Date().toISOString();
     if (tx) {
-      if (input.externalTransactionId) {
+      if (input.externalTransactionId && !tx.externalTransactionId) {
         tx.externalTransactionId = input.externalTransactionId;
       }
       if (input.isReconciliation) {
@@ -2839,10 +2917,19 @@ export async function processAuthoritativePaymentTransition(input: {
     return ord;
   });
 
+  const preservedLifecycle: PaymentLifecycleStatus =
+    updatedOrder.paymentStatus === "paid" ||
+    updatedOrder.paymentLifecycleStatus === "APPROVED"
+      ? "APPROVED"
+      : updatedOrder.paymentStatus === "partially_paid" ||
+          updatedOrder.paymentLifecycleStatus === "PARTIALLY_PAID"
+        ? "PARTIALLY_PAID"
+        : "PENDING";
+
   return {
     order: updatedOrder,
-    duplicateIgnored: false,
-    paymentLifecycleStatus: "PENDING" as PaymentLifecycleStatus,
+    duplicateIgnored: preservedLifecycle !== "PENDING",
+    paymentLifecycleStatus: preservedLifecycle,
   };
 }
 
@@ -2928,15 +3015,34 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
     return { ok: false as const, error: mpRes.error };
   }
 
-  const targetOrder = commerceDb.read((db) =>
-    db.orders.find(
-      (o) =>
-        (mpRes.externalReference && o.id === mpRes.externalReference) ||
-        (input.orderNumber && o.orderNumber === input.orderNumber),
-    ),
-  );
+  // CRIT-01: Strictly bind Mercado Pago payment to its authoritative external_reference (`order.id` or `order.orderNumber`).
+  // Never allow `|| (input.orderNumber && o.orderNumber === input.orderNumber)` to match a different unpaid order!
+  const extRef = mpRes.externalReference?.trim();
+  const reqOrderNum = input.orderNumber?.trim().toUpperCase();
+
+  const targetOrder = commerceDb.read((db) => {
+    if (extRef) {
+      return db.orders.find(
+        (o) =>
+          o.id === extRef ||
+          o.orderNumber.toUpperCase() === extRef.toUpperCase(),
+      );
+    }
+    if (reqOrderNum) {
+      return db.orders.find((o) => o.orderNumber.toUpperCase() === reqOrderNum);
+    }
+    return undefined;
+  });
+
   if (!targetOrder) {
     return { ok: false as const, error: "Pedido asociado a Mercado Pago no encontrado." };
+  }
+
+  if (reqOrderNum && targetOrder.orderNumber.toUpperCase() !== reqOrderNum) {
+    return {
+      ok: false as const,
+      error: `Conflicto de integridad de pagos (CRIT-01): El pago de Mercado Pago '${input.mpPaymentId}' pertenece al pedido '${targetOrder.orderNumber}' y no puede aplicarse a '${input.orderNumber}'.`,
+    };
   }
 
   const result = await processAuthoritativePaymentTransition({
@@ -3841,9 +3947,43 @@ export function lookupPublicOrderTracking(input: {
 }
 
 /**
- * 9. RETURNS (RMA), INSPECTION & SAFE RESTOCKING
- * Never automatically returns damaged or used water filter cartridges to available stock.
+ * 9. RETURNS (RMA), INSPECTION, GATEWAY REFUND CAP & SAFE RESTOCKING
+ * - Never automatically returns damaged or used water filter cartridges to available stock.
+ * - CRIT-03: Computes the authoritative maximum refundable amount via payment gateway:
+ *     maxGatewayRefundableCop = max(0, order.paidAmountCop - priorCompletedRefundsCop)
+ *   For a COD_SHIPPING_PREPAID order ($300,000 merchandise + $15,000 prepaid freight) while
+ *   merchandise is still pending collection on delivery (`paidAmountCop = 15000`), the maximum
+ *   refundable by the gateway is strictly the $15,000 advance actually received minus any
+ *   previous completed refunds, while the carrier guide continues to collect $300,000.
  */
+export function getMaxGatewayRefundableAmountCop(
+  db: CommerceDatabaseState,
+  order: Order,
+  excludeReturnId?: string,
+): number {
+  const actuallyPaidOnlineCop = Math.max(
+    0,
+    Math.round(
+      order.paidAmountCop !== undefined
+        ? order.paidAmountCop
+        : order.paymentStatus === "paid" || order.paymentLifecycleStatus === "APPROVED"
+          ? order.total
+          : 0,
+    ),
+  );
+  const priorCompletedRefundsCop = (db.returns ?? [])
+    .filter(
+      (r) =>
+        r.orderId === order.id &&
+        r.id !== excludeReturnId &&
+        r.status === "completed" &&
+        (r.refundAmountCop ?? 0) > 0,
+    )
+    .reduce((sum, r) => sum + Math.round(r.refundAmountCop || 0), 0);
+
+  return Math.max(0, actuallyPaidOnlineCop - priorCompletedRefundsCop);
+}
+
 export async function createReturnRequest(input: {
   orderId: string;
   orderItemId: string;
@@ -3851,6 +3991,7 @@ export async function createReturnRequest(input: {
   reason: string;
   customerComments?: string;
   resolutionType: "REFUND" | "PARTIAL_REFUND" | "EXCHANGE";
+  requestedRefundAmountCop?: number;
 }) {
   return commerceDb.withTransaction((db, outbox) => {
     const order = db.orders.find((o) => o.id === input.orderId);
@@ -3863,6 +4004,22 @@ export async function createReturnRequest(input: {
       throw new Error("Cantidad solicitada para devolución inválida.");
     }
 
+    const maxGatewayRefundableCop = getMaxGatewayRefundableAmountCop(db, order);
+    const defaultLineValueCop = item.unitPriceSnapshot * input.quantityRequested;
+    const initialRefundCop =
+      input.resolutionType === "EXCHANGE"
+        ? 0
+        : input.requestedRefundAmountCop !== undefined
+          ? Math.round(input.requestedRefundAmountCop)
+          : Math.min(defaultLineValueCop, maxGatewayRefundableCop);
+
+    if (initialRefundCop < 0 || initialRefundCop > maxGatewayRefundableCop) {
+      throw new Error(
+        `Límite de reembolso por pasarela excedido (CRIT-03): El máximo reembolsable por pasarela para ${order.orderNumber} es $${maxGatewayRefundableCop.toLocaleString("es-CO")} COP (anticipo/pago efectivamente recibido menos devoluciones previas), pero se solicitó $${initialRefundCop.toLocaleString("es-CO")} COP.`,
+      );
+    }
+
+    const targetWh = order.allocations[0]?.warehouseId ?? "wh-bog-01";
     const rmaRef = nextSequenceRef(db, "RMA");
     const rma: ReturnRequest = {
       id: `rma-${crypto.randomUUID().slice(0, 8)}`,
@@ -3880,7 +4037,7 @@ export async function createReturnRequest(input: {
       resolutionType: input.resolutionType,
       returnCarrier: null,
       returnTrackingNumber: null,
-      refundAmountCop: item.unitPriceSnapshot * input.quantityRequested,
+      refundAmountCop: initialRefundCop,
       items: [
         {
           id: `rmai-${crypto.randomUUID().slice(0, 6)}`,
@@ -3893,7 +4050,7 @@ export async function createReturnRequest(input: {
           unitPrice: item.unitPriceSnapshot,
           condition: "PENDING_INSPECTION",
           restockDecision: "PENDING",
-          targetWarehouseId: "wh-bog-01",
+          targetWarehouseId: targetWh,
         },
       ],
       createdAt: new Date().toISOString(),
@@ -3909,7 +4066,7 @@ export async function createReturnRequest(input: {
       action: "RETURN_REQUESTED",
       entityType: "ReturnRequest",
       entityId: rma.id,
-      summary: `Solicitud de devolución ${rmaRef} creada para el pedido ${order.orderNumber}.`,
+      summary: `Solicitud de devolución ${rmaRef} creada para el pedido ${order.orderNumber} (Reembolso pasarela solicitado: $${initialRefundCop.toLocaleString("es-CO")} COP / Máx reembolsable: $${maxGatewayRefundableCop.toLocaleString("es-CO")} COP).`,
     });
 
     return rma;
@@ -4012,16 +4169,32 @@ export async function processReturnInspection(input: {
       }
     }
 
+    const order = db.orders.find((o) => o.id === rma.orderId);
+    const effectiveRefundCop =
+      input.refundAmountCop !== undefined
+        ? Math.round(input.refundAmountCop)
+        : Math.round(rma.refundAmountCop || 0);
+
+    if (effectiveRefundCop < 0) {
+      throw new Error("El monto de reembolso no puede ser negativo.");
+    }
+
+    if (order && effectiveRefundCop > 0) {
+      const maxGatewayRefundableCop = getMaxGatewayRefundableAmountCop(db, order, rma.id);
+      if (effectiveRefundCop > maxGatewayRefundableCop) {
+        throw new Error(
+          `Límite de reembolso por pasarela excedido (CRIT-03): El máximo reembolsable por pasarela para ${order.orderNumber} es $${maxGatewayRefundableCop.toLocaleString("es-CO")} COP (anticipo/pago efectivamente recibido: $${(order.paidAmountCop ?? 0).toLocaleString("es-CO")} COP menos devoluciones previas), pero se intentó aprobar un reembolso de $${effectiveRefundCop.toLocaleString("es-CO")} COP.`,
+        );
+      }
+    }
+
     rmaItem.condition = input.condition;
     rmaItem.restockDecision = input.restockDecision;
     rma.inspectionNotes = input.inspectionNotes ?? "Inspección técnica completada.";
-    if (input.refundAmountCop !== undefined) {
-      rma.refundAmountCop = input.refundAmountCop;
-    }
+    rma.refundAmountCop = effectiveRefundCop;
     rma.status = "completed";
     rma.updatedAt = new Date().toISOString();
 
-    const order = db.orders.find((o) => o.id === rma.orderId);
     if (order) {
       const ordItem = order.items.find((i) => i.id === rmaItem.orderItemId);
       if (ordItem) {
@@ -4029,11 +4202,27 @@ export async function processReturnInspection(input: {
         ordItem.refundedAmountCop = (ordItem.refundedAmountCop ?? 0) + rma.refundAmountCop;
       }
       if (rma.refundAmountCop > 0) {
-        order.paymentStatus =
-          rma.refundAmountCop >= order.total ? "refunded" : "partially_refunded";
-        order.paymentLifecycleStatus =
-          rma.refundAmountCop >= order.total ? "REFUNDED" : "PARTIALLY_REFUNDED";
-        order.fulfillmentLifecycleStatus = "RETURNED";
+        const totalRefundedOnOrder = (order.refundedAmountCop ?? 0) + rma.refundAmountCop;
+        order.refundedAmountCop = totalRefundedOnOrder;
+        const isCodPendingMerchandiseCollection =
+          order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+          (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
+          (order.paidAmountCop ?? 0) < order.total;
+
+        if (isCodPendingMerchandiseCollection) {
+          // CRIT-03: While merchandise ($300,000 COP) is still pending COD collection on delivery,
+          // a partial or full refund of the $15,000 prepaid freight advance reduces only the
+          // remaining gateway refundable balance and preserves the $300,000 collectible balance on the guide.
+          order.paymentStatus = "partially_paid";
+          order.paymentLifecycleStatus = "PARTIALLY_PAID";
+        } else {
+          const paidBaseline = order.paidAmountCop ?? order.total;
+          order.paymentStatus =
+            totalRefundedOnOrder >= paidBaseline ? "refunded" : "partially_refunded";
+          order.paymentLifecycleStatus =
+            totalRefundedOnOrder >= paidBaseline ? "REFUNDED" : "PARTIALLY_REFUNDED";
+          order.fulfillmentLifecycleStatus = "RETURNED";
+        }
       }
       order.timeline.push({
         id: `ev-${crypto.randomUUID().slice(0, 6)}`,
@@ -4678,12 +4867,81 @@ export interface OrderTraceabilityEntry {
 export function getOrderCompleteTraceability(
   db: CommerceDatabaseState,
   orderIdOrNumber: string,
+  session?: AdminSession | null,
 ) {
   const clean = orderIdOrNumber.trim();
-  const order = db.orders.find(
+  const rawOrder = db.orders.find(
     (o) => o.id === clean || o.orderNumber.toUpperCase() === clean.toUpperCase(),
   );
-  if (!order) return null;
+  if (!rawOrder) return null;
+
+  let canViewSkuCost = true;
+  let canViewCustomerPii = true;
+  let canViewPayments = true;
+  let allowedWhIds: string[] = [];
+
+  if (session) {
+    const effectiveAccess = resolveEffectiveRolePermissions(session, db.customRoles);
+    const hasCustomRole = Boolean(
+      session.customRoleId &&
+        (db.customRoles ?? []).some((r) => r.id === session.customRoleId && !r.archived),
+    );
+    const canReadOrders =
+      effectiveAccess.isExecutive ||
+      (hasCustomRole
+        ? Boolean(effectiveAccess.modulePermissions.orders?.includes("view"))
+        : hasPermission(session.role, "orders:read"));
+    if (!canReadOrders) {
+      throw new Error(
+        `Acceso denegado: El puesto '${effectiveAccess.roleName}' no tiene permiso para consultar expedientes de pedidos.`,
+      );
+    }
+
+    allowedWhIds = effectiveAccess.allowedWarehouseIds;
+    if (allowedWhIds.length > 0) {
+      const orderTouchesAllowedWh =
+        rawOrder.allocations.some((a) => allowedWhIds.includes(a.warehouseId)) ||
+        db.shipments.some(
+          (s) => s.orderId === rawOrder.id && allowedWhIds.includes(s.warehouseId),
+        );
+      if (!orderTouchesAllowedWh) {
+        throw new Error(
+          `Acceso denegado por alcance de bodega: El pedido ${rawOrder.orderNumber} pertenece a otra bodega y tu puesto está limitado a [${allowedWhIds.join(", ")}].`,
+        );
+      }
+    }
+
+    canViewSkuCost = effectiveAccess.canViewSkuCost;
+    canViewCustomerPii = effectiveAccess.canViewCustomerPii;
+    canViewPayments =
+      effectiveAccess.isExecutive ||
+      (hasCustomRole
+        ? Boolean(
+            effectiveAccess.modulePermissions.payments?.includes("view") ||
+              effectiveAccess.modulePermissions.orders?.includes("approve"),
+          )
+        : hasPermission(session.role, "orders:write"));
+  }
+
+  const order: Order = {
+    ...rawOrder,
+    ...(canViewSkuCost ? {} : { internalCarrierCostCop: 0 }),
+    ...(canViewCustomerPii
+      ? {}
+      : {
+          customerEmail: "[REDACTADO-RBAC]",
+          customerPhone: "[REDACTADO-RBAC]",
+          customerDocument: "[REDACTADO-RBAC]",
+          shippingAddress: {
+            ...rawOrder.shippingAddress,
+            addressLine1: `${rawOrder.shippingAddress.addressLine1.slice(0, 10)}•••`,
+            phone: "[REDACTADO-RBAC]",
+          },
+        }),
+    items: rawOrder.items.map((it) =>
+      canViewSkuCost ? it : { ...it, unitCostSnapshot: 0 },
+    ),
+  };
 
   const entries: OrderTraceabilityEntry[] = [];
 
@@ -4807,10 +5065,19 @@ export function getOrderCompleteTraceability(
 
   return {
     order,
-    payments: orderPayments,
-    reservations: orderReservations,
-    movements: orderMovements,
-    shipments: orderShipments,
+    payments: canViewPayments ? orderPayments : [],
+    reservations:
+      allowedWhIds.length > 0
+        ? orderReservations.filter((r) => allowedWhIds.includes(r.warehouseId))
+        : orderReservations,
+    movements:
+      allowedWhIds.length > 0
+        ? orderMovements.filter((m) => allowedWhIds.includes(m.warehouseId))
+        : orderMovements,
+    shipments:
+      allowedWhIds.length > 0
+        ? orderShipments.filter((s) => allowedWhIds.includes(s.warehouseId))
+        : orderShipments,
     returns: orderReturns,
     timeline: entries,
   };
@@ -6781,21 +7048,25 @@ export async function upsertStaffAccount(input: {
 
     const nowIso = new Date().toISOString();
     const existing = db.staffAccounts.find(
-      (s) => (input.id && s.id === input.id) || s.email.toLowerCase() === cleanEmail,
+      (s) =>
+        (input.id && s.id === input.id) ||
+        s.email.toLowerCase() === cleanEmail ||
+        (s.id === CANONICAL_OWNER_ID && isCanonicalOwnerEmailOrAlias(cleanEmail)),
     );
 
     const isActorCanonicalOwner =
       isOwnerRole(input.actorRole) &&
       (!input.actorUserId || input.actorUserId === CANONICAL_OWNER_ID) &&
-      (input.actorEmail.trim().toLowerCase() === CANONICAL_OWNER_EMAIL ||
-        input.actorEmail.trim().toLowerCase() === "admin@quavite.co" ||
-        input.actorEmail.trim().toLowerCase() === "admin@videcol.co");
+      isCanonicalOwnerEmailOrAlias(input.actorEmail);
 
-    const isTargetCanonicalOwner =
-      existing &&
-      (existing.id === CANONICAL_OWNER_ID ||
-        existing.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
-        isOwnerRole(existing.role));
+    const isTargetCanonicalOwner = Boolean(
+      (existing &&
+        (existing.id === CANONICAL_OWNER_ID ||
+          isCanonicalOwnerEmailOrAlias(existing.email) ||
+          isOwnerRole(existing.role))) ||
+        input.id === CANONICAL_OWNER_ID ||
+        isCanonicalOwnerEmailOrAlias(cleanEmail),
+    );
 
     // 1. Protect canonical OWNER uniqueness: never allow creating a second OWNER
     if (isOwnerRole(input.role)) {
@@ -6806,11 +7077,11 @@ export async function upsertStaffAccount(input: {
       }
     }
 
-    // 2. Strict server-side protection of Santi's OWNER account against third parties (including ADMIN_PRO)
+    // 2. Strict server-side protection of Santi's OWNER account & alias emails against third parties (including ADMIN_PRO)
     if (isTargetCanonicalOwner) {
       if (!isActorCanonicalOwner) {
         throw new Error(
-          "Protección de cuenta OWNER: Ningún tercero ni Admin Pro puede modificar, degradar, suspender, cambiar correo, contraseña o segundo factor de la cuenta de Santi (munarsantiago1@gmail.com).",
+          "Protección de cuenta OWNER: Ningún tercero ni Admin Pro puede modificar, degradar, suspender, cambiar correo, contraseña o segundo factor de la cuenta de Santi (munarsantiago1@gmail.com) ni registrar sus alias reservados.",
         );
       }
       if (!isOwnerRole(input.role) || input.active === false) {
@@ -6821,8 +7092,10 @@ export async function upsertStaffAccount(input: {
     }
 
     if (existing) {
+      let credentialsRotated = false;
       existing.name = cleanName;
-      existing.email = cleanEmail;
+      existing.email =
+        existing.id === CANONICAL_OWNER_ID ? CANONICAL_OWNER_EMAIL : cleanEmail;
       existing.role = input.role;
       if (input.customRoleId !== undefined) {
         existing.customRoleId = input.customRoleId || null;
@@ -6833,9 +7106,11 @@ export async function upsertStaffAccount(input: {
           : existing.assignedWarehouseId;
       if (input.password && input.password.trim().length >= 6) {
         existing.password = hashPasswordScrypt(input.password.trim());
+        credentialsRotated = true;
       }
       if (input.securityPin && input.securityPin.trim().length >= 4) {
         existing.securityPin = input.securityPin.trim();
+        credentialsRotated = true;
       }
       if (input.totpSecret !== undefined) {
         existing.totpSecret = input.totpSecret.trim()
@@ -6844,6 +7119,7 @@ export async function upsertStaffAccount(input: {
         if (existing.totpSecret) {
           existing.totpConfirmed = input.totpConfirmed ?? true;
         }
+        credentialsRotated = true;
       }
       if (input.totpConfirmed !== undefined) {
         existing.totpConfirmed = input.totpConfirmed;
@@ -6852,6 +7128,9 @@ export async function upsertStaffAccount(input: {
         existing.active = input.active;
       }
       existing.sessionVersion = (existing.sessionVersion ?? 1) + 1;
+      if (credentialsRotated) {
+        existing.credentialVersion = (existing.credentialVersion ?? 1) + 1;
+      }
       existing.updatedAt = nowIso;
 
       outbox.audit({
@@ -6874,6 +7153,7 @@ export async function upsertStaffAccount(input: {
       assignedWarehouseId: input.assignedWarehouseId ?? null,
       active: input.active ?? true,
       sessionVersion: 1,
+      credentialVersion: 1,
       ...(input.password && input.password.trim().length >= 6
         ? { password: hashPasswordScrypt(input.password.trim()) }
         : {}),
@@ -7013,7 +7293,8 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
     const target = db.staffAccounts.find(
       (s) =>
         (input.staffId && s.id === input.staffId) ||
-        s.email.toLowerCase() === cleanEmail,
+        s.email.toLowerCase() === cleanEmail ||
+        (s.id === CANONICAL_OWNER_ID && isCanonicalOwnerEmailOrAlias(cleanEmail)),
     );
     if (!target) {
       throw new Error("Cuenta administrativa no encontrada para configurar TOTP.");
@@ -7022,7 +7303,8 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
     // Protect Santi's TOTP from being reset by any other user
     const isTargetOwner =
       target.id === CANONICAL_OWNER_ID ||
-      target.email.toLowerCase() === CANONICAL_OWNER_EMAIL ||
+      isCanonicalOwnerEmailOrAlias(target.email) ||
+      isCanonicalOwnerEmailOrAlias(cleanEmail) ||
       isOwnerRole(target.role);
     if (isTargetOwner && input.actorUserId !== CANONICAL_OWNER_ID) {
       throw new Error(
@@ -7102,6 +7384,7 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
     target.recoveryCodeHashes = hashedCodes;
     target.securityPin = undefined; // Retire any static PIN once TOTP is confirmed
     target.sessionVersion = (target.sessionVersion ?? 1) + 1;
+    target.credentialVersion = (target.credentialVersion ?? 1) + 1;
     target.updatedAt = new Date().toISOString();
 
     outbox.audit({
@@ -7256,11 +7539,20 @@ export async function archiveCustomRoleDefinition(input: {
       throw new Error("No se puede archivar un rol reservado del sistema.");
     }
 
+    if (input.reassignToBaseRole && isExecutiveAdminRole(input.reassignToBaseRole)) {
+      throw new Error(
+        "Escalada de privilegios bloqueada (HIGH-02): No se puede reasignar personal automáticamente a OWNER, SUPER_ADMIN ni ADMIN_PRO al archivar un rol personalizado.",
+      );
+    }
+
     const assignedStaff = (db.staffAccounts ?? []).filter(
-      (s) => s.customRoleId === target.id,
+      (s) =>
+        s.customRoleId === target.id &&
+        s.id !== CANONICAL_OWNER_ID &&
+        !isOwnerRole(s.role),
     );
     const fallbackBaseRole: UserRole =
-      input.reassignToBaseRole && !isOwnerRole(input.reassignToBaseRole)
+      input.reassignToBaseRole && !isExecutiveAdminRole(input.reassignToBaseRole)
         ? input.reassignToBaseRole
         : "VIEWER";
 
@@ -7752,39 +8044,78 @@ export function filterAdminSnapshotForSession(
   const effectiveAccess = resolveEffectiveRolePermissions(session, db.customRoles);
   const whList = effectiveAccess.allowedWarehouseIds;
   const hasWhRestriction = whList.length > 0;
-  const isWhAllowed = (whId: string) => !hasWhRestriction || whList.includes(whId);
+  const isWhAllowed = (whId?: string | null) =>
+    !hasWhRestriction || (Boolean(whId) && whList.includes(whId!));
+
+  const hasCustomRole = Boolean(
+    session.customRoleId &&
+      Array.isArray(db.customRoles) &&
+      db.customRoles.some((r) => r.id === session.customRoleId && !r.archived),
+  );
 
   const modPerms = effectiveAccess.modulePermissions;
   const canReadOrders =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.orders?.includes("view")) ||
-    hasPermission(role, "orders:read");
+    (hasCustomRole
+      ? Boolean(modPerms.orders?.includes("view"))
+      : hasPermission(role, "orders:read"));
   const canWriteOrders =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.orders?.includes("edit") || modPerms.orders?.includes("approve")) ||
-    hasPermission(role, "orders:write");
+    (hasCustomRole
+      ? Boolean(modPerms.orders?.includes("edit") || modPerms.orders?.includes("approve"))
+      : hasPermission(role, "orders:write"));
+  const canReadPayments =
+    effectiveAccess.isExecutive ||
+    (hasCustomRole
+      ? Boolean(modPerms.payments?.includes("view"))
+      : hasPermission(role, "orders:write"));
   const canReadCustomers =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.customers?.includes("view")) ||
-    hasPermission(role, "customers:read");
+    (hasCustomRole
+      ? Boolean(modPerms.customers?.includes("view"))
+      : hasPermission(role, "customers:read"));
+  const canReadAbandonedCarts =
+    effectiveAccess.isExecutive ||
+    (hasCustomRole
+      ? Boolean(modPerms.abandoned_carts?.includes("view"))
+      : hasPermission(role, "orders:read"));
+  const canReadReviews =
+    effectiveAccess.isExecutive ||
+    (hasCustomRole
+      ? Boolean(modPerms.reviews?.includes("view"))
+      : hasPermission(role, "customers:read") || hasPermission(role, "products:read"));
   const canReadPurchasing =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.purchasing?.includes("view")) ||
-    hasPermission(role, "purchasing:read");
+    (hasCustomRole
+      ? Boolean(modPerms.purchasing?.includes("view"))
+      : hasPermission(role, "purchasing:read"));
   const canReadShipping =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.shipping?.includes("view")) ||
-    hasPermission(role, "shipping:read");
+    (hasCustomRole
+      ? Boolean(modPerms.shipping?.includes("view"))
+      : hasPermission(role, "shipping:read"));
   const canReadReturns =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.returns?.includes("view")) ||
-    hasPermission(role, "returns:read");
+    (hasCustomRole
+      ? Boolean(modPerms.returns?.includes("view"))
+      : hasPermission(role, "returns:read"));
   const canReadDiscounts =
     effectiveAccess.isExecutive ||
-    Boolean(modPerms.discounts?.includes("view")) ||
-    hasPermission(role, "discounts:read");
+    (hasCustomRole
+      ? Boolean(modPerms.discounts?.includes("view"))
+      : hasPermission(role, "discounts:read"));
 
-  const rawAnalytics = computeEnterpriseAnalytics(db);
+  const scopedDbForAnalytics: CommerceDatabaseState = hasWhRestriction
+    ? {
+        ...db,
+        orders: db.orders.filter((o) =>
+          o.allocations.some((a) => isWhAllowed(a.warehouseId)),
+        ),
+        inventoryLevels: db.inventoryLevels.filter((l) => isWhAllowed(l.warehouseId)),
+      }
+    : db;
+
+  const rawAnalytics = computeEnterpriseAnalytics(scopedDbForAnalytics);
   const redactLineMetrics = (
     m: typeof rawAnalytics.byBusinessLine.ALL,
   ): typeof rawAnalytics.byBusinessLine.ALL => {
@@ -7866,14 +8197,37 @@ export function filterAdminSnapshotForSession(
             o.allocations.some((a) => isWhAllowed(a.warehouseId)),
           )
         : db.orders
-      ).map((o) =>
-        effectiveAccess.canViewSkuCost
-          ? o
+      ).map((o) => ({
+        ...o,
+        ...(effectiveAccess.canViewSkuCost ? {} : { internalCarrierCostCop: 0 }),
+        ...(effectiveAccess.canViewCustomerPii
+          ? {}
           : {
-              ...o,
-              items: o.items.map((it) => ({ ...it, unitCostSnapshot: 0 })),
-            },
-      );
+              customerEmail: "[REDACTADO-RBAC]",
+              customerPhone: "[REDACTADO-RBAC]",
+              customerDocument: "[REDACTADO-RBAC]",
+              shippingAddress: {
+                ...o.shippingAddress,
+                addressLine1: `${o.shippingAddress.addressLine1.slice(0, 10)}•••`,
+                phone: "[REDACTADO-RBAC]",
+              },
+            }),
+        items: effectiveAccess.canViewSkuCost
+          ? o.items
+          : o.items.map((it) => ({ ...it, unitCostSnapshot: 0 })),
+      }));
+
+  const filteredReturns = !canReadReturns
+    ? []
+    : hasWhRestriction
+      ? db.returns.filter((r) => {
+          const ord = db.orders.find((o) => o.id === r.orderId);
+          return (
+            r.items.some((it) => isWhAllowed(it.targetWarehouseId)) ||
+            Boolean(ord?.allocations.some((a) => isWhAllowed(a.warehouseId)))
+          );
+        })
+      : db.returns;
 
   return {
     session,
@@ -7894,7 +8248,9 @@ export function filterAdminSnapshotForSession(
       authorizedAt: null,
     },
     analytics: safeAnalytics,
-    warehouses: db.warehouses,
+    warehouses: hasWhRestriction
+      ? db.warehouses.filter((w) => isWhAllowed(w.id))
+      : db.warehouses,
     suppliers: canReadPurchasing ? db.suppliers : [],
     products: safeProducts,
     inventoryLevels: filteredInventoryLevels,
@@ -7913,25 +8269,47 @@ export function filterAdminSnapshotForSession(
         ? db.purchaseOrders.filter((po) => isWhAllowed(po.warehouseId))
         : db.purchaseOrders
       : [],
-    customers: canReadCustomers ? db.customers : [],
+    customers:
+      canReadCustomers && effectiveAccess.canViewCustomerPii
+        ? db.customers
+        : canReadCustomers
+          ? db.customers.map((c) => ({
+              ...c,
+              email: "[REDACTADO-RBAC]",
+              phone: "[REDACTADO-RBAC]",
+              documentNumber: "[REDACTADO-RBAC]",
+              addresses: [],
+            }))
+          : [],
     orders: filteredOrders,
-    payments: canWriteOrders ? (db.payments ?? []) : [],
-    webhookEvents: canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
-    abandonedCarts: canReadOrders
+    payments: canReadPayments && canWriteOrders ? (db.payments ?? []) : [],
+    webhookEvents: canReadPayments && canWriteOrders ? (db.webhookEvents ?? []).slice(0, 60) : [],
+    abandonedCarts: canReadAbandonedCarts
       ? (db.abandonedCarts ?? []).map(({ recoveryToken: _rt, ...safeCart }) => ({
           ...safeCart,
+          ...(effectiveAccess.canViewCustomerPii
+            ? {}
+            : { customerEmail: "[REDACTADO-RBAC]", customerPhone: null }),
           recoveryToken: "[REDACTED]",
         }))
       : [],
     abandonedCartConfig: db.abandonedCartConfig,
     codSettings: db.codSettings,
-    reviews: (db.reviews ?? []).filter(
-      (r) =>
-        !r.isTestData &&
-        !r.id.startsWith("sim-rev-") &&
-        !r.id.startsWith("rev-0") &&
-        !r.id.startsWith("rev-eco-"),
-    ),
+    reviews: canReadReviews
+      ? (db.reviews ?? [])
+          .filter(
+            (r) =>
+              !r.isTestData &&
+              !r.id.startsWith("sim-rev-") &&
+              !r.id.startsWith("rev-0") &&
+              !r.id.startsWith("rev-eco-"),
+          )
+          .map((r) =>
+            effectiveAccess.canViewCustomerPii
+              ? r
+              : { ...r, customerEmail: "[REDACTADO-RBAC]" },
+          )
+      : [],
     staffAccounts: effectiveAccess.isExecutive
       ? (db.staffAccounts ?? []).map(
           ({
@@ -7953,11 +8331,14 @@ export function filterAdminSnapshotForSession(
         ? db.shipments.filter((s) => isWhAllowed(s.warehouseId))
         : db.shipments
       : [],
-    returns: canReadReturns ? db.returns : [],
+    returns: filteredReturns,
     discounts: canReadDiscounts ? db.discounts : [],
-    notifications: db.notifications.slice(0, 60),
+    notifications: effectiveAccess.isExecutive || canReadOrders
+      ? db.notifications.slice(0, 60)
+      : [],
     auditLogs:
-      effectiveAccess.isExecutive || role === "ADMIN"
+      effectiveAccess.isExecutive ||
+      (hasCustomRole ? Boolean(modPerms.audit?.includes("view")) : role === "ADMIN")
         ? db.auditLogs.slice(0, 500)
         : [],
   };
@@ -7965,13 +8346,14 @@ export function filterAdminSnapshotForSession(
 
 /**
  * Evaluates authorization, warehouse scope, dispatch readiness, and exact collectible COD
- * balance for a shipping label (SEC-03A, SEC-05B, SEC-05D).
+ * balance for a shipping label (SEC-03A, SEC-05B, SEC-05D, HIGH-01).
  */
 export function evaluateShippingLabelEligibility(input: {
   shipment: Shipment;
   order?: Order;
   session: AdminSession | null;
   queryToken?: string;
+  customRoles?: CustomRoleDefinition[];
 }):
   | {
       ok: true;
@@ -7985,22 +8367,41 @@ export function evaluateShippingLabelEligibility(input: {
       httpStatus: 401 | 403 | 409;
       error: string;
     } {
-  const { shipment, order, session, queryToken } = input;
+  const { shipment, order, session, queryToken, customRoles } = input;
 
   let warehouseScopeAllowed = true;
+  let customRoleCanReadLabel = true;
   if (session) {
+    const effectiveAccess = resolveEffectiveRolePermissions(session, customRoles);
     try {
-      assertWarehouseScope(session, shipment.warehouseId);
+      assertWarehouseScope(
+        session,
+        shipment.warehouseId,
+        effectiveAccess.allowedWarehouseIds,
+      );
     } catch {
       warehouseScopeAllowed = false;
+    }
+    const hasCustomRole = Boolean(
+      session.customRoleId &&
+        Array.isArray(customRoles) &&
+        customRoles.some((r) => r.id === session.customRoleId && !r.archived),
+    );
+    if (hasCustomRole && !effectiveAccess.isExecutive) {
+      customRoleCanReadLabel = Boolean(
+        effectiveAccess.modulePermissions.shipping?.includes("view") ||
+          effectiveAccess.modulePermissions.orders?.includes("view"),
+      );
     }
   }
 
   const adminAuthorized =
     session !== null &&
     warehouseScopeAllowed &&
+    customRoleCanReadLabel &&
     (hasPermission(session.role, "shipping:read") ||
-      hasPermission(session.role, "orders:read"));
+      hasPermission(session.role, "orders:read") ||
+      Boolean(session.customRoleId));
 
   const cleanToken = (queryToken ?? "").trim();
   const tokenAuthorized =

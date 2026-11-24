@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   assertWarehouseScope,
   hasPermission,
+  resolveEffectiveRolePermissions,
   validateActiveStaffSession,
   verifySessionToken,
   verifyTrackingToken,
@@ -33,7 +34,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  const { shipment, order, staffAccounts, revokedList } = commerceDb.read((db) => {
+  const { shipment, order, staffAccounts, revokedList, customRoles } = commerceDb.read((db) => {
     const shp = db.shipments.find((s) => s.id === id);
     const ord = shp ? db.orders.find((o) => o.id === shp.orderId) : undefined;
     return {
@@ -41,6 +42,7 @@ export async function GET(
       order: ord,
       staffAccounts: db.staffAccounts ?? [],
       revokedList: db.revokedSessionIds ?? [],
+      customRoles: db.customRoles ?? [],
     };
   });
 
@@ -58,19 +60,37 @@ export async function GET(
   );
 
   let warehouseScopeAllowed = true;
+  let customRoleCanReadLabel = true;
   if (session) {
+    const effectiveAccess = resolveEffectiveRolePermissions(session, customRoles);
     try {
-      assertWarehouseScope(session, shipment.warehouseId);
+      assertWarehouseScope(
+        session,
+        shipment.warehouseId,
+        effectiveAccess.allowedWarehouseIds,
+      );
     } catch {
       warehouseScopeAllowed = false;
+    }
+    const hasCustomRole = Boolean(
+      session.customRoleId &&
+        customRoles.some((r) => r.id === session.customRoleId && !r.archived),
+    );
+    if (hasCustomRole && !effectiveAccess.isExecutive) {
+      customRoleCanReadLabel = Boolean(
+        effectiveAccess.modulePermissions.shipping?.includes("view") ||
+          effectiveAccess.modulePermissions.orders?.includes("view"),
+      );
     }
   }
 
   const adminAuthorized =
     session !== null &&
     warehouseScopeAllowed &&
+    customRoleCanReadLabel &&
     (hasPermission(session.role, "shipping:read") ||
-      hasPermission(session.role, "orders:read"));
+      hasPermission(session.role, "orders:read") ||
+      Boolean(session.customRoleId));
 
   const queryToken = req.nextUrl.searchParams.get("token")?.trim() ?? "";
   const tokenAuthorized =

@@ -44,7 +44,13 @@ async function OrderTraceabilityContent({
   }
 
   const activeSession = portalState.snapshot.session;
-  if (!hasPermission(activeSession.role, "orders:read")) {
+  const effectiveAccess = portalState.snapshot.effectiveAccess;
+  const canReadOrderTrace =
+    effectiveAccess.isExecutive ||
+    Boolean(effectiveAccess.modulePermissions.orders?.includes("view")) ||
+    (!activeSession.customRoleId && hasPermission(activeSession.role, "orders:read"));
+
+  if (!canReadOrderTrace) {
     return (
       <div className="min-h-dvh bg-slate-50 pt-[calc(var(--header-h)+2.5rem)] pb-20 text-slate-900">
         <div className="container-x max-w-2xl">

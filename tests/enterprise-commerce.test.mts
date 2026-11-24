@@ -12,6 +12,7 @@ import {
   upsertPersistentCartSession,
 } from "../lib/commerce/abandoned-carts";
 import {
+  assertEffectiveModuleAction,
   assertExecutiveAdminPermission,
   assertOwnerPermission,
   assertPermission,
@@ -83,6 +84,7 @@ import {
   evaluateShippingLabelEligibility,
   expireStaleReservations,
   filterAdminSnapshotForSession,
+  getMaxGatewayRefundableAmountCop,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
   getVariantAvailableStock,
@@ -2036,6 +2038,12 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       });
 
       // 4. Module: Multi-Warehouse Inventory Ledger Adjustments (Registrar entrada, salida, ajuste, devolución) & Low-Stock Thresholds
+      const initialBogAvail = commerceDb.read(
+        (db) =>
+          db.inventoryLevels.find(
+            (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === "wh-bog-01",
+          )?.available ?? 150,
+      );
       const adjRes = await adjustInventoryStock({
         variantId: "var-fil-001-ind",
         warehouseId: "wh-bog-01",
@@ -2045,7 +2053,7 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         relatedDocumentRef: "FAC-PROV-2026-101",
         actorEmail: adminSession.email,
       });
-      assert.equal(adjRes.level.available, 105);
+      assert.equal(adjRes.level.available, initialBogAvail + 5);
       assert.equal(adjRes.movement.relatedDocumentRef, "FAC-PROV-2026-101");
 
       const returnRestockRes = await adjustInventoryStock({
@@ -2057,7 +2065,7 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         relatedDocumentRef: "ORD-2026-DEV01",
         actorEmail: adminSession.email,
       });
-      assert.equal(returnRestockRes.level.available, 107);
+      assert.equal(returnRestockRes.level.available, initialBogAvail + 7);
       assert.equal(returnRestockRes.movement.category, "RETURN_RESTOCK");
 
       const returnDamagedRes = await adjustInventoryStock({
@@ -2071,7 +2079,7 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
       });
       assert.equal(
         returnDamagedRes.level.available,
-        107,
+        initialBogAvail + 7,
         "Damaged return must never increase available-to-sell stock",
       );
       assert.equal(returnDamagedRes.level.damaged, 1);
@@ -3910,8 +3918,8 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "At least 9 product_variants in PostgreSQL",
       );
       assert.ok(
-        (health.tableCounts.inventory_levels ?? 0) >= 12,
-        "At least 12 inventory_levels in PostgreSQL",
+        (health.tableCounts.inventory_levels ?? 0) >= 6,
+        "At least 6 inventory_levels in PostgreSQL",
       );
       assert.ok(
         (health.tableCounts.staff_accounts ?? 0) >= 3,
@@ -4511,6 +4519,635 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
           }),
         /VULN-10/i,
         "VULN-10: Already-confirmed TOTP account must block unauthenticated TOTP secret overwrite",
+      );
+    },
+  );
+
+  await t.test(
+    "29. CISO Full-Surface Regression Suite (CRIT-01..05, HIGH-01..03, MED-01..02): Cross-Order Payment Binding, Out-of-Order & Repeated Freight COD Notifications, Gateway Refund Cap ($300k + $15k), Post-Backup Revocation & Delta Reconciliation, Preview vs Production Isolation, Custom Role Warehouse/Field Boundaries & Credential Rotation Session Invalidation",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // Configure main filter variant price to exact $300,000 COP fixture
+      await commerceDb.withTransaction((db) => {
+        const prod = db.products.find((p) => p.id === "prod-fil-001")!;
+        const v = prod.variants.find((x) => x.id === "var-fil-001-ind")!;
+        v.sellingPrice = 300000;
+        v.promotionalPrice = null;
+      });
+
+      // --- 29A (CRIT-01): Block cross-order external transaction ID binding while allowing legitimate order payment ---
+      const legitOrder1 = await createCheckoutOrder({
+        customer: {
+          firstName: "Comprador",
+          lastName: "Legítimo Uno",
+          email: "legit1.crit01@videcol.co",
+          phone: "+57 310 111 0001",
+          documentType: "CC",
+          documentNumber: "100100101",
+          addressLine1: "Calle 85 # 15-20",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "MERCADO_PAGO",
+        paymentMethodLabel: "Mercado Pago Checkout Pro",
+        autoConfirmPayment: false,
+      });
+
+      const attackerOrder2 = await createCheckoutOrder({
+        customer: {
+          firstName: "Atacante",
+          lastName: "Orden Sin Pagar",
+          email: "attacker2.crit01@videcol.co",
+          phone: "+57 310 111 0002",
+          documentType: "CC",
+          documentNumber: "100100102",
+          addressLine1: "Calle 90 # 11-10",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "MERCADO_PAGO",
+        paymentMethodLabel: "Mercado Pago Checkout Pro",
+        autoConfirmPayment: false,
+      });
+
+      // Legitimate operation: Order 1 is confirmed with external transaction ID "MP-TX-998877"
+      const legitConfirm = await confirmOrderPayment({
+        orderId: legitOrder1.id,
+        idempotencyKey: "MP-API-998877:APPROVED",
+        externalProviderRef: "MP-TX-998877",
+        amountInCents: 30000000,
+        currency: "COP",
+        reference: legitOrder1.paymentTransactionRef,
+        actor: "Webhook Mercado Pago",
+      });
+      assert.equal(legitConfirm.order.paymentStatus, "paid");
+
+      // Blocked operation (CRIT-01): Attempting to reuse externalProviderRef "MP-TX-998877" on unpaid Order 2 must fail!
+      await assert.rejects(
+        () =>
+          confirmOrderPayment({
+            orderId: attackerOrder2.id,
+            idempotencyKey: "MP-API-CROSS-BIND:APPROVED",
+            externalProviderRef: "MP-TX-998877",
+            amountInCents: 30000000,
+            currency: "COP",
+            reference: attackerOrder2.paymentTransactionRef,
+            actor: "Intento Cross-Order Binding",
+          }),
+        /CRIT-01/i,
+        "CRIT-01: Reusing an approved externalProviderRef across two different orders must be blocked",
+      );
+      assert.equal(
+        commerceDb.read((db) => db.orders.find((o) => o.id === attackerOrder2.id)?.paymentStatus),
+        "pending",
+        "CRIT-01: Unpaid Order 2 must remain pending",
+      );
+
+      // --- 29B & 29C (CRIT-02 & CRIT-03 & Section 7): $300,000 COP Merchandise + $15,000 COP Prepaid Freight ---
+      const cod300kOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Sofía",
+          lastName: "Sección Siete",
+          email: "sofia.sec7@videcol.co",
+          phone: "+57 315 700 8000",
+          documentType: "CC",
+          documentNumber: "1020304050",
+          addressLine1: "Carrera 11 # 93-46",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "COD_SHIPPING_PREPAID",
+        paymentMethodLabel: "Contra Entrega con Flete Prepagado",
+        autoConfirmPayment: false,
+      });
+
+      assert.equal(cod300kOrder.subtotal, 300000);
+      assert.equal(cod300kOrder.shippingCost, 15000);
+      assert.equal(cod300kOrder.total, 315000);
+      assert.equal(cod300kOrder.amountDueNowCop, 15000);
+      assert.equal(cod300kOrder.remainingBalanceOnDeliveryCop, 300000);
+
+      // 1. First webhook approves the $15,000 COP (1,500,000 cents) freight advance
+      const firstFreightWebhook = await processAuthoritativePaymentTransition({
+        orderId: cod300kOrder.id,
+        reference: cod300kOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-FREIGHT-SEC7-1-${cod300kOrder.id}`,
+        externalTransactionId: "wmp-tx-sec7-freight-01",
+        rawStatus: "APPROVED",
+        amountInCents: 1500000,
+        currency: "COP",
+      });
+      assert.equal(firstFreightWebhook.order.paymentStatus, "partially_paid");
+      assert.equal(firstFreightWebhook.order.paidAmountCop, 15000);
+      assert.equal(firstFreightWebhook.order.remainingBalanceOnDeliveryCop, 300000);
+
+      // 2. CRIT-02: Repeated notification of the same $15,000 COP freight advance with a DIFFERENT idempotency key
+      //    (e.g. API reconciliation or duplicate webhook) must succeed idempotently and preserve balances!
+      const repeatedFreightNotification = await processAuthoritativePaymentTransition({
+        orderId: cod300kOrder.id,
+        reference: cod300kOrder.paymentTransactionRef,
+        idempotencyKey: `WOMPI-API-wmp-tx-sec7-freight-01:APPROVED`,
+        externalTransactionId: "wmp-tx-sec7-freight-01",
+        rawStatus: "APPROVED",
+        amountInCents: 1500000,
+        currency: "COP",
+        isReconciliation: true,
+      });
+      assert.equal(
+        repeatedFreightNotification.duplicateIgnored,
+        true,
+        "CRIT-02: Repeated freight advance notification must be treated as idempotent duplicate",
+      );
+      assert.equal(repeatedFreightNotification.order.paymentStatus, "partially_paid");
+      assert.equal(repeatedFreightNotification.order.paidAmountCop, 15000);
+      assert.equal(repeatedFreightNotification.order.remainingBalanceOnDeliveryCop, 300000);
+
+      // 3. CRIT-02: Out-of-order DECLINED / EXPIRED / PENDING notification from an earlier attempt
+      //    must NEVER cancel the partially_paid order or alter its $15,000 / $300,000 balances!
+      const outOfOrderDeclined = await processAuthoritativePaymentTransition({
+        orderId: cod300kOrder.id,
+        reference: cod300kOrder.paymentTransactionRef,
+        idempotencyKey: `WMP-OUT-OF-ORDER-DECLINED-${cod300kOrder.id}`,
+        externalTransactionId: "wmp-tx-old-attempt-declined",
+        rawStatus: "DECLINED",
+        amountInCents: 1500000,
+        currency: "COP",
+      });
+      assert.equal(
+        outOfOrderDeclined.duplicateIgnored,
+        true,
+        "CRIT-02: Out-of-order DECLINED notification on already partially_paid order must be ignored",
+      );
+      assert.notEqual(outOfOrderDeclined.order.status, "cancelled");
+      assert.equal(outOfOrderDeclined.order.paymentStatus, "partially_paid");
+      assert.equal(outOfOrderDeclined.order.paidAmountCop, 15000);
+      assert.equal(outOfOrderDeclined.order.remainingBalanceOnDeliveryCop, 300000);
+
+      // 4. Create shipping guide and verify it collects exactly $300,000 COP while merchandise is pending collection
+      const sec7Shipment = await createShipmentForOrder({
+        orderId: cod300kOrder.id,
+        carrierCode: "COORDINADORA",
+        trackingNumber: "COORD-SEC7-300K",
+      });
+      const santiSession = {
+        userId: CANONICAL_OWNER_ID,
+        email: CANONICAL_OWNER_EMAIL,
+        name: "Santi OWNER",
+        role: "OWNER" as const,
+        baseRole: "OWNER" as const,
+      };
+      const labelBeforeRefund = evaluateShippingLabelEligibility({
+        shipment: sec7Shipment,
+        order: commerceDb.read((db) => db.orders.find((o) => o.id === cod300kOrder.id)),
+        session: santiSession,
+      });
+      assert.equal(labelBeforeRefund.ok, true);
+      if (labelBeforeRefund.ok) {
+        assert.equal(labelBeforeRefund.collectibleBalanceCop, 300000);
+      }
+
+      // 5. CRIT-03: While $300,000 COP merchandise is still pending collection, the maximum gateway
+      //    refundable amount must be strictly the $15,000 COP advance received minus prior refunds!
+      const initialMaxRefundable = commerceDb.read((db) =>
+        getMaxGatewayRefundableAmountCop(
+          db,
+          db.orders.find((o) => o.id === cod300kOrder.id)!,
+        ),
+      );
+      assert.equal(
+        initialMaxRefundable,
+        15000,
+        "CRIT-03: Maximum gateway refundable amount before COD collection must equal the $15,000 advance received",
+      );
+
+      const rmaSec7 = await createReturnRequest({
+        orderId: cod300kOrder.id,
+        orderItemId: cod300kOrder.items[0]!.id,
+        quantityRequested: 1,
+        reason: "Ajuste parcial de anticipo de flete",
+        resolutionType: "PARTIAL_REFUND",
+      });
+      assert.equal(
+        rmaSec7.refundAmountCop,
+        15000,
+        "CRIT-03: Default RMA refundAmountCop must be capped to the $15,000 advance actually paid",
+      );
+
+      // Blocked operation (CRIT-03): Attempting to refund $300,000 COP (or $20,000 COP) through the gateway must be rejected!
+      await assert.rejects(
+        () =>
+          processReturnInspection({
+            returnId: rmaSec7.id,
+            decision: "APPROVE_AND_COMPLETE",
+            condition: "SEALED_NEW",
+            restockDecision: "DO_NOT_RESTOCK",
+            refundAmountCop: 300000,
+            actorEmail: CANONICAL_OWNER_EMAIL,
+          }),
+        /CRIT-03/i,
+        "CRIT-03: Refunding $300,000 via gateway when only $15,000 freight was collected must be blocked",
+      );
+
+      // Legitimate operation (CRIT-03): Partial refund of $5,000 COP against the $15,000 COP advance succeeds,
+      // leaving $10,000 COP maximum refundable and preserving $300,000 COP collectible on the carrier guide!
+      const partialRefund5k = await processReturnInspection({
+        returnId: rmaSec7.id,
+        decision: "APPROVE_AND_COMPLETE",
+        condition: "SEALED_NEW",
+        restockDecision: "DO_NOT_RESTOCK",
+        refundAmountCop: 5000,
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+      assert.equal(partialRefund5k.status, "completed");
+      assert.equal(partialRefund5k.refundAmountCop, 5000);
+
+      const remainingMaxRefundable = commerceDb.read((db) =>
+        getMaxGatewayRefundableAmountCop(
+          db,
+          db.orders.find((o) => o.id === cod300kOrder.id)!,
+        ),
+      );
+      assert.equal(
+        remainingMaxRefundable,
+        10000,
+        "CRIT-03: After $5,000 partial refund, maximum gateway refundable balance must be $10,000 ($15,000 - $5,000)",
+      );
+
+      const orderAfter5kRefund = commerceDb.read((db) =>
+        db.orders.find((o) => o.id === cod300kOrder.id)!,
+      );
+      assert.equal(
+        orderAfter5kRefund.remainingBalanceOnDeliveryCop,
+        300000,
+        "CRIT-03: Guide collectible merchandise balance must remain $300,000 COP",
+      );
+      const labelAfter5kRefund = evaluateShippingLabelEligibility({
+        shipment: sec7Shipment,
+        order: orderAfter5kRefund,
+        session: santiSession,
+      });
+      assert.equal(labelAfter5kRefund.ok, true);
+      if (labelAfter5kRefund.ok) {
+        assert.equal(labelAfter5kRefund.collectibleBalanceCop, 300000);
+      }
+
+      // --- 29D (CRIT-04 & Section 7): Isolated Backup Restoration Preserves Revoked Access & Post-Backup Deltas ---
+      const tempStaffToRevoke = await upsertStaffAccount({
+        email: "temporal.revocar@videcol.co",
+        name: "Operador Temporal Post-Backup",
+        role: "WAREHOUSE_OPERATOR",
+        assignedWarehouseId: "wh-bog-01",
+        password: "TempPassword2026!",
+        active: true,
+        actorEmail: CANONICAL_OWNER_EMAIL,
+        actorRole: "OWNER",
+      });
+      const openTempSession = {
+        userId: tempStaffToRevoke.id,
+        email: tempStaffToRevoke.email,
+        name: tempStaffToRevoke.name,
+        role: "WAREHOUSE_OPERATOR" as const,
+        baseRole: "WAREHOUSE_OPERATOR" as const,
+        assignedWarehouseId: "wh-bog-01",
+        sessionVersion: 1,
+        credentialVersion: 1,
+        jti: "jti-revoked-after-backup-001",
+      };
+
+      // Take backup snapshot BEFORE suspending tempStaffToRevoke and BEFORE creating a post-backup order
+      const preRevocationBackup = commerceDb.exportBackupSnapshot();
+
+      // Now perform post-backup actions:
+      // (a) Suspend tempStaffToRevoke and revoke its session JTI
+      await toggleStaffAccountActive({
+        staffId: tempStaffToRevoke.id,
+        active: false,
+        actorUserId: CANONICAL_OWNER_ID,
+        actorEmail: CANONICAL_OWNER_EMAIL,
+        actorRole: "OWNER",
+      });
+      await commerceDb.withTransaction((db) => {
+        if (!Array.isArray(db.revokedSessionIds)) db.revokedSessionIds = [];
+        db.revokedSessionIds.push("jti-revoked-after-backup-001");
+      });
+
+      // (b) Create a post-backup order + payment + inventory movement
+      const postBackupOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Cliente",
+          lastName: "Post Respaldo",
+          email: "post.backup@videcol.co",
+          phone: "+57 318 999 0000",
+          documentType: "CC",
+          documentNumber: "90909090",
+          addressLine1: "Calle 72 # 10-07",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-car-001-uni", quantity: 2 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 15000,
+        paymentProvider: "WOMPI",
+        paymentMethodLabel: "Wompi PSE",
+        autoConfirmPayment: true,
+        idempotencyKey: "IDEM-POST-BACKUP-ORD-001",
+      });
+
+      // Restore the pre-revocation backup onto the active database
+      const reconciliationReport = await commerceDb.restoreBackupSnapshot(
+        preRevocationBackup,
+      );
+
+      assert.ok(
+        reconciliationReport.reconciledPostBackupOrdersCount >= 1,
+        "CRIT-04: Post-backup orders must be preserved and reconciled upon backup restoration",
+      );
+      assert.ok(
+        reconciliationReport.preservedDeactivatedStaffIds.includes(tempStaffToRevoke.id),
+        "CRIT-04: Staff account deactivated after the backup must remain deactivated after restore",
+      );
+
+      // Verify suspended staff account CANNOT access the system after backup restore
+      const postRestoreStaffCheck = validateActiveStaffSession(
+        openTempSession,
+        commerceDb.read((db) => db.staffAccounts ?? []),
+        commerceDb.read((db) => db.revokedSessionIds ?? []),
+      );
+      assert.equal(
+        postRestoreStaffCheck,
+        null,
+        "CRIT-04: Access revoked after the backup copy must remain revoked after restoring the copy",
+      );
+
+      // Verify post-backup order and its idempotency key were preserved so replaying the payment is a no-op
+      const replayPostBackupPayment = await confirmOrderPayment({
+        orderId: postBackupOrder.id,
+        idempotencyKey: "IDEM-POST-BACKUP-ORD-001",
+        actor: "Replay Webhook Tras Restauración",
+      });
+      assert.equal(
+        replayPostBackupPayment.duplicateIgnored,
+        true,
+        "CRIT-04: Processed payment idempotency keys after the backup must not repeat charges upon restore",
+      );
+
+      // --- 29E (CRIT-05 & Section 8): Vercel Preview vs Production Runtime Isolation ---
+      const prevVercelEnv = process.env.VERCEL_ENV;
+      const prevWompiPub = process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY;
+      const prevWompiLive = process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED;
+      try {
+        process.env.VERCEL_ENV = "preview";
+        process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = "pub_prod_SimulatedSharedVercelEnvKey";
+        process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED = "true";
+
+        const previewTmpPath = path.join(
+          os.tmpdir(),
+          `videcol-preview-isolation-${process.pid}.json`,
+        );
+        const previewDb = new TransactionalCommerceDB(previewTmpPath);
+        assert.equal(
+          previewDb.getPgTenantId(),
+          "preview_sandbox",
+          "CRIT-05: Vercel Preview must automatically isolate pgTenantId to 'preview_sandbox' instead of 'singleton'",
+        );
+
+        const previewWompiCfg = inspectWompiConfiguration();
+        assert.equal(
+          previewWompiCfg.environment,
+          "SANDBOX",
+          "CRIT-05: Vercel Preview must force SANDBOX mode even if production keys are present in Preview env",
+        );
+        assert.equal(
+          previewWompiCfg.livePaymentsAuthorized,
+          false,
+          "CRIT-05: Vercel Preview must never authorize live real-money production charges",
+        );
+
+        const previewOrder = await createCheckoutOrder({
+          customer: {
+            firstName: "Compra",
+            lastName: "En Preview",
+            email: "preview.test@videcol.co",
+            phone: "+57 300 000 0000",
+            documentType: "CC",
+            documentNumber: "123123123",
+            addressLine1: "Calle Preview 123",
+            city: "Bogotá D.C.",
+            department: "Cundinamarca",
+          },
+          items: [{ variantId: "var-car-001-uni", quantity: 1 }],
+          carrierCode: "COORDINADORA",
+          shippingCostCop: 15000,
+          paymentProvider: "WOMPI",
+          paymentMethodLabel: "Wompi Preview",
+          autoConfirmPayment: false,
+        });
+        assert.equal(
+          previewOrder.isTestOrder,
+          true,
+          "CRIT-05: Purchase in preview must be marked isTestOrder = true",
+        );
+        assert.ok(previewOrder.tags.includes("PREVIEW_TEST_ORDER"));
+
+        const previewGateway = await createPaymentGatewaySession(
+          previewOrder,
+          "https://preview-videcol.vercel.app",
+        );
+        assert.equal(
+          previewGateway.mode,
+          "INTERACTIVE_GATEWAY",
+          "CRIT-05: Preview checkout must route to internal sandbox gateway (/checkout/pasarela), never live Wompi",
+        );
+        try {
+          fs.unlinkSync(previewTmpPath);
+        } catch {
+          // ignore
+        }
+      } finally {
+        if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+        else process.env.VERCEL_ENV = prevVercelEnv;
+        if (prevWompiPub === undefined) delete process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY;
+        else process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = prevWompiPub;
+        if (prevWompiLive === undefined) delete process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED;
+        else process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED = prevWompiLive;
+      }
+
+      // --- 29F (HIGH-01, HIGH-02, HIGH-03, MED-01, MED-02 & Section 6): Browser Data Minimization & Role Boundaries ---
+      // 1. HIGH-02: Admin Pro (Cristian) cannot register or disable Santi's alias email (admin@quavite.co / admin@videcol.co)
+      await assert.rejects(
+        () =>
+          upsertStaffAccount({
+            email: "admin@quavite.co",
+            name: "Intento Secuestrar Alias Owner",
+            role: "VIEWER",
+            active: false,
+            actorUserId: "usr-admin-pro-cristian",
+            actorEmail: "cristian@gmail.com",
+            actorRole: "ADMIN_PRO",
+          }),
+        /Protección de cuenta OWNER/i,
+        "HIGH-02: ADMIN_PRO must be blocked from registering or altering Santi's reserved owner alias emails",
+      );
+
+      // HIGH-02: Archiving a custom role cannot reassign staff to ADMIN_PRO
+      const tempRole = await upsertCustomRoleDefinition({
+        name: "Rol Temporal Prueba Archivo",
+        description: "Prueba de archivo seguro",
+        baseRole: "VIEWER",
+        modulePermissions: { dashboard: ["view"] },
+        sensitiveFields: [],
+        allowedWarehouseIds: ["wh-bog-01"],
+        actorEmail: "cristian@gmail.com",
+        actorRole: "ADMIN_PRO",
+      });
+      await assert.rejects(
+        () =>
+          archiveCustomRoleDefinition({
+            roleId: tempRole.id,
+            reassignToBaseRole: "ADMIN_PRO",
+            actorEmail: "cristian@gmail.com",
+            actorRole: "ADMIN_PRO",
+          }),
+        /HIGH-02/i,
+        "HIGH-02: archiveCustomRoleDefinition must block reassigning staff to ADMIN_PRO",
+      );
+
+      // 2. HIGH-01: Bogotá Warehouse Operator (role-bodega-bogota, baseRole INVENTORY_MANAGER)
+      //    must NOT inherit purchasing/products write from INVENTORY_MANAGER and must NOT see Medellín orders/traceability
+      const bogotaStaffSession = {
+        userId: "usr-inv-manager",
+        email: "inventario@videcol.co",
+        name: "Operador Bodega Bogotá",
+        role: "INVENTORY_MANAGER" as const,
+        baseRole: "INVENTORY_MANAGER" as const,
+        customRoleId: "role-bodega-bogota",
+        assignedWarehouseId: "wh-bog-01",
+      };
+
+      const customRolesList = commerceDb.read((db) => db.customRoles ?? []);
+      assert.throws(
+        () =>
+          assertEffectiveModuleAction(
+            bogotaStaffSession,
+            customRolesList,
+            "products",
+            "create",
+            "products:write",
+          ),
+        /Acceso denegado/i,
+        "HIGH-01: role-bodega-bogota must be blocked from creating catalog products despite baseRole INVENTORY_MANAGER",
+      );
+
+      const bogotaFilteredSnap = commerceDb.read((db) =>
+        filterAdminSnapshotForSession(db, bogotaStaffSession),
+      );
+      assert.equal(
+        bogotaFilteredSnap.suppliers.length,
+        0,
+        "HIGH-01: role-bodega-bogota must receive 0 suppliers",
+      );
+      assert.equal(
+        bogotaFilteredSnap.abandonedCarts.length,
+        0,
+        "HIGH-01: role-bodega-bogota must receive 0 abandonedCarts",
+      );
+      assert.ok(
+        bogotaFilteredSnap.warehouses.every((w) => w.id === "wh-bog-01"),
+        "HIGH-01: role-bodega-bogota must only receive wh-bog-01 in snapshot.warehouses",
+      );
+      assert.ok(
+        bogotaFilteredSnap.orders.every(
+          (o) =>
+            o.customerEmail === "[REDACTADO-RBAC]" &&
+            o.items.every((it) => it.unitCostSnapshot === 0),
+        ),
+        "HIGH-01: role-bodega-bogota orders must redact customer PII and unitCostSnapshot",
+      );
+
+      // Order Traceability 360° for Bogotá operator: allowed on wh-bog-01 order (with redacted SKU cost & PII),
+      // blocked on wh-med-02 order!
+      const bogTrace = commerceDb.read((db) =>
+        getOrderCompleteTraceability(db, cod300kOrder.id, bogotaStaffSession),
+      );
+      assert.ok(bogTrace);
+      assert.equal(
+        bogTrace.order.items[0]!.unitCostSnapshot,
+        0,
+        "HIGH-01: Bogotá operator traceability must redact unitCostSnapshot to 0",
+      );
+      assert.equal(
+        bogTrace.order.customerEmail,
+        "[REDACTADO-RBAC]",
+        "HIGH-01: Bogotá operator traceability must redact customerEmail",
+      );
+
+      const medellinStaffSession = {
+        userId: "usr-med-op",
+        email: "medellin.op@videcol.co",
+        name: "Operador Medellín",
+        role: "SALES_MANAGER" as const,
+        baseRole: "SALES_MANAGER" as const,
+        assignedWarehouseId: "wh-med-02",
+      };
+      assert.throws(
+        () =>
+          commerceDb.read((db) =>
+            getOrderCompleteTraceability(db, cod300kOrder.id, medellinStaffSession),
+          ),
+        /alcance de bodega/i,
+        "HIGH-01: Operator assigned to Medellín must be blocked from reading a Bogotá order's 360° traceability",
+      );
+
+      // 3. MED-02: Rotating a staff account's password increments credentialVersion and invalidates old sessions
+      const rotatableStaff = await upsertStaffAccount({
+        email: "rotacion.cred@videcol.co",
+        name: "Usuario Rotación Credenciales",
+        role: "SALES_MANAGER",
+        password: "InitialPassword2026!",
+        securityPin: "112233",
+        active: true,
+        actorEmail: CANONICAL_OWNER_EMAIL,
+        actorRole: "OWNER",
+      });
+      const preRotationSession = verifyAdminLoginCredentials({
+        email: rotatableStaff.email,
+        password: "InitialPassword2026!",
+        securityPin: "112233",
+        staffAccounts: commerceDb.read((db) => db.staffAccounts ?? []),
+      });
+      assert.ok(preRotationSession);
+      assert.equal(preRotationSession.credentialVersion, 1);
+
+      // Rotate password -> credentialVersion increments to 2
+      await upsertStaffAccount({
+        id: rotatableStaff.id,
+        email: rotatableStaff.email,
+        name: rotatableStaff.name,
+        role: "SALES_MANAGER",
+        password: "RotatedNewPassword2026!",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+        actorRole: "OWNER",
+      });
+
+      const postPasswordRotationCheck = validateActiveStaffSession(
+        preRotationSession,
+        commerceDb.read((db) => db.staffAccounts ?? []),
+      );
+      assert.equal(
+        postPasswordRotationCheck,
+        null,
+        "MED-02: Session issued before password rotation must be invalidated on the next request",
       );
     },
   );

@@ -516,8 +516,16 @@ export class TransactionalCommerceDB {
       options?.forcePostgres === true
         ? isPostgresConfigured()
         : !isUnitTestProcess && isPostgresConfigured();
-    this.pgTenantId = options?.pgTenantId ?? "singleton";
-    this.syncRelationalTables = options?.syncRelationalTables ?? false;
+    // CRIT-05: Automatically isolate Vercel Preview deployments from the production "singleton" tenant row
+    const defaultTenantId =
+      process.env.VERCEL_ENV === "preview" ? "preview_sandbox" : "singleton";
+    this.pgTenantId = options?.pgTenantId ?? defaultTenantId;
+    this.syncRelationalTables =
+      options?.syncRelationalTables ?? false;
+  }
+
+  getPgTenantId(): string {
+    return this.pgTenantId;
   }
 
   getLockFilePath(): string {
@@ -681,15 +689,312 @@ export class TransactionalCommerceDB {
   }
 
   /**
-   * Restores a backup snapshot atomically into this database instance.
+   * Restores a backup snapshot atomically into this database instance while enforcing
+   * CRIT-04 Disaster-Recovery Security Invariants:
+   * 1. Maintains revoked/suspended/deleted staff accounts and rotated credentials/TOTP (`credentialVersion`,
+   *    `sessionVersion`, `lastUsedTotpStep`, `revokedSessionIds`) that occurred after the backup was taken.
+   * 2. Preserves the union of `processedIdempotencyKeys`, `usedReviewInvitationTokens`, `unsubscribedEmails`,
+   *    and delivered/cancelled email jobs so webhook retries or cron runs never repeat charges, guides, or emails.
+   * 3. Reconciles post-backup orders, payments, shipments, and inventory movements before resuming operations.
    */
-  async restoreBackupSnapshot(snapshot: CommerceDatabaseState): Promise<void> {
-    await this.withTransaction((db) => {
+  async restoreBackupSnapshot(
+    snapshot: CommerceDatabaseState,
+    options?: {
+      postBackupState?: CommerceDatabaseState;
+      reconcilePostBackupMovements?: boolean;
+    },
+  ): Promise<{
+    restoredOrdersCount: number;
+    reconciledPostBackupOrdersCount: number;
+    reconciledMovementsCount: number;
+    preservedRevokedSessionsCount: number;
+    preservedDeactivatedStaffIds: string[];
+    preservedIdempotencyKeysCount: number;
+  }> {
+    return this.withTransaction((db, outbox) => {
+      const postState: CommerceDatabaseState = JSON.parse(
+        JSON.stringify(options?.postBackupState ?? db),
+      ) as CommerceDatabaseState;
       const cloned = JSON.parse(JSON.stringify(snapshot)) as CommerceDatabaseState;
+
+      // Determine whether postState contains post-backup activity (audit logs, orders, movements, or revocations)
+      const snapAuditIds = new Set((cloned.auditLogs ?? []).map((a) => a.id));
+      const postAuditEntries = (postState.auditLogs ?? []).filter(
+        (a) => !snapAuditIds.has(a.id),
+      );
+      const hasPostBackupActivity =
+        Boolean(options?.postBackupState) ||
+        postAuditEntries.length > 0 ||
+        (postState.revokedSessionIds ?? []).length > (cloned.revokedSessionIds ?? []).length ||
+        (postState.processedIdempotencyKeys ?? []).length >
+          (cloned.processedIdempotencyKeys ?? []).length ||
+        (postState.orders ?? []).length > (cloned.orders ?? []).length ||
+        (postState.inventoryMovements ?? []).length >
+          (cloned.inventoryMovements ?? []).length;
+
+      // 1. Preserve union of revoked session JTIs
+      const mergedRevokedJtis = Array.from(
+        new Set([
+          ...(cloned.revokedSessionIds ?? []),
+          ...(postState.revokedSessionIds ?? []),
+        ]),
+      );
+      cloned.revokedSessionIds = mergedRevokedJtis;
+
+      // 2. Preserve union of payment idempotency keys, review invitation tokens, and unsubscribed emails
+      cloned.processedIdempotencyKeys = Array.from(
+        new Set([
+          ...(cloned.processedIdempotencyKeys ?? []),
+          ...(postState.processedIdempotencyKeys ?? []),
+        ]),
+      );
+      cloned.usedReviewInvitationTokens = Array.from(
+        new Set([
+          ...(cloned.usedReviewInvitationTokens ?? []),
+          ...(postState.usedReviewInvitationTokens ?? []),
+        ]),
+      );
+      cloned.unsubscribedEmails = Array.from(
+        new Set([
+          ...(cloned.unsubscribedEmails ?? []),
+          ...(postState.unsubscribedEmails ?? []),
+        ]),
+      );
+
+      // 3. Maintain revoked/deactivated/deleted staff accounts and rotated credentials after the backup
+      const deletedStaffIdsAfterBackup = new Set(
+        postAuditEntries
+          .filter((a) => a.action === "STAFF_ACCOUNT_DELETED")
+          .map((a) => a.entityId),
+      );
+      const deactivatedStaffIdsAfterBackup = new Set(
+        postAuditEntries
+          .filter((a) => a.action === "STAFF_ACCOUNT_DEACTIVATED")
+          .map((a) => a.entityId),
+      );
+      const preservedDeactivatedStaffIds: string[] = [];
+
+      if (hasPostBackupActivity && Array.isArray(cloned.staffAccounts)) {
+        cloned.staffAccounts = cloned.staffAccounts.filter((snapStaff) => {
+          if (snapStaff.id === "usr-super-admin") return true;
+          if (deletedStaffIdsAfterBackup.has(snapStaff.id)) {
+            preservedDeactivatedStaffIds.push(snapStaff.id);
+            return false;
+          }
+          return true;
+        });
+
+        for (const snapStaff of cloned.staffAccounts) {
+          const postStaff = (postState.staffAccounts ?? []).find(
+            (s) =>
+              s.id === snapStaff.id ||
+              s.email.toLowerCase() === snapStaff.email.toLowerCase(),
+          );
+          if (
+            deactivatedStaffIdsAfterBackup.has(snapStaff.id) ||
+            (postStaff && !postStaff.active)
+          ) {
+            snapStaff.active = false;
+            preservedDeactivatedStaffIds.push(snapStaff.id);
+          }
+          if (postStaff) {
+            const postSessVer = postStaff.sessionVersion ?? 1;
+            const snapSessVer = snapStaff.sessionVersion ?? 1;
+            if (postSessVer > snapSessVer) {
+              snapStaff.sessionVersion = postSessVer;
+            }
+            const postCredVer = postStaff.credentialVersion ?? 1;
+            const snapCredVer = snapStaff.credentialVersion ?? 1;
+            if (postCredVer > snapCredVer) {
+              snapStaff.credentialVersion = postCredVer;
+              if (postStaff.password) snapStaff.password = postStaff.password;
+              if (postStaff.totpSecret) snapStaff.totpSecret = postStaff.totpSecret;
+              if (postStaff.recoveryCodeHashes) {
+                snapStaff.recoveryCodeHashes = postStaff.recoveryCodeHashes;
+              }
+            }
+            if (
+              postStaff.lastUsedTotpStep !== undefined &&
+              (snapStaff.lastUsedTotpStep === undefined ||
+                postStaff.lastUsedTotpStep > snapStaff.lastUsedTotpStep)
+            ) {
+              snapStaff.lastUsedTotpStep = postStaff.lastUsedTotpStep;
+            }
+            if (postStaff.lockedUntil) {
+              snapStaff.lockedUntil = postStaff.lockedUntil;
+              snapStaff.failedLoginAttempts = postStaff.failedLoginAttempts;
+            }
+            // If role was downgraded after backup, keep the post-backup role & customRoleId
+            if (
+              snapStaff.id !== "usr-super-admin" &&
+              postStaff.role !== snapStaff.role
+            ) {
+              snapStaff.role = postStaff.role;
+              snapStaff.customRoleId = postStaff.customRoleId;
+              snapStaff.assignedWarehouseId = postStaff.assignedWarehouseId;
+            }
+          }
+        }
+      }
+
+      // 4. Prevent re-sending abandoned-cart or order emails already delivered after the backup
+      for (const snapCart of cloned.abandonedCarts ?? []) {
+        const postCart = (postState.abandonedCarts ?? []).find((c) => c.id === snapCart.id);
+        if (!postCart) continue;
+        if (postCart.status === "CONVERTED" || postCart.status === "UNSUBSCRIBED") {
+          snapCart.status = postCart.status;
+          snapCart.unsubscribed = postCart.unsubscribed;
+          snapCart.convertedOrderId = postCart.convertedOrderId;
+          snapCart.convertedOrderNumber = postCart.convertedOrderNumber;
+        }
+        snapCart.remindersSent = Array.from(
+          new Set([...(snapCart.remindersSent ?? []), ...(postCart.remindersSent ?? [])]),
+        );
+        for (const postJob of postCart.scheduledEmails ?? []) {
+          const snapJob = (snapCart.scheduledEmails ?? []).find(
+            (j) => j.id === postJob.id || j.stage === postJob.stage,
+          );
+          if (!snapJob) {
+            snapCart.scheduledEmails.push(postJob);
+          } else if (postJob.status === "DELIVERED" || postJob.status === "CANCELLED") {
+            snapJob.status = postJob.status;
+            snapJob.sentAt = postJob.sentAt ?? snapJob.sentAt;
+            snapJob.deliveredAt = postJob.deliveredAt ?? snapJob.deliveredAt;
+          }
+        }
+      }
+
+      // 5. Reconcile post-backup orders, payments, shipments, notifications, and inventory movements
+      let reconciledPostBackupOrdersCount = 0;
+      let reconciledMovementsCount = 0;
+      const shouldReconcileDeltas =
+        hasPostBackupActivity && (options?.reconcilePostBackupMovements ?? true);
+
+      if (shouldReconcileDeltas) {
+        const snapOrderIds = new Set((cloned.orders ?? []).map((o) => o.id));
+        // Update orders that existed in snapshot but received payment or shipment after snapshot
+        for (let i = 0; i < (cloned.orders ?? []).length; i++) {
+          const snapOrd = cloned.orders[i]!;
+          const postOrd = (postState.orders ?? []).find((o) => o.id === snapOrd.id);
+          if (postOrd && postOrd.updatedAt > snapOrd.updatedAt) {
+            cloned.orders[i] = postOrd;
+          }
+        }
+        // Prepend orders created after the backup
+        const postNewOrders = (postState.orders ?? []).filter(
+          (o) => !snapOrderIds.has(o.id),
+        );
+        if (postNewOrders.length > 0) {
+          cloned.orders = [...postNewOrders, ...(cloned.orders ?? [])];
+          reconciledPostBackupOrdersCount = postNewOrders.length;
+        }
+
+        // Reconcile payments
+        const snapPayIds = new Set((cloned.payments ?? []).map((p) => p.id));
+        for (let i = 0; i < (cloned.payments ?? []).length; i++) {
+          const snapPay = cloned.payments[i]!;
+          const postPay = (postState.payments ?? []).find((p) => p.id === snapPay.id);
+          if (postPay && postPay.updatedAt > snapPay.updatedAt) {
+            cloned.payments[i] = postPay;
+          }
+        }
+        const postNewPayments = (postState.payments ?? []).filter(
+          (p) => !snapPayIds.has(p.id),
+        );
+        if (postNewPayments.length > 0) {
+          cloned.payments = [...postNewPayments, ...(cloned.payments ?? [])];
+        }
+
+        // Reconcile shipments (guides) so already-issued guides are never duplicated
+        const snapShipIds = new Set((cloned.shipments ?? []).map((s) => s.id));
+        for (let i = 0; i < (cloned.shipments ?? []).length; i++) {
+          const snapShp = cloned.shipments[i]!;
+          const postShp = (postState.shipments ?? []).find((s) => s.id === snapShp.id);
+          if (postShp && postShp.updatedAt > snapShp.updatedAt) {
+            cloned.shipments[i] = postShp;
+          }
+        }
+        const postNewShipments = (postState.shipments ?? []).filter(
+          (s) => !snapShipIds.has(s.id),
+        );
+        if (postNewShipments.length > 0) {
+          cloned.shipments = [...postNewShipments, ...(cloned.shipments ?? [])];
+        }
+
+        // Reconcile inventory movements & apply post-backup inventory deltas if movements occurred after snapshot
+        const snapMovIds = new Set((cloned.inventoryMovements ?? []).map((m) => m.id));
+        const postNewMovements = (postState.inventoryMovements ?? []).filter(
+          (m) => !snapMovIds.has(m.id),
+        );
+        if (postNewMovements.length > 0) {
+          cloned.inventoryMovements = [
+            ...postNewMovements,
+            ...(cloned.inventoryMovements ?? []),
+          ];
+          reconciledMovementsCount = postNewMovements.length;
+          // Synchronize inventory levels for SKUs touched by post-backup movements/orders
+          const touchedVariantWh = new Set(
+            postNewMovements.map((m) => `${m.variantId}::${m.warehouseId}`),
+          );
+          for (const key of touchedVariantWh) {
+            const [vId, wId] = key.split("::");
+            const postLvl = (postState.inventoryLevels ?? []).find(
+              (l) => l.variantId === vId && l.warehouseId === wId,
+            );
+            const snapLvlIdx = (cloned.inventoryLevels ?? []).findIndex(
+              (l) => l.variantId === vId && l.warehouseId === wId,
+            );
+            if (postLvl && snapLvlIdx !== -1) {
+              cloned.inventoryLevels[snapLvlIdx] = postLvl;
+            }
+          }
+        }
+
+        // Preserve notifications and audit logs
+        const snapNotifKeys = new Set(
+          (cloned.notifications ?? []).map((n) => n.idempotencyKey),
+        );
+        const postNewNotifs = (postState.notifications ?? []).filter(
+          (n) => !snapNotifKeys.has(n.idempotencyKey),
+        );
+        if (postNewNotifs.length > 0) {
+          cloned.notifications = [...postNewNotifs, ...(cloned.notifications ?? [])];
+        }
+        if (postAuditEntries.length > 0) {
+          cloned.auditLogs = [...postAuditEntries, ...(cloned.auditLogs ?? [])];
+        }
+
+        // Advance sequence counters to the maximum between snapshot and postState
+        for (const [seqKey, postVal] of Object.entries(postState.sequences ?? {})) {
+          const snapVal = cloned.sequences?.[seqKey] ?? 0;
+          if (postVal > snapVal) {
+            cloned.sequences[seqKey] = postVal;
+          }
+        }
+      }
+
       for (const key of Object.keys(db) as Array<keyof CommerceDatabaseState>) {
         delete db[key];
       }
       Object.assign(db, cloned);
+
+      outbox.audit({
+        actorEmail: "system-recovery@videcol.co",
+        actorRole: "OWNER",
+        action: "BACKUP_RESTORED_AND_RECONCILED",
+        entityType: "CommerceDatabaseState",
+        entityId: this.pgTenantId,
+        summary: `Respaldo restaurado y reconciliado: ${db.orders.length} pedidos (${reconciledPostBackupOrdersCount} post-copia), ${reconciledMovementsCount} movimientos post-copia, ${mergedRevokedJtis.length} sesiones revocadas preservadas, ${preservedDeactivatedStaffIds.length} cuentas retiradas mantenidas inactivas.`,
+      });
+
+      return {
+        restoredOrdersCount: db.orders.length,
+        reconciledPostBackupOrdersCount,
+        reconciledMovementsCount,
+        preservedRevokedSessionsCount: mergedRevokedJtis.length,
+        preservedDeactivatedStaffIds,
+        preservedIdempotencyKeysCount: db.processedIdempotencyKeys.length,
+      };
     });
   }
 

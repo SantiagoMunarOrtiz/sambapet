@@ -42,6 +42,24 @@ async function sendViaDirectTlsSmtp(input: {
   html: string;
   text: string;
 }): Promise<{ ok: boolean; messageId: string | null; error: string | null }> {
+  // MED-01: Strictly sanitize all SMTP envelope and header fields against CRLF / Command Injection
+  const stripSmtpControl = (val: string) => val.replace(/[\r\n\0]/g, "").trim();
+  const stripAngleAndControl = (val: string) => val.replace(/[\r\n\0<>]/g, "").trim();
+
+  const safeUser = stripAngleAndControl(input.user);
+  const safeTo = stripAngleAndControl(input.to);
+  const safeFrom = stripSmtpControl(input.from);
+  const safeReplyTo = input.replyTo ? stripAngleAndControl(input.replyTo) : undefined;
+  const safeSubject = stripSmtpControl(input.subject);
+
+  if (!safeTo || !safeTo.includes("@")) {
+    return {
+      ok: false,
+      messageId: null,
+      error: "Destinatario SMTP inválido o bloqueado por sanitización CRLF.",
+    };
+  }
+
   return new Promise((resolve) => {
     const socket = tls.connect(
       { host: input.host, port: input.port, servername: input.host, rejectUnauthorized: true },
@@ -86,29 +104,29 @@ async function sendViaDirectTlsSmtp(input: {
           sendLine("AUTH LOGIN");
         } else if (step === 2 && code === 334) {
           step = 3;
-          sendLine(Buffer.from(input.user, "utf8").toString("base64"));
+          sendLine(Buffer.from(safeUser, "utf8").toString("base64"));
         } else if (step === 3 && code === 334) {
           step = 4;
           sendLine(Buffer.from(input.pass, "utf8").toString("base64"));
         } else if (step === 4 && code === 235) {
           step = 5;
-          sendLine(`MAIL FROM:<${input.user}>`);
+          sendLine(`MAIL FROM:<${safeUser}>`);
         } else if (step === 5 && code === 250) {
           step = 6;
-          sendLine(`RCPT TO:<${input.to}>`);
+          sendLine(`RCPT TO:<${safeTo}>`);
         } else if (step === 6 && (code === 250 || code === 251)) {
           step = 7;
           sendLine("DATA");
         } else if (step === 7 && code === 354) {
           step = 8;
           const msgId = `<${crypto.randomUUID()}@quavite.co>`;
-          const encodedSubject = `=?UTF-8?B?${Buffer.from(input.subject, "utf8").toString("base64")}?=`;
+          const encodedSubject = `=?UTF-8?B?${Buffer.from(safeSubject, "utf8").toString("base64")}?=`;
           const headers = [
             `Message-ID: ${msgId}`,
             `Date: ${new Date().toUTCString()}`,
-            `From: ${input.from}`,
-            `To: <${input.to}>`,
-            ...(input.replyTo ? [`Reply-To: <${input.replyTo}>`] : []),
+            `From: ${safeFrom}`,
+            `To: <${safeTo}>`,
+            ...(safeReplyTo ? [`Reply-To: <${safeReplyTo}>`] : []),
             `Subject: ${encodedSubject}`,
             "MIME-Version: 1.0",
             'Content-Type: text/html; charset="UTF-8"',

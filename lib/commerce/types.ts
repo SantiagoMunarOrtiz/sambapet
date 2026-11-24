@@ -106,6 +106,7 @@ export interface StaffAccount {
   recoveryCodeHashes?: string[];
   lastUsedTotpStep?: number;
   sessionVersion?: number;
+  credentialVersion?: number;
   failedLoginAttempts?: number;
   lockedUntil?: string | null;
   createdAt: string;
@@ -795,8 +796,12 @@ export interface Order {
   amountDueNowCop?: number;
   /** Amount already paid online */
   paidAmountCop?: number;
+  /** Cumulative amount refunded via payment gateway across completed RMAs */
+  refundedAmountCop?: number;
   /** Remaining balance to collect upon delivery (0 for full prepaid orders) */
   remainingBalanceOnDeliveryCop?: number;
+  /** Marks synthetic or Vercel Preview test orders so they remain isolated from production metrics */
+  isTestOrder?: boolean;
   codControl?: OrderCodControlInfo;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
   paymentMethodLabel: string;

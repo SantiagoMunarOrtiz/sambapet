@@ -9,6 +9,7 @@ import {
   upsertPersistentCartSession,
 } from "@/lib/commerce/abandoned-carts";
 import {
+  assertEffectiveModuleAction,
   assertExecutiveAdminPermission,
   assertOwnerPermission,
   assertPermission,
@@ -22,6 +23,7 @@ import {
   isExecutiveAdminRole,
   isOwnerRole,
   recordLoginAttempt,
+  resolveEffectiveRolePermissions,
   revokeSessionToken,
   signSessionToken,
   validateActiveStaffSession,
@@ -136,6 +138,17 @@ import { site } from "@/lib/utils/site";
 import { clearCartAction } from "./cart";
 
 const ADMIN_SESSION_COOKIE = "quavite_admin_session";
+
+function safeRevalidatePaths(...paths: string[]) {
+  for (const p of paths) {
+    if (!p || p === "/admin") continue;
+    try {
+      revalidatePath(p);
+    } catch {
+      // Ignore non-request context revalidation errors in tests or background workers
+    }
+  }
+}
 
 async function getClientIpAndHost() {
   const h = await headers();
@@ -385,7 +398,7 @@ export async function loginAdminAction(input: {
   });
 
   const snapshot = buildAdminDashboardSnapshotForSession(boundSession);
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return { ok: true, session: boundSession, snapshot };
 }
 
@@ -768,7 +781,7 @@ export async function completeAdminStep2TotpLoginAction(input: {
   });
 
   const snapshot = buildAdminDashboardSnapshotForSession(activeSession);
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return {
     ok: true,
     session: activeSession,
@@ -805,7 +818,7 @@ export async function logoutAdminAction(): Promise<void> {
     }
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
 }
 
 export async function switchAdminRoleAction(role: UserRole): Promise<AdminSession> {
@@ -860,7 +873,7 @@ export async function switchAdminRoleAction(role: UserRole): Promise<AdminSessio
     db.activeAdminSessionToken = null;
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return session;
 }
 
@@ -926,6 +939,7 @@ export async function calculateCheckoutPreviewAction(input: {
     declaredValueCop: input.subtotalCop,
   });
 
+  await commerceDb.ensureHydrated();
   const { discountCheck, codSettings } = commerceDb.read((db) => ({
     discountCheck: evaluateDiscountCode(
       db,
@@ -981,6 +995,7 @@ export async function submitCheckoutOrderAction(input: {
   }
 
   // Compute authoritative server-side shipping quote for the selected carrier
+  await commerceDb.ensureHydrated();
   const { subtotalCop, totalWeightGrams } = commerceDb.read((db) => {
     let sub = 0;
     let weight = 0;
@@ -1066,9 +1081,9 @@ export async function submitCheckoutOrderAction(input: {
     order.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID"
   ) {
     await clearCartAction();
-    revalidatePath("/");
-    revalidatePath("/products");
-    revalidatePath("/admin");
+    safeRevalidatePaths("/");
+    safeRevalidatePaths("/products");
+    safeRevalidatePaths("/admin");
 
     return {
       orderId: order.id,
@@ -1110,9 +1125,9 @@ export async function submitCheckoutOrderAction(input: {
     await clearCartAction();
   }
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
 
   return {
     orderId: order.id,
@@ -1271,7 +1286,7 @@ export async function sendCartReminderEmailNowAction(input: {
     }
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
 
   return {
     ok: true as const,
@@ -1306,8 +1321,8 @@ export async function restoreAbandonedCartAction(recoveryToken: string) {
     maxAge: 60 * 60 * 24 * 14,
   });
 
-  revalidatePath("/cart");
-  revalidatePath("/checkout");
+  safeRevalidatePaths("/cart");
+  safeRevalidatePaths("/checkout");
   return {
     ok: true as const,
     cart: {
@@ -1408,10 +1423,10 @@ export async function executeSandboxWompiTransactionAction(input: {
     errorMessage: null,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
 
   return {
     ok: true as const,
@@ -1442,6 +1457,7 @@ export async function searchPublicOrderTrackingAction(input: {
     };
   }
 
+  await commerceDb.ensureHydrated();
   await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
   if (input.wompiTransactionId && input.wompiTransactionId.trim()) {
     await verifyAndSyncTransactionFromWompiApi({
@@ -1489,9 +1505,9 @@ export async function adminAdjustInventoryAction(input: {
     assignedWarehouseId: session.assignedWarehouseId,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -1546,8 +1562,8 @@ export async function adminCreateProductAction(input: {
     });
 
     try {
-      revalidatePath("/");
-      revalidatePath("/products");
+      safeRevalidatePaths("/");
+      safeRevalidatePaths("/products");
     } catch {
       // Ignore revalidation context errors
     }
@@ -1581,7 +1597,7 @@ export async function adminCreateTransferAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return transfer;
 }
 
@@ -1607,9 +1623,9 @@ export async function adminReceiveTransferAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return transfer;
 }
 
@@ -1633,7 +1649,7 @@ export async function adminCreatePurchaseOrderAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return po;
 }
 
@@ -1659,9 +1675,9 @@ export async function adminReceivePurchaseOrderAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -1698,7 +1714,7 @@ export async function adminUpdateOrderStatusAction(input: {
       reference: targetOrder.paymentTransactionRef,
       actor: `Confirmación Auditada Transferencia (${session.email})`,
     });
-    revalidatePath("/admin");
+    safeRevalidatePaths("/admin");
     return res.order;
   }
 
@@ -1708,9 +1724,9 @@ export async function adminUpdateOrderStatusAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return ord;
 }
 
@@ -1745,8 +1761,8 @@ export async function adminCreateShipmentAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return shipment;
 }
 
@@ -1762,7 +1778,22 @@ export async function adminAppendTrackingEventAction(input: {
   trackingNumber?: string;
   estimatedDeliveryAt?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "shipping:write");
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWhId } = commerceDb.read((db) => {
+    const shp = db.shipments.find((s) => s.id === input.shipmentId);
+    return {
+      customRoles: db.customRoles ?? [],
+      targetWhId: shp?.warehouseId ?? null,
+    };
+  });
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "shipping",
+    ["edit", "create"],
+    "shipping:write",
+    targetWhId,
+  );
 
   const res = await registerShipmentTrackingEvent({
     shipmentId: input.shipmentId,
@@ -1776,8 +1807,8 @@ export async function adminAppendTrackingEventAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return res;
 }
 
@@ -1792,10 +1823,25 @@ export async function adminCreateReturnAction(input: {
   customerComments?: string;
   resolutionType: "REFUND" | "PARTIAL_REFUND" | "EXCHANGE";
 }) {
-  assertPermission(await getAdminSessionAction(), "returns:write");
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWhId } = commerceDb.read((db) => {
+    const ord = db.orders.find((o) => o.id === input.orderId);
+    return {
+      customRoles: db.customRoles ?? [],
+      targetWhId: ord?.allocations[0]?.warehouseId ?? null,
+    };
+  });
+  assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "returns",
+    ["create", "edit"],
+    "returns:write",
+    targetWhId,
+  );
 
   const rma = await createReturnRequest(input);
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return rma;
 }
 
@@ -1808,14 +1854,51 @@ export async function adminInspectReturnAction(input: {
   refundAmountCop?: number;
   inspectionNotes?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "returns:write");
-  const targetWarehouseId = commerceDb.read((db) => {
-    if (input.warehouseId) return input.warehouseId;
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWarehouseId, rmaRefundCop } = commerceDb.read((db) => {
     const rmaRecord = db.returns.find((r) => r.id === input.returnId);
     const ord = rmaRecord ? db.orders.find((o) => o.id === rmaRecord.orderId) : undefined;
-    return ord?.allocations[0]?.warehouseId ?? db.warehouses[0]?.id ?? "wh-bog-01";
+    const whId =
+      input.warehouseId ??
+      rmaRecord?.items[0]?.targetWarehouseId ??
+      ord?.allocations[0]?.warehouseId ??
+      db.warehouses[0]?.id ??
+      "wh-bog-01";
+    return {
+      customRoles: db.customRoles ?? [],
+      targetWarehouseId: whId,
+      rmaRefundCop:
+        input.refundAmountCop !== undefined
+          ? input.refundAmountCop
+          : (rmaRecord?.refundAmountCop ?? 0),
+    };
   });
-  assertWarehouseScope(session, targetWarehouseId);
+  const { session, effectiveAccess } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "returns",
+    ["edit", "approve"],
+    "returns:write",
+    targetWarehouseId,
+  );
+
+  // CRIT-03: Approving a monetary gateway refund (> $0 COP) requires executive permission
+  // (OWNER / ADMIN_PRO) or explicit 'approve' permission on returns/orders
+  if (input.decision === "APPROVE_AND_COMPLETE" && rmaRefundCop > 0) {
+    const canApproveRefund =
+      effectiveAccess.isExecutive ||
+      session.role === "ADMIN" ||
+      session.role === "SALES_MANAGER" ||
+      Boolean(
+        effectiveAccess.modulePermissions.returns?.includes("approve") ||
+          effectiveAccess.modulePermissions.orders?.includes("approve"),
+      );
+    if (!canApproveRefund) {
+      throw new Error(
+        `Acceso denegado (CRIT-03): El puesto '${effectiveAccess.roleName}' puede inspeccionar inventario de devoluciones pero no está autorizado para aprobar reembolsos monetarios por pasarela ($${rmaRefundCop.toLocaleString("es-CO")} COP).`,
+      );
+    }
+  }
 
   const rma = await processReturnInspection({
     ...input,
@@ -1823,9 +1906,9 @@ export async function adminInspectReturnAction(input: {
     actorEmail: session.email,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return rma;
 }
 
@@ -1882,7 +1965,7 @@ export async function adminCreateDiscountAction(input: {
     return disc;
   });
 
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return created;
 }
 
@@ -1930,8 +2013,8 @@ export async function adminUpdateProductAction(input: {
       actorRole: session.role,
     });
     try {
-      revalidatePath("/");
-      revalidatePath("/products");
+      safeRevalidatePaths("/");
+      safeRevalidatePaths("/products");
     } catch {
       // Ignore revalidation context errors
     }
@@ -1960,13 +2043,16 @@ export async function adminUpdateLowStockThresholdAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return updated;
 }
 
 export async function adminGetOrderTraceabilityAction(orderIdOrNumber: string) {
-  assertPermission(await getAdminSessionAction(), "orders:read");
-  return commerceDb.read((db) => getOrderCompleteTraceability(db, orderIdOrNumber));
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+  }
+  return commerceDb.read((db) => getOrderCompleteTraceability(db, orderIdOrNumber, session));
 }
 
 export async function adminDeleteProductAction(productId: string) {
@@ -1978,8 +2064,8 @@ export async function adminDeleteProductAction(productId: string) {
       actorRole: session.role,
     });
     try {
-      revalidatePath("/");
-      revalidatePath("/products");
+      safeRevalidatePaths("/");
+      safeRevalidatePaths("/products");
     } catch {
       // Ignore revalidation context errors
     }
@@ -2009,7 +2095,7 @@ export async function adminCreateWarehouseAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return wh;
 }
 
@@ -2020,7 +2106,7 @@ export async function adminDeleteWarehouseAction(warehouseId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2040,7 +2126,7 @@ export async function adminCreateSupplierAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return sup;
 }
 
@@ -2051,7 +2137,7 @@ export async function adminDeleteSupplierAction(supplierId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2073,7 +2159,7 @@ export async function adminUpsertCustomerAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return cust;
 }
 
@@ -2088,7 +2174,7 @@ export async function adminUpdateCustomerTierAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return cust;
 }
 
@@ -2099,7 +2185,7 @@ export async function adminDeleteCustomerAction(customerId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2110,7 +2196,7 @@ export async function adminRestoreCustomerAction(customerId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return cust;
 }
 
@@ -2121,7 +2207,7 @@ export async function adminDeleteOrderAction(orderId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2132,7 +2218,7 @@ export async function adminDeleteDiscountAction(discountId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2150,9 +2236,9 @@ export async function adminClearOperationalDataAction() {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return { ok: true };
 }
 
@@ -2163,20 +2249,20 @@ export async function adminRunAutomationRulesAction() {
     autoReceivePendingPOs: true,
     actorEmail: session.email,
   });
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return report;
 }
 
 export async function adminRunFullE2EAutomationAction() {
   const session = assertPermission(await getAdminSessionAction(), "inventory:write");
   const report = await runFullEndToEndAutomationPipeline(session.email);
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return report;
 }
 
@@ -2197,8 +2283,8 @@ export async function adminUpdateOrderFulfillmentAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return order;
 }
 
@@ -2227,10 +2313,10 @@ export async function adminReconcilePaymentAction(input: {
           "Integridad de Pagos: No se encontró evidencia autoritativa en Wompi API para conciliar este pedido en producción.",
       );
     }
-    revalidatePath("/");
-    revalidatePath("/products");
-    revalidatePath("/admin");
-    revalidatePath("/rastrear");
+    safeRevalidatePaths("/");
+    safeRevalidatePaths("/products");
+    safeRevalidatePaths("/admin");
+    safeRevalidatePaths("/rastrear");
     return {
       order: liveSync.order,
       duplicateIgnored: liveSync.duplicateIgnored,
@@ -2259,10 +2345,10 @@ export async function adminReconcilePaymentAction(input: {
     isReconciliation: true,
   });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return res;
 }
 
@@ -2272,7 +2358,7 @@ export async function adminReconcilePaymentAction(input: {
 export async function adminProcessAbandonedCartsAction() {
   assertPermission(await getAdminSessionAction(), "orders:write");
   const report = await evaluateAndProcessAbandonedCarts();
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return report;
 }
 
@@ -2287,7 +2373,7 @@ export async function adminUpdateAbandonedCartConfigAction(
     "configuración de recuperación de carritos abandonados",
   );
   const cfg = await updateAbandonedCartConfig(partial, session.email);
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return cfg;
 }
 
@@ -2311,7 +2397,7 @@ export async function adminSetWompiLiveAuthorizationAction(authorized: boolean) 
     authorized,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return state;
 }
 
@@ -2338,10 +2424,10 @@ export async function adminSyncTransactionWithWompiApiAction(input: {
     wompiTransactionId: input.externalTransactionId ?? undefined,
     actor: `Conciliación API Oficial Wompi (${session.email})`,
   });
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return res;
 }
 
@@ -2358,7 +2444,7 @@ export async function adminMarkPaymentSettledInBankAction(input: {
     disbursementReference: input.disbursementReference,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return tx;
 }
 
@@ -2411,8 +2497,8 @@ export async function adminSaveWompiCredentialsAction(input: {
   });
 
   const merchantCheck = await fetchWompiMerchantAccount();
-  revalidatePath("/admin");
-  revalidatePath("/checkout");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/checkout");
   return {
     ok: true,
     merchantCheck,
@@ -2430,6 +2516,7 @@ export async function getPublishedReviewsAction(filters?: {
   rating?: number;
   verifiedOnly?: boolean;
 }) {
+  await commerceDb.ensureHydrated();
   return commerceDb.read((db) => {
     const mergedStorefrontReviews = generateStorefrontReviews357(db.reviews);
     const summaryData = getPublishedReviewsAndSummary(
@@ -2439,6 +2526,14 @@ export async function getPublishedReviewsAction(filters?: {
       },
       filters,
     );
+    // HIGH-03: Never expose private customerEmail, orderId, orderItemId, or orderNumber to public visitors
+    const publicSafeReviews = summaryData.reviews.map((r) => ({
+      ...r,
+      customerEmail: "",
+      orderId: null,
+      orderItemId: null,
+      orderNumber: null,
+    }));
     const catalogProducts = db.products
       .filter((p) => p.status === "ACTIVE")
       .map((p) => ({
@@ -2451,6 +2546,7 @@ export async function getPublishedReviewsAction(filters?: {
       }));
     return {
       ...summaryData,
+      reviews: publicSafeReviews,
       catalogProducts,
     };
   });
@@ -2476,6 +2572,7 @@ export async function verifyReviewPurchaseEligibilityAction(input: {
     };
   }
 
+  await commerceDb.ensureHydrated();
   return commerceDb.read((db) => {
     const res = verifyCustomerPurchaseEligibility(db, {
       productIdOrHandle: input.productHandle,
@@ -2546,10 +2643,10 @@ export async function submitCustomerReviewAction(input: {
     autoPublish: true,
   });
 
-  revalidatePath("/");
-  revalidatePath("/resenas");
-  revalidatePath(`/products/${review.productHandle}`);
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/resenas");
+  safeRevalidatePaths(`/products/${review.productHandle}`);
+  safeRevalidatePaths("/admin");
   return review;
 }
 
@@ -2570,10 +2667,10 @@ export async function adminModerateReviewAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/");
-  revalidatePath("/resenas");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/resenas");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2587,8 +2684,8 @@ export async function adminDispatchReviewInvitationsAction() {
     siteBaseUrl: baseUrl,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
-  revalidatePath("/resenas");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/resenas");
   return res;
 }
 
@@ -2616,10 +2713,10 @@ export async function adminImportReviewsAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/");
-  revalidatePath("/resenas");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/resenas");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return imported;
 }
 
@@ -2632,10 +2729,10 @@ export async function adminRestoreHistoricalReviewsAction() {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/");
-  revalidatePath("/resenas");
-  revalidatePath("/products");
-  revalidatePath("/admin");
+  safeRevalidatePaths("/");
+  safeRevalidatePaths("/resenas");
+  safeRevalidatePaths("/products");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2654,8 +2751,8 @@ export async function adminConfirmCodOrderAction(input: {
     ...input,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
   return updated;
 }
 
@@ -2678,9 +2775,9 @@ export async function adminUpdateCodDeliveryAndSettlementAction(input: {
     ...input,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
-  revalidatePath("/rastrear");
-  revalidatePath("/products");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
+  safeRevalidatePaths("/products");
   return updated;
 }
 
@@ -2693,8 +2790,8 @@ export async function adminUpdateCodSettingsAction(input: Partial<CodWorkflowSet
     ...input,
     actorEmail: session.email,
   });
-  revalidatePath("/admin");
-  revalidatePath("/checkout");
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/checkout");
   return settings;
 }
 
@@ -2723,7 +2820,7 @@ export async function adminUpsertStaffAccountAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   const { password: _p, securityPin: _pin, totpSecret: _totp, recoveryCodeHashes: _rec, ...safeStaff } = staff;
   return safeStaff;
 }
@@ -2745,7 +2842,7 @@ export async function adminToggleStaffAccountActiveAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   const { password: _p, securityPin: _pin, totpSecret: _totp, recoveryCodeHashes: _rec, ...safeStaff } = staff;
   return safeStaff;
 }
@@ -2764,7 +2861,7 @@ export async function adminDeleteStaffAccountAction(staffId: string) {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2800,7 +2897,7 @@ export async function adminPrepareOrConfirmTotpEnrollmentAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2825,7 +2922,7 @@ export async function adminUpsertCustomRoleAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return roleDef;
 }
 
@@ -2846,7 +2943,7 @@ export async function adminArchiveCustomRoleAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return res;
 }
 
@@ -2863,7 +2960,7 @@ export async function adminUpdateCustomerPrivacySicAction(input: {
     actorEmail: session.email,
     actorRole: session.role,
   });
-  revalidatePath("/admin");
+  safeRevalidatePaths("/admin");
   return cust;
 }
 

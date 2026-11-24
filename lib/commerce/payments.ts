@@ -108,31 +108,42 @@ export function inspectWompiConfiguration(options?: {
   eventsSecretOverride?: string;
   runtimeLiveAuthorized?: boolean;
 }): WompiConfigurationAudit {
+  const isVercelPreview =
+    process.env.VERCEL_ENV === "preview" &&
+    !options?.envOverride &&
+    !options?.publicKeyOverride;
+
   const rawEnv = (
     options?.envOverride ??
-    process.env.WOMPI_ENVIRONMENT ??
+    (isVercelPreview ? "sandbox" : process.env.WOMPI_ENVIRONMENT) ??
     ""
   )
     .trim()
     .toLowerCase();
 
-  const pubKey = (
+  const rawPubKey = (
     options?.publicKeyOverride ??
     process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY ??
     process.env.WOMPI_PUBLIC_KEY ??
     ""
   ).trim();
-  const prvKey = (options?.privateKeyOverride ?? process.env.WOMPI_PRIVATE_KEY ?? "").trim();
-  const intSecret = (
+  const rawPrvKey = (options?.privateKeyOverride ?? process.env.WOMPI_PRIVATE_KEY ?? "").trim();
+  const rawIntSecret = (
     options?.integritySecretOverride ??
     process.env.WOMPI_INTEGRITY_SECRET ??
     ""
   ).trim();
-  const evtSecret = (
+  const rawEvtSecret = (
     options?.eventsSecretOverride ??
     process.env.WOMPI_EVENTS_SECRET ??
     ""
   ).trim();
+
+  // CRIT-05: In Vercel Preview deployments, never inherit live production keys (pub_prod_ / prv_prod_ / prod_)
+  const pubKey = isVercelPreview && rawPubKey.startsWith("pub_prod_") ? "" : rawPubKey;
+  const prvKey = isVercelPreview && rawPrvKey.startsWith("prv_prod_") ? "" : rawPrvKey;
+  const intSecret = isVercelPreview && rawIntSecret.startsWith("prod_") ? "" : rawIntSecret;
+  const evtSecret = isVercelPreview && rawEvtSecret.startsWith("prod_") ? "" : rawEvtSecret;
 
   const environment: WompiEnvironmentMode =
     rawEnv === "production" || rawEnv === "prod" || (!rawEnv && pubKey.startsWith("pub_prod_"))
@@ -187,8 +198,9 @@ export function inspectWompiConfiguration(options?: {
   const hasEventsSecret = Boolean(evtSecret);
 
   const livePaymentsAuthorized =
-    Boolean(options?.runtimeLiveAuthorized) ||
-    process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true";
+    !isVercelPreview &&
+    (Boolean(options?.runtimeLiveAuthorized) ||
+      process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true");
 
   const readyForLiveProduction =
     environment === "PRODUCTION" &&
@@ -822,15 +834,24 @@ export function validateAuthoritativeOrderPayment(input: {
   merchantId?: string | null;
   providerEnvironment?: "PRODUCTION" | "SANDBOX" | "prod" | "test" | null;
 }): { valid: boolean; error?: string } {
-  const isShippingAdvanceOnly =
+  const isShippingAdvanceMode =
     input.order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
     (input.order.amountDueNowCop ?? 0) > 0 &&
-    (input.order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
-    input.order.paymentStatus !== "partially_paid";
+    (input.order.remainingBalanceOnDeliveryCop ?? 0) > 0;
+  const freightAdvanceCop = input.order.amountDueNowCop ?? input.order.shippingCost;
+  const freightAdvanceInCents = Math.round(freightAdvanceCop * 100);
+  // CRIT-02: Allow idempotent re-verification of the freight advance ($15,000 COP) when already partially_paid
+  const isRepeatedShippingAdvanceNotification =
+    isShippingAdvanceMode &&
+    input.order.paymentStatus === "partially_paid" &&
+    typeof input.amountInCents === "number" &&
+    Math.round(input.amountInCents) === freightAdvanceInCents;
 
-  const expectedCop = isShippingAdvanceOnly
-    ? (input.order.amountDueNowCop ?? input.order.shippingCost)
-    : input.order.total;
+  const isShippingAdvanceOnly =
+    (isShippingAdvanceMode && input.order.paymentStatus !== "partially_paid") ||
+    isRepeatedShippingAdvanceNotification;
+
+  const expectedCop = isShippingAdvanceOnly ? freightAdvanceCop : input.order.total;
   const expectedAmountInCents = Math.round(expectedCop * 100);
   const expectedCurrency = input.order.currencyCode || "COP";
 
@@ -1031,7 +1052,9 @@ export async function createPaymentGatewaySession(
     : undefined;
 
   // 1. WOMPI BANCOLOMBIA OFFICIAL WEB CHECKOUT (PRODUCTION OR SANDBOX, including COD_SHIPPING_PREPAID freight advance)
-  if (isWompiGateway) {
+  // CRIT-05: In Vercel Preview deployments (VERCEL_ENV === "preview"), never redirect to live production Wompi or Mercado Pago
+  const isPreviewSandboxForced = process.env.VERCEL_ENV === "preview";
+  if (isWompiGateway && !isPreviewSandboxForced) {
     const wompiPubKey = (
       process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY ?? process.env.WOMPI_PUBLIC_KEY
     )?.trim();
@@ -1074,7 +1097,7 @@ export async function createPaymentGatewaySession(
   }
 
   // 2. MERCADO PAGO / MERCADO LIBRE REAL CHECKOUT PRO API (WEB & MOBILE / FLUTTER CUSTOM TABS)
-  if (order.paymentProvider === "MERCADO_PAGO") {
+  if (order.paymentProvider === "MERCADO_PAGO" && !isPreviewSandboxForced) {
     const mpAccessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
     if (mpAccessToken) {
       try {
