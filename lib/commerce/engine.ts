@@ -478,13 +478,42 @@ export async function adjustInventoryStock(input: {
     );
   }
   return commerceDb.withTransaction((db, outbox) => {
-    const level = db.inventoryLevels.find(
+    let level = db.inventoryLevels.find(
       (l) => l.variantId === input.variantId && l.warehouseId === input.warehouseId,
     );
     if (!level) {
-      throw new Error(
-        `No existe registro de inventario para la variante ${input.variantId} en la bodega ${input.warehouseId}.`,
+      const prodForLevel = db.products.find((p) =>
+        p.variants.some((v) => v.id === input.variantId),
       );
+      const varForLevel = prodForLevel?.variants.find((v) => v.id === input.variantId);
+      const whExists = db.warehouses.some((w) => w.id === input.warehouseId);
+      if (!prodForLevel || !varForLevel || !whExists) {
+        throw new Error(
+          `No existe registro de inventario para la variante ${input.variantId} en la bodega ${input.warehouseId}.`,
+        );
+      }
+      level = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        variantId: varForLevel.id,
+        productId: prodForLevel.id,
+        sku: varForLevel.sku,
+        warehouseId: input.warehouseId,
+        locationCode: "A-01-01",
+        onHand: 0,
+        available: 0,
+        committed: 0,
+        unavailable: 0,
+        reserved: 0,
+        damaged: 0,
+        qualityControl: 0,
+        safetyStock: 0,
+        incoming: 0,
+        reorderPoint: 10,
+        reorderQuantity: 25,
+        unitCost: varForLevel.purchaseCost,
+        updatedAt: new Date().toISOString(),
+      };
+      db.inventoryLevels.push(level);
     }
 
     const product = db.products.find((p) => p.id === level.productId);
@@ -911,13 +940,35 @@ export async function createPurchaseOrder(input: {
     db.purchaseOrders.unshift(po);
 
     // Track incoming quantity on the target warehouse level (does NOT affect onHand yet)
-    const level = db.inventoryLevels.find(
+    let level = db.inventoryLevels.find(
       (l) => l.variantId === variant.id && l.warehouseId === input.warehouseId,
     );
-    if (level) {
-      level.incoming += input.quantityOrdered;
-      recomputeAndValidateInventoryLevel(level);
+    if (!level) {
+      level = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        variantId: variant.id,
+        productId: product.id,
+        sku: variant.sku,
+        warehouseId: input.warehouseId,
+        locationCode: "A-01-01",
+        onHand: 0,
+        available: 0,
+        committed: 0,
+        unavailable: 0,
+        reserved: 0,
+        damaged: 0,
+        qualityControl: 0,
+        safetyStock: 0,
+        incoming: 0,
+        reorderPoint: 10,
+        reorderQuantity: 25,
+        unitCost: input.unitCost > 0 ? input.unitCost : variant.purchaseCost,
+        updatedAt: new Date().toISOString(),
+      };
+      db.inventoryLevels.push(level);
     }
+    level.incoming += input.quantityOrdered;
+    recomputeAndValidateInventoryLevel(level);
 
     outbox.audit({
       actorEmail: input.actorEmail ?? "admin@quavite.co",
@@ -956,10 +1007,40 @@ export async function receivePurchaseOrderStock(input: {
       throw new Error(`Cantidad a recibir inválida. Pendiente: ${pending} unidades.`);
     }
 
-    const level = db.inventoryLevels.find(
+    let level = db.inventoryLevels.find(
       (l) => l.variantId === line.variantId && l.warehouseId === po.warehouseId,
     );
-    if (!level) throw new Error("Nivel de inventario en bodega destino no encontrado.");
+    if (!level) {
+      const prodForPo = db.products.find((p) =>
+        p.variants.some((v) => v.id === line.variantId),
+      );
+      const varForPo = prodForPo?.variants.find((v) => v.id === line.variantId);
+      if (!prodForPo || !varForPo) {
+        throw new Error("Nivel de inventario en bodega destino no encontrado.");
+      }
+      level = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        variantId: varForPo.id,
+        productId: prodForPo.id,
+        sku: varForPo.sku,
+        warehouseId: po.warehouseId,
+        locationCode: "A-01-01",
+        onHand: 0,
+        available: 0,
+        committed: 0,
+        unavailable: 0,
+        reserved: 0,
+        damaged: 0,
+        qualityControl: 0,
+        safetyStock: 0,
+        incoming: line.quantityOrdered,
+        reorderPoint: 10,
+        reorderQuantity: 25,
+        unitCost: line.unitCost > 0 ? line.unitCost : varForPo.purchaseCost,
+        updatedAt: new Date().toISOString(),
+      };
+      db.inventoryLevels.push(level);
+    }
 
     const prevOnHand = level.onHand;
     const prevAvail = level.available;
@@ -1870,18 +1951,20 @@ export async function createCheckoutOrder(input: {
         tags: isWholesale ? ["B2B", "Nuevo Cliente"] : ["Nuevo Cliente"],
         segments: [input.customer.department],
         internalNotes: null,
-        totalOrders: 1,
-        totalSpentCop: total,
+        totalOrders: isFullCodImmediateCommit ? 1 : 0,
+        totalSpentCop: isFullCodImmediateCommit ? total : 0,
         addresses: [addressObj],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
       db.customers.unshift(customer);
     } else {
-      customer.totalOrders += 1;
-      customer.totalSpentCop += total;
-      if (!customer.tags.includes("Cliente Recurrente")) {
-        customer.tags.push("Cliente Recurrente");
+      if (isFullCodImmediateCommit) {
+        customer.totalOrders += 1;
+        customer.totalSpentCop += total;
+        if (!customer.tags.includes("Cliente Recurrente")) {
+          customer.tags.push("Cliente Recurrente");
+        }
       }
       customer.addresses.unshift(addressObj);
       customer.updatedAt = new Date().toISOString();
@@ -1942,12 +2025,12 @@ export async function createCheckoutOrder(input: {
     const codControl: OrderCodControlInfo = {
       codPaymentMode: effectiveCodMode,
       preferredCarrierCode: isCodWorkflow ? "COORDINADORA" : input.carrierCode,
-      confirmationStatus: isCodWorkflow ? "AWAITING_CONFIRMATION" : "CONFIRMED_BY_CUSTOMER",
+      confirmationStatus: "AWAITING_CONFIRMATION",
       confirmationChannel: db.codSettings?.automatedMessagingConfigured
         ? "WHATSAPP_MANUAL"
         : "API_UNCONFIGURED",
-      confirmedAt: isCodWorkflow ? null : nowIso,
-      confirmedBy: isCodWorkflow ? null : customer.email,
+      confirmedAt: null,
+      confirmedBy: null,
       shippingPrepaymentRequired: effectiveCodMode === "COD_SHIPPING_PREPAID",
       shippingPrepaidAmountCop: 0,
       shippingPrepaidAt: null,
@@ -1956,11 +2039,9 @@ export async function createCheckoutOrder(input: {
       paidAmountCop: 0,
       remainingBalanceOnDeliveryCop,
       codDeliveryStatus:
-        effectiveCodMode === "COD_SHIPPING_PREPAID"
+        effectiveCodMode === "COD_SHIPPING_PREPAID" || !isCodWorkflow
           ? "AWAITING_SHIPPING_PAYMENT"
-          : isCodWorkflow
-            ? "AWAITING_CONFIRMATION"
-            : "READY_FOR_DISPATCH",
+          : "AWAITING_CONFIRMATION",
       carrierSettlementStatus: isCodWorkflow ? "COLLECTION_PENDING" : "NOT_APPLICABLE",
       carrierSettlementRef: null,
       carrierSettledAt: null,
@@ -2372,11 +2453,37 @@ function confirmOrderPaymentInternal(
     if (order.codControl) {
       order.codControl.paidAmountCop = order.total;
       order.codControl.remainingBalanceOnDeliveryCop = 0;
-      if (order.codControl.codPaymentMode !== "FULL_PREPAID") {
+      if (order.codControl.codPaymentMode === "FULL_PREPAID") {
+        order.codControl.confirmationStatus = "CONFIRMED_BY_CUSTOMER";
+        order.codControl.confirmedAt = order.codControl.confirmedAt ?? nowIso;
+        order.codControl.confirmedBy = order.codControl.confirmedBy ?? order.customerEmail;
+        order.codControl.codDeliveryStatus = "READY_FOR_DISPATCH";
+      } else {
         order.codControl.codDeliveryStatus = "COD_COLLECTION_CONFIRMED";
         order.codControl.carrierSettlementStatus =
           "COLLECTED_BY_CARRIER_SETTLEMENT_PENDING";
       }
+    }
+  }
+
+  // Credit customer's confirmed order count & totalSpentCop upon authoritative payment confirmation
+  // (for orders that were not already credited on COD_FULL_ON_DELIVERY creation)
+  const wasFullCodImmediateCommit =
+    order.paymentProvider === "CASH_ON_DELIVERY" &&
+    (order.codControl?.codPaymentMode ?? "COD_FULL_ON_DELIVERY") === "COD_FULL_ON_DELIVERY";
+  if (!wasFullCodImmediateCommit) {
+    const cust = db.customers.find(
+      (c) =>
+        c.id === order.customerId ||
+        c.email.toLowerCase() === order.customerEmail.toLowerCase(),
+    );
+    if (cust) {
+      cust.totalOrders = (cust.totalOrders ?? 0) + 1;
+      cust.totalSpentCop = (cust.totalSpentCop ?? 0) + (order.paidAmountCop ?? order.total);
+      if (cust.totalOrders > 1 && !cust.tags.includes("Cliente Recurrente")) {
+        cust.tags.push("Cliente Recurrente");
+      }
+      cust.updatedAt = nowIso;
     }
   }
 

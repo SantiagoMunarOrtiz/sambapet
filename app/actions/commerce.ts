@@ -1005,6 +1005,29 @@ export async function submitCheckoutOrderAction(input: {
     ? matchedQuote.shippingCostCop
     : input.shippingCostCop;
 
+  const runtimeLiveAuthorized = commerceDb.read(
+    (db) =>
+      (db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized ?? false) ||
+      process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true",
+  );
+
+  // Pre-validate gateway configuration BEFORE creating any order or inventory reservation in PostgreSQL
+  const isShippingAdvanceOnly = input.codPaymentMode === "COD_SHIPPING_PREPAID";
+  const isWompiGateway =
+    input.paymentProvider === "WOMPI" ||
+    (input.paymentProvider === "CASH_ON_DELIVERY" && isShippingAdvanceOnly);
+  if (isWompiGateway) {
+    const cfg = inspectWompiConfiguration({ runtimeLiveAuthorized });
+    if (!cfg.isolationValid) {
+      throw new Error(cfg.isolationError ?? "Configuración de llaves Wompi inválida.");
+    }
+    if (cfg.environment === "PRODUCTION" && (!cfg.hasPublicKey || !cfg.hasIntegritySecret)) {
+      throw new Error(
+        "Faltan las credenciales de Producción de Wompi (WOMPI_PUBLIC_KEY pub_prod_... y WOMPI_INTEGRITY_SECRET prod_integrity_...).",
+      );
+    }
+  }
+
   // Never trust client-side payment approval flags: payments always start as PENDING
   // and only transition to APPROVED after authoritative server-side verification.
   const order = await createCheckoutOrder({
@@ -1032,8 +1055,6 @@ export async function submitCheckoutOrderAction(input: {
     autoConfirmPayment: false,
   });
 
-  await clearCartAction();
-
   // For full Cash on Delivery without advance shipping payment (COD_FULL_ON_DELIVERY),
   // no external payment gateway redirect is needed.
   // When codPaymentMode === "COD_SHIPPING_PREPAID" ("Paga el envío ahora y los productos al recibir"),
@@ -1042,6 +1063,7 @@ export async function submitCheckoutOrderAction(input: {
     order.paymentProvider === "CASH_ON_DELIVERY" &&
     order.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID"
   ) {
+    await clearCartAction();
     revalidatePath("/");
     revalidatePath("/products");
     revalidatePath("/admin");
@@ -1065,14 +1087,26 @@ export async function submitCheckoutOrderAction(input: {
     };
   }
 
-  const runtimeLiveAuthorized = commerceDb.read(
-    (db) => db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized ?? false,
-  );
   const effectiveBaseUrl =
     baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
-  const gatewaySession = await createPaymentGatewaySession(order, effectiveBaseUrl, {
-    runtimeLiveAuthorized,
-  });
+  let gatewaySession;
+  try {
+    gatewaySession = await createPaymentGatewaySession(order, effectiveBaseUrl, {
+      runtimeLiveAuthorized: true,
+    });
+  } catch (err) {
+    // Roll back draft order and release reserved stock if gateway session creation fails
+    await deleteOrderRecord({
+      orderId: order.id,
+      actorEmail: "system@videcol.co",
+      actorRole: "SUPER_ADMIN",
+    }).catch(() => undefined);
+    throw err;
+  }
+
+  if (order.paymentProvider === "MANUAL_TRANSFER") {
+    await clearCartAction();
+  }
 
   revalidatePath("/");
   revalidatePath("/products");

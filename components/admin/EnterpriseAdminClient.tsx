@@ -777,20 +777,27 @@ export function EnterpriseAdminClient({
     return found?.id ?? "dashboard";
   }, [section]);
 
-  // Orders requiring attention (pending payment, pending COD confirmation, or paid/confirmed & unfulfilled)
+  // Orders requiring attention: ONLY confirmed orders (paid, partially_paid, full COD, or manual transfer)
+  // Unconfirmed online gateway sessions (where the buyer merely opened Wompi/Mercado Pago without paying)
+  // are never counted as completed purchases or actionable orders until payment is confirmed.
   const ordersRequiringAttention = useMemo(() => {
     return data.orders.filter((o) => {
       if (o.status === "cancelled") return false;
-      const needsCodConfirm =
+      const isFullCod =
         o.paymentProvider === "CASH_ON_DELIVERY" &&
-        o.codControl?.confirmationStatus === "AWAITING_CONFIRMATION";
+        o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID";
+      const needsCodConfirm =
+        isFullCod && o.codControl?.confirmationStatus === "AWAITING_CONFIRMATION";
       const needsShipment =
-        (o.paymentStatus === "paid" || o.paymentProvider === "CASH_ON_DELIVERY") &&
+        (o.paymentStatus === "paid" ||
+          o.paymentStatus === "partially_paid" ||
+          isFullCod) &&
         o.fulfillmentStatus !== "fulfilled" &&
         o.fulfillmentLifecycleStatus !== "DELIVERED" &&
         o.fulfillmentLifecycleStatus !== "SHIPPED";
-      const isPendingPayment = o.paymentStatus === "pending";
-      return needsCodConfirm || needsShipment || isPendingPayment;
+      const isManualTransferPending =
+        o.paymentProvider === "MANUAL_TRANSFER" && o.paymentStatus === "pending";
+      return needsCodConfirm || needsShipment || isManualTransferPending;
     });
   }, [data.orders]);
 
@@ -898,7 +905,7 @@ export function EnterpriseAdminClient({
   };
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F8FAFC] pt-[var(--header-h)] text-[#0F172A]">
+    <div className="min-h-dvh w-full max-w-full overflow-x-hidden bg-[#F8FAFC] text-[#0F172A]">
       {toast && (
         <div
           role="status"
@@ -912,19 +919,20 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
-      {/* Barra Superior Móvil + Riel Deslizable de Pestañas (< 1024px) */}
-      <div className="sticky top-[var(--header-h)] z-30 border-b border-slate-800 bg-[#0F172A] text-white shadow-md lg:hidden">
-        <div className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5">
+      {/* Barra Superior Móvil con Menú Hamburguesa Único (< 1024px) */}
+      <div className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A] text-white shadow-md lg:hidden">
+        <div className="flex w-full items-center justify-between gap-2 px-3.5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setMobileNavOpen(true)}
+              onClick={() => setMobileNavOpen((prev) => !prev)}
               aria-expanded={mobileNavOpen}
               aria-controls="admin-mobile-drawer"
               aria-label="Abrir menú de administración"
-              className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-bold text-white transition-colors hover:bg-slate-800"
             >
-              ☰ Menú
+              <span className="text-base leading-none">☰</span>
+              <span>Menú</span>
             </button>
             <div className="min-w-0">
               <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#10B981]">
@@ -937,47 +945,18 @@ export function EnterpriseAdminClient({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {canWriteProducts && (
-              <button
-                type="button"
-                onClick={handleShortcutCreateProduct}
-                className="rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white"
-              >
-                + Producto
-              </button>
-            )}
+            <Link
+              href="/"
+              className="inline-flex h-10 items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/90 px-3 text-xs font-bold text-white transition-colors hover:bg-slate-700"
+            >
+              <span>←</span>
+              <span>Volver a la tienda</span>
+            </Link>
           </div>
-        </div>
-
-        {/* Riel horizontal de pestañas principales para cambiar con 1 toque en celular */}
-        <div
-          role="tablist"
-          aria-label="Secciones del panel administrativo"
-          className="no-scrollbar flex snap-x snap-mandatory items-center gap-1.5 overflow-x-auto border-t border-slate-800/90 bg-slate-900/90 px-3 py-2"
-        >
-          {allowedPrimaryNavItems.map((item) => {
-            const active = activePrimaryGroup === item.id;
-            return (
-              <button
-                key={`mob-tab-${item.id}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSection(item.id)}
-                className={`shrink-0 snap-start rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                  active
-                    ? "bg-[#047857] text-white shadow-2xs"
-                    : "bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
         </div>
       </div>
 
-      {/* Cajón de Navegación Móvil Accesible (Drawer) */}
+      {/* Cajón de Navegación Móvil Accesible (Menú Hamburguesa 100% Funcional) */}
       {mobileNavOpen && (
         <div
           id="admin-mobile-drawer"
@@ -987,26 +966,37 @@ export function EnterpriseAdminClient({
           className="fixed inset-0 z-[95] flex lg:hidden"
         >
           <div
-            className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
           />
-          <div className="relative z-10 flex h-full w-76 max-w-[85vw] flex-col overflow-y-auto bg-[#0F172A] text-white shadow-2xl">
+          <div className="relative z-10 flex h-full w-80 max-w-[86vw] flex-col overflow-y-auto bg-[#0F172A] text-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 p-4">
-              <div>
+              <div className="min-w-0">
                 <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
-                  VIDECOL · PANEL DE TIENDA
+                  VIDECOL · PANEL ADMINISTRATIVO
                 </p>
-                <p className="text-sm font-bold text-white">{data.session.name}</p>
+                <p className="truncate text-sm font-bold text-white">{data.session.name}</p>
                 <p className="text-[11px] text-slate-400">Rol: {data.session.role}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
                 aria-label="Cerrar menú"
-                className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-bold text-slate-300"
+                className="grid size-9 shrink-0 place-items-center rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 hover:bg-slate-800"
               >
                 ✕
               </button>
+            </div>
+
+            <div className="border-b border-slate-800 px-3 py-2.5">
+              <Link
+                href="/"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/25"
+              >
+                <span>←</span>
+                <span>Volver a la tienda</span>
+              </Link>
             </div>
 
             <nav aria-label="Menú móvil" className="flex-1 p-3">
@@ -1055,22 +1045,6 @@ export function EnterpriseAdminClient({
             </nav>
 
             <div className="border-t border-slate-800 p-4 text-xs">
-              <div className="flex flex-col gap-2 text-slate-300">
-                <Link
-                  href="/products"
-                  onClick={() => setMobileNavOpen(false)}
-                  className="hover:text-white"
-                >
-                  ↗ Ver tienda pública (/products)
-                </Link>
-                <Link
-                  href="/rastrear"
-                  onClick={() => setMobileNavOpen(false)}
-                  className="hover:text-white"
-                >
-                  ↗ Portal de rastreo (/rastrear)
-                </Link>
-              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -1079,7 +1053,7 @@ export function EnterpriseAdminClient({
                     router.refresh();
                   })
                 }
-                className="mt-3 w-full rounded-xl bg-red-500/20 py-2 text-center text-xs font-bold text-red-300 hover:bg-red-500/30"
+                className="w-full rounded-xl bg-red-500/20 py-2.5 text-center text-xs font-bold text-red-300 hover:bg-red-500/30"
               >
                 🔒 Cerrar sesión
               </button>
@@ -1088,9 +1062,9 @@ export function EnterpriseAdminClient({
         </div>
       )}
 
-      <div className="flex min-h-[calc(100dvh-var(--header-h))] flex-col lg:flex-row">
+      <div className="flex min-h-dvh flex-col lg:flex-row">
         {/* Sidebar Administrativo de Escritorio (7 Secciones Claras en Español) */}
-        <aside className="hidden w-72 shrink-0 bg-[#0F172A] text-white lg:flex lg:flex-col">
+        <aside className="hidden w-72 shrink-0 bg-[#0F172A] text-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto">
           <div className="border-b border-slate-800 p-5">
             <div className="flex items-center justify-between">
               <div>
@@ -1112,6 +1086,14 @@ export function EnterpriseAdminClient({
                 {liveConnected ? "Conectado" : "Sincronizando"}
               </span>
             </div>
+
+            <Link
+              href="/"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/25"
+            >
+              <span>←</span>
+              <span>Volver a la tienda</span>
+            </Link>
 
             <div className="mt-3 rounded-xl bg-slate-900/90 p-3 text-[11px] text-slate-300">
               <div className="font-semibold text-white">{data.session.name}</div>
@@ -1226,6 +1208,13 @@ export function EnterpriseAdminClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-slate-800"
+              >
+                <span>←</span>
+                <span>Volver a la tienda</span>
+              </Link>
               {section !== "dashboard" && (
                 <>
                   {canWriteProducts && (
@@ -2833,7 +2822,11 @@ export function EnterpriseAdminClient({
                               </button>
                             )}
 
-                            {ord.fulfillmentStatus !== "fulfilled" &&
+                            {(ord.paymentStatus === "paid" ||
+                              ord.paymentStatus === "partially_paid" ||
+                              (ord.paymentProvider === "CASH_ON_DELIVERY" &&
+                                ord.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID")) &&
+                              ord.fulfillmentStatus !== "fulfilled" &&
                               ord.status !== "cancelled" && (
                                 <button
                                   type="button"

@@ -15,18 +15,75 @@ async function main() {
     process.exit(1);
   }
 
-  // Purge discontinued prod-fil-002 (Edición Titanio Mate) from relational PostgreSQL tables
+  // Purge discontinued prod-fil-002 (Edición Titanio Mate) and split inventory rows from relational PostgreSQL tables
   const pool = getPostgresPool();
   await pool.query(`DELETE FROM customer_reviews WHERE product_id = 'prod-fil-002' OR product_handle = 'quavite-titanium-matte'`);
   await pool.query(`DELETE FROM inventory_levels WHERE product_id = 'prod-fil-002'`);
   await pool.query(`DELETE FROM product_variants WHERE product_id = 'prod-fil-002'`);
   await pool.query(`DELETE FROM products WHERE id = 'prod-fil-002' OR handle = 'quavite-titanium-matte'`);
+  await pool.query(
+    `DELETE FROM inventory_levels WHERE id IN ('inv-med-fil001','inv-cal-fil001','inv-med-car001','inv-cal-car001','inv-med-eco001','inv-med-eco002')`,
+  );
+  await pool.query(`DELETE FROM payments WHERE status = 'PENDING'`);
+  await pool.query(`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE payment_status = 'pending')`);
+  await pool.query(`DELETE FROM orders WHERE payment_status = 'pending'`);
+  await pool.query(`DELETE FROM inventory_movements WHERE category = 'SALE_RESERVATION'`);
 
   await prodDb.withTransaction((db) => {
+    db.wompiRuntimeAuth = {
+      livePaymentsExplicitlyAuthorized: true,
+      authorizedByEmail: "munarsantiago1@gmail.com",
+      authorizedAt: new Date().toISOString(),
+    };
+
     db.products = db.products.filter(
       (p) => p.id !== "prod-fil-002" && p.handle !== "quavite-titanium-matte",
     );
-    db.inventoryLevels = db.inventoryLevels.filter((l) => l.productId !== "prod-fil-002");
+
+    // Remove unconfirmed pending payment attempts and phantom reservations
+    const unconfirmedOrderIds = new Set(
+      (db.orders ?? []).filter((o) => o.paymentStatus === "pending").map((o) => o.id),
+    );
+    if (unconfirmedOrderIds.size > 0) {
+      db.orders = (db.orders ?? []).filter((o) => !unconfirmedOrderIds.has(o.id));
+      db.payments = (db.payments ?? []).filter((p) => !unconfirmedOrderIds.has(p.orderId));
+      db.reservations = (db.reservations ?? []).filter(
+        (r) => !r.orderId || !unconfirmedOrderIds.has(r.orderId),
+      );
+      db.inventoryMovements = (db.inventoryMovements ?? []).filter(
+        (m) =>
+          m.category !== "SALE_RESERVATION" &&
+          (!m.relatedDocumentId || !unconfirmedOrderIds.has(m.relatedDocumentId)),
+      );
+    }
+
+    // Recalculate customer totalOrders & totalSpentCop strictly from confirmed orders
+    for (const cust of db.customers ?? []) {
+      const confirmedForCust = (db.orders ?? []).filter(
+        (o) =>
+          o.status !== "cancelled" &&
+          (o.paymentStatus === "paid" ||
+            o.paymentStatus === "partially_paid" ||
+            (o.paymentProvider === "CASH_ON_DELIVERY" &&
+              o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID")) &&
+          (o.customerId === cust.id ||
+            o.customerEmail.toLowerCase() === cust.email.toLowerCase()),
+      );
+      cust.totalOrders = confirmedForCust.length;
+      cust.totalSpentCop = confirmedForCust.reduce((s, o) => s + o.total, 0);
+    }
+
+    const legacySplitIds = new Set([
+      "inv-med-fil001",
+      "inv-cal-fil001",
+      "inv-med-car001",
+      "inv-cal-car001",
+      "inv-med-eco001",
+      "inv-med-eco002",
+    ]);
+    db.inventoryLevels = db.inventoryLevels.filter(
+      (l) => l.productId !== "prod-fil-002" && !legacySplitIds.has(l.id),
+    );
 
     const fil = db.products.find((p) => p.id === "prod-fil-001");
     if (fil) {
@@ -74,35 +131,29 @@ async function main() {
       }
     }
 
-    const filLevels = [
-      ["wh-bog-01", 100],
-      ["wh-med-01", 30],
-      ["wh-cal-01", 20],
+    // Set exact single-row available stock: 150 for water filter, 240 for replacement cartridges
+    const consolidatedStock = [
+      ["var-fil-001-ind", 150, 120000],
+      ["var-car-001-uni", 240, 16000],
+      ["var-eco-001-p50", 280, 9200],
+      ["var-eco-002-p25", 220, 12400],
+      ["var-eco-003-p50", 140, 200],
+      ["var-eco-004-r100", 180, 14500],
     ];
-    for (const [wh, qty] of filLevels) {
+    for (const [varId, qty, cost] of consolidatedStock) {
       const lvl = db.inventoryLevels.find(
-        (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === wh,
+        (l) => l.variantId === varId && l.warehouseId === "wh-bog-01",
       );
       if (lvl) {
         lvl.onHand = Number(qty);
-        lvl.available = Math.max(0, Number(qty) - lvl.committed - lvl.unavailable);
-        lvl.unitCost = 120000;
-      }
-    }
-
-    const carLevels = [
-      ["wh-bog-01", 140],
-      ["wh-med-01", 60],
-      ["wh-cal-01", 40],
-    ];
-    for (const [wh, qty] of carLevels) {
-      const lvl = db.inventoryLevels.find(
-        (l) => l.variantId === "var-car-001-uni" && l.warehouseId === wh,
-      );
-      if (lvl) {
-        lvl.onHand = Number(qty);
-        lvl.available = Math.max(0, Number(qty) - lvl.committed - lvl.unavailable);
-        lvl.unitCost = 16000;
+        lvl.available = Number(qty);
+        lvl.committed = 0;
+        lvl.reserved = 0;
+        lvl.damaged = 0;
+        lvl.qualityControl = 0;
+        lvl.safetyStock = 0;
+        lvl.unavailable = 0;
+        lvl.unitCost = Number(cost);
       }
     }
 

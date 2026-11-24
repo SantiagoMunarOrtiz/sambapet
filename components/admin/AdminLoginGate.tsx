@@ -71,7 +71,7 @@ export function AdminLoginGate({
 
   if (!hostAllowed) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 pt-[var(--header-h)] text-white">
+      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
         <div className="max-w-lg rounded-2xl border border-red-500/40 bg-slate-900 p-8 text-center shadow-2xl">
           <div className="mx-auto inline-flex rounded-full bg-red-500/20 px-3.5 py-1 font-mono text-xs font-bold text-red-300">
             403 · AISLAMIENTO DE INSTANCIA ACTIVO
@@ -87,7 +87,7 @@ export function AdminLoginGate({
               href="/"
               className="inline-block rounded-xl bg-[#047857] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#065F46]"
             >
-              Volver a la Tienda Pública
+              ← Volver a la tienda
             </Link>
           </div>
         </div>
@@ -98,7 +98,7 @@ export function AdminLoginGate({
   // Screen after first-time TOTP confirmation: Display 8 single-use recovery codes once
   if (generatedRecoveryCodes && authenticatedSnapshot) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 pt-[var(--header-h)] text-white">
+      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
         <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-slate-900 p-7 shadow-2xl sm:p-8">
           <div className="flex items-center justify-between gap-2">
             <span className="rounded bg-[#10B981]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
@@ -178,7 +178,7 @@ export function AdminLoginGate({
     };
 
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 pt-[var(--header-h)] text-white">
+      <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
         <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-slate-900 p-7 shadow-2xl sm:p-8">
           <div className="flex items-center justify-between gap-2">
             <span className="rounded bg-[#10B981]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
@@ -355,14 +355,23 @@ export function AdminLoginGate({
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 pt-[var(--header-h)] text-white">
+    <div className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/95 p-7 shadow-2xl sm:p-9">
+        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3.5">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700 hover:text-white"
+          >
+            ← Volver a la tienda
+          </Link>
+          <span className="font-mono text-[11px] text-slate-400">
+            TOTP + SCRYPT
+          </span>
+        </div>
+
         <div className="flex items-center justify-between">
           <span className="rounded bg-[#10B981]/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
             PASO 1 DE 2 · ZERO-TRUST 2FA GATE
-          </span>
-          <span className="font-mono text-[11px] text-slate-400">
-            TOTP + SCRYPT
           </span>
         </div>
 

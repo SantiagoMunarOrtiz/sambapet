@@ -185,6 +185,12 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     authorizedByEmail: null,
     authorizedAt: null,
   };
+  if (
+    process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED === "true" &&
+    !parsed.wompiRuntimeAuth.authorizedByEmail
+  ) {
+    parsed.wompiRuntimeAuth.livePaymentsExplicitlyAuthorized = true;
+  }
   parsed.reviews =
     Array.isArray(parsed.reviews) && parsed.reviews.length > 0
       ? parsed.reviews
@@ -436,28 +442,54 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       parsed.inventoryLevels.push(seedLvl);
     }
   }
-  // Reconcile initial unconsumed cartridge BOG-01 stock from legacy 150 (total 250) to 140 (total 240)
-  const bogCar = parsed.inventoryLevels.find(
-    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-bog-01",
-  );
-  const medCar = parsed.inventoryLevels.find(
-    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-med-01",
-  );
-  const calCar = parsed.inventoryLevels.find(
-    (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-cal-01",
-  );
-  if (
-    bogCar &&
-    medCar &&
-    calCar &&
-    bogCar.onHand === 150 &&
-    medCar.onHand === 60 &&
-    calCar.onHand === 40 &&
-    bogCar.committed === 0 &&
-    bogCar.reserved === 0
-  ) {
-    bogCar.onHand = 140;
-    bogCar.available = 140;
+  // Simplify inventory: remove legacy split rows (inv-med-*, inv-cal-*) when no active transfers/POs use them
+  // and ensure wh-bog-01 holds the consolidated stock (150 filters, 240 cartridges)
+  if ((parsed.stockTransfers ?? []).length === 0 && (parsed.purchaseOrders ?? []).length === 0) {
+    const legacySplitIds = new Set([
+      "inv-med-fil001",
+      "inv-cal-fil001",
+      "inv-med-car001",
+      "inv-cal-car001",
+      "inv-med-eco001",
+      "inv-med-eco002",
+    ]);
+    const hasLegacySplit = parsed.inventoryLevels.some((l) => legacySplitIds.has(l.id));
+    if (hasLegacySplit) {
+      for (const variantId of [
+        "var-fil-001-ind",
+        "var-car-001-uni",
+        "var-eco-001-p50",
+        "var-eco-002-p25",
+      ]) {
+        const bogRow = parsed.inventoryLevels.find(
+          (l) => l.variantId === variantId && l.warehouseId === "wh-bog-01",
+        );
+        const otherRows = parsed.inventoryLevels.filter(
+          (l) => l.variantId === variantId && l.warehouseId !== "wh-bog-01" && legacySplitIds.has(l.id),
+        );
+        if (bogRow && otherRows.length > 0) {
+          for (const o of otherRows) {
+            bogRow.onHand += o.onHand;
+            bogRow.available += o.available;
+            bogRow.committed += o.committed;
+            bogRow.reserved += o.reserved;
+            bogRow.damaged += o.damaged;
+            bogRow.qualityControl += o.qualityControl;
+            bogRow.safetyStock += o.safetyStock;
+            bogRow.unavailable =
+              bogRow.reserved + bogRow.damaged + bogRow.qualityControl + bogRow.safetyStock;
+          }
+        }
+      }
+      parsed.inventoryLevels = parsed.inventoryLevels.filter((l) => !legacySplitIds.has(l.id));
+    }
+    const bogCar = parsed.inventoryLevels.find(
+      (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-bog-01",
+    );
+    if (bogCar && bogCar.onHand === 250 && bogCar.committed === 0 && bogCar.reserved === 0) {
+      bogCar.onHand = 240;
+      bogCar.available = 240;
+    }
   }
   for (const mov of parsed.inventoryMovements ?? []) {
     if (!mov.businessLine) {

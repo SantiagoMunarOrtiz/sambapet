@@ -38,7 +38,12 @@ export function Header() {
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
+  const isAdminRoute = pathname?.startsWith("/admin");
   const solid = scrolled || !overHero || menuOpen;
+
+  if (isAdminRoute) {
+    return null;
+  }
 
   return (
     <>

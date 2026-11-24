@@ -1,5 +1,8 @@
+"use client";
+
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Suspense } from "react";
 import {
   FacebookIcon,
@@ -68,6 +71,11 @@ function getSocialColorClasses(platform: string) {
 }
 
 export function Footer() {
+  const pathname = usePathname();
+  if (pathname?.startsWith("/admin")) {
+    return null;
+  }
+
   return (
     <footer id="site-footer" className="relative overflow-hidden bg-char text-bone">
       <div className="container-x pb-12 pt-16 sm:pt-20 md:pt-28">
