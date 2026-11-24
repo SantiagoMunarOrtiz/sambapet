@@ -70,6 +70,7 @@ import {
   deleteWarehouseRecord,
   evaluateAndSendPostPurchaseReviewInvitations,
   evaluateDiscountCode,
+  expireStaleReservations,
   filterAdminSnapshotForSession,
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
@@ -914,6 +915,7 @@ export async function getAdminPortalStateAction() {
 export async function getAdminDashboardSnapshotAction() {
   await commerceDb.ensureHydrated(true);
   const session = assertPermission(await getAdminSessionAction(), "products:read");
+  await expireStaleReservations().catch(() => undefined);
   void syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
 
   return buildAdminDashboardSnapshotForSession(session);
@@ -1104,6 +1106,34 @@ export async function submitCheckoutOrderAction(input: {
     };
   }
 
+  // Direct Nequi / Llave (Bre-B) / DaviPlata / Bancolombia transfer (MANUAL_TRANSFER):
+  // Never redirect to the sandbox gateway page (/checkout/pasarela); instead show the inline
+  // payment instructions & WhatsApp receipt confirmation screen in /checkout and register in Admin.
+  if (order.paymentProvider === "MANUAL_TRANSFER") {
+    await clearCartAction();
+    safeRevalidatePaths("/");
+    safeRevalidatePaths("/products");
+    safeRevalidatePaths("/admin");
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      trackingToken: order.trackingToken,
+      totalCop: order.total,
+      shippingCostCop: order.shippingCost,
+      amountDueNowCop: order.amountDueNowCop ?? order.total,
+      remainingBalanceOnDeliveryCop: 0,
+      codPaymentMode: "FULL_PREPAID" as const,
+      paymentStatus: order.paymentStatus,
+      paymentProvider: order.paymentProvider,
+      gatewayUrl: null,
+      gatewayMode: "MANUAL_TRANSFER" as const,
+      paymentReference: order.paymentTransactionRef,
+      integritySignature: "",
+      trackingPath: `/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`,
+    };
+  }
+
   const effectiveBaseUrl =
     baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
   let gatewaySession;
@@ -1119,10 +1149,6 @@ export async function submitCheckoutOrderAction(input: {
       actorRole: "SUPER_ADMIN",
     }).catch(() => undefined);
     throw err;
-  }
-
-  if (order.paymentProvider === "MANUAL_TRANSFER") {
-    await clearCartAction();
   }
 
   safeRevalidatePaths("/");

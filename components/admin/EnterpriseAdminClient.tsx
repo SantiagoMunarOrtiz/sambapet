@@ -780,9 +780,23 @@ export function EnterpriseAdminClient({
   // Orders requiring attention: ONLY confirmed orders (paid, partially_paid, full COD, or manual transfer)
   // Unconfirmed online gateway sessions (where the buyer merely opened Wompi/Mercado Pago without paying)
   // are never counted as completed purchases or actionable orders until payment is confirmed.
+  const [showUncompletedGatewayAttempts, setShowUncompletedGatewayAttempts] = useState(false);
+
+  const isUncompletedGatewayAttempt = (o: Snapshot["orders"][number]) =>
+    (o.paymentProvider === "WOMPI" || o.paymentProvider === "MERCADO_PAGO") &&
+    o.paymentStatus === "pending";
+
+  const confirmedAndTransferOrders = useMemo(() => {
+    return data.orders.filter((o) => !isUncompletedGatewayAttempt(o));
+  }, [data.orders]);
+
+  const uncompletedGatewayAttempts = useMemo(() => {
+    return data.orders.filter((o) => isUncompletedGatewayAttempt(o));
+  }, [data.orders]);
+
   const ordersRequiringAttention = useMemo(() => {
     return data.orders.filter((o) => {
-      if (o.status === "cancelled") return false;
+      if (o.status === "cancelled" || isUncompletedGatewayAttempt(o)) return false;
       const isFullCod =
         o.paymentProvider === "CASH_ON_DELIVERY" &&
         o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID";
@@ -2577,25 +2591,45 @@ export function EnterpriseAdminClient({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setOrdersAttentionFilterOnly(false)}
+                    onClick={() => {
+                      setOrdersAttentionFilterOnly(false);
+                      setShowUncompletedGatewayAttempts(false);
+                    }}
                     className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
-                      !ordersAttentionFilterOnly
+                      !ordersAttentionFilterOnly && !showUncompletedGatewayAttempts
                         ? "bg-[#047857] text-white"
                         : "border border-slate-300 bg-slate-50 text-slate-700"
                     }`}
                   >
-                    Todos los pedidos ({data.orders.length})
+                    ✓ Pedidos Reales y Nequi/Llave ({confirmedAndTransferOrders.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setOrdersAttentionFilterOnly(true)}
+                    onClick={() => {
+                      setOrdersAttentionFilterOnly(true);
+                      setShowUncompletedGatewayAttempts(false);
+                    }}
                     className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
-                      ordersAttentionFilterOnly
+                      ordersAttentionFilterOnly && !showUncompletedGatewayAttempts
                         ? "bg-amber-500 text-slate-950"
                         : "border border-amber-300 bg-amber-50 text-amber-900"
                     }`}
                   >
                     ⚠ Requieren atención ({ordersRequiringAttention.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUncompletedGatewayAttempts(true);
+                      setOrdersAttentionFilterOnly(false);
+                    }}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      showUncompletedGatewayAttempts
+                        ? "bg-slate-800 text-white"
+                        : "border border-slate-300 bg-slate-50 text-slate-600"
+                    }`}
+                  >
+                    ⏳ Intentos en Pasarela sin Pagar ({uncompletedGatewayAttempts.length})
                   </button>
                   <button
                     type="button"
@@ -2613,7 +2647,7 @@ export function EnterpriseAdminClient({
                           "Estado Envío",
                           "Total COP",
                         ],
-                        data.orders.map((o) => [
+                        confirmedAndTransferOrders.map((o) => [
                           o.orderNumber,
                           o.createdAt,
                           o.customerName,
@@ -2688,17 +2722,31 @@ export function EnterpriseAdminClient({
               </div>
 
               <div className="space-y-4">
-                {data.orders.length === 0 ? (
+                {(showUncompletedGatewayAttempts
+                  ? uncompletedGatewayAttempts
+                  : ordersAttentionFilterOnly
+                    ? ordersRequiringAttention
+                    : confirmedAndTransferOrders
+                ).length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
                     <p className="text-sm font-bold text-slate-900">
-                      Aún no hay pedidos registrados
+                      {showUncompletedGatewayAttempts
+                        ? "No hay intentos abandonados en pasarela"
+                        : "Aún no hay pedidos confirmados o por verificar comprobante en esta vista"}
                     </p>
                     <p className="mt-1">
-                      Cuando tus clientes realicen compras en la tienda pública, aparecerán aquí en tiempo real con su estado de pago y envío.
+                      {showUncompletedGatewayAttempts
+                        ? "Aquí solo se listan las sesiones donde alguien abrió Wompi o Mercado Pago y cerró la ventana sin pagar (su reserva temporal expira a los 30 minutos)."
+                        : "Cuando un cliente complete su pago en Wompi/Mercado Pago o registre su transferencia por Nequi / Llave / DaviPlata, aparecerá aquí al instante."}
                     </p>
                   </div>
                 ) : (
-                  (ordersAttentionFilterOnly ? ordersRequiringAttention : data.orders)
+                  (showUncompletedGatewayAttempts
+                    ? uncompletedGatewayAttempts
+                    : ordersAttentionFilterOnly
+                      ? ordersRequiringAttention
+                      : confirmedAndTransferOrders
+                  )
                     .filter(
                       (o) =>
                         !searchQuery.trim() ||
@@ -2724,16 +2772,22 @@ export function EnterpriseAdminClient({
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                 ord.paymentStatus === "paid"
                                   ? "bg-emerald-100 text-emerald-800"
-                                  : ord.paymentProvider === "CASH_ON_DELIVERY"
-                                    ? "bg-blue-100 text-blue-900"
-                                    : ord.paymentStatus === "failed" || ord.paymentStatus === "expired"
-                                      ? "bg-red-100 text-red-800"
-                                      : "bg-amber-100 text-amber-800"
+                                  : ord.paymentProvider === "MANUAL_TRANSFER"
+                                    ? "bg-purple-100 text-purple-900"
+                                    : ord.paymentProvider === "CASH_ON_DELIVERY"
+                                      ? "bg-blue-100 text-blue-900"
+                                      : ord.paymentStatus === "failed" || ord.paymentStatus === "expired"
+                                        ? "bg-red-100 text-red-800"
+                                        : "bg-amber-100 text-amber-800"
                               }`}
                             >
-                              {ord.paymentProvider === "CASH_ON_DELIVERY" && ord.paymentStatus !== "paid"
-                                ? `📦 CONTRA ENTREGA · POR RECAUDAR (${ord.paymentTransactionRef})`
-                                : `Pago: ${(ord.paymentLifecycleStatus ?? ord.paymentStatus).toUpperCase()} (${ord.paymentProvider} · ${ord.paymentTransactionRef})`}
+                              {ord.paymentProvider === "MANUAL_TRANSFER" && ord.paymentStatus === "pending"
+                                ? `📲 NEQUI / LLAVE / DAVIPLATA · PENDIENTE VERIFICAR COMPROBANTE (${ord.paymentMethodLabel})`
+                                : isUncompletedGatewayAttempt(ord)
+                                  ? `⏳ EN PASARELA ${ord.paymentProvider} · COMPRA NO COMPLETADA AÚN`
+                                  : ord.paymentProvider === "CASH_ON_DELIVERY" && ord.paymentStatus !== "paid"
+                                    ? `📦 CONTRA ENTREGA · POR RECAUDAR (${ord.paymentTransactionRef})`
+                                    : `Pago: ${(ord.paymentLifecycleStatus ?? ord.paymentStatus).toUpperCase()} (${ord.paymentProvider} · ${ord.paymentTransactionRef})`}
                             </span>
                             <span className="rounded-full bg-cyan-100 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900">
                               Cumplimiento: {(ord.fulfillmentLifecycleStatus ?? ord.fulfillmentStatus).toUpperCase()}
@@ -2792,7 +2846,10 @@ export function EnterpriseAdminClient({
                                   </button>
                                 ),
                               )}
-                            {ord.paymentStatus === "pending" && ord.status !== "cancelled" && (
+                            {ord.paymentStatus === "pending" &&
+                              ord.status !== "cancelled" &&
+                              (ord.paymentProvider === "MANUAL_TRANSFER" ||
+                                ord.paymentProvider === "CASH_ON_DELIVERY") && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2807,7 +2864,7 @@ export function EnterpriseAdminClient({
                                         "ok",
                                         ord.paymentProvider === "CASH_ON_DELIVERY"
                                           ? `Recaudo Contra Entrega confirmado para ${ord.orderNumber}.`
-                                          : `Pago confirmado para ${ord.orderNumber}. Stock pasó de Reservado a Comprometido.`,
+                                          : `Pago por Nequi / Llave / DaviPlata confirmado para ${ord.orderNumber}. Stock pasó de Reservado a Comprometido.`,
                                       );
                                     } catch (e) {
                                       showToast("err", e instanceof Error ? e.message : "Error");
@@ -2818,7 +2875,7 @@ export function EnterpriseAdminClient({
                               >
                                 {ord.paymentProvider === "CASH_ON_DELIVERY"
                                   ? "✓ Confirmar Recaudo Contra Entrega"
-                                  : "✓ Confirmar Pago"}
+                                  : "✓ Confirmar Pago Nequi / Llave / DaviPlata"}
                               </button>
                             )}
 
