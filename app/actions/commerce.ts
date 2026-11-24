@@ -1549,6 +1549,9 @@ export async function adminCreateProductAction(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  manufacturerName?: string | null;
+  distributorName?: string | null;
+  manufacturerReference?: string | null;
   mercadoLibreUrl?: string | null;
   mercadoLibreEnabled?: boolean;
 }) {
@@ -1982,6 +1985,9 @@ export async function adminUpdateProductAction(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  manufacturerName?: string | null;
+  distributorName?: string | null;
+  manufacturerReference?: string | null;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   presentationTitle?: string;
   stockUnitLabel?: string;

@@ -351,6 +351,8 @@ export interface EnterpriseProduct {
   productType: ProductType;
   status: ProductStatus;
   manufacturerReference: string | null;
+  manufacturerName?: string | null;
+  distributorName?: string | null;
   taxRatePercent: number;
   trackInventory: boolean;
   allowBackorder: boolean;

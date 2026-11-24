@@ -110,6 +110,9 @@ export function AdminProductsSection({
     technicalSpecs?: string;
     installationGuide?: string;
     capacityInfo?: string;
+    manufacturerName?: string | null;
+    distributorName?: string | null;
+    manufacturerReference?: string | null;
     mercadoLibreUrl?: string | null;
     mercadoLibreEnabled?: boolean;
   }) => Promise<boolean>;
@@ -123,6 +126,9 @@ export function AdminProductsSection({
     technicalSpecs?: string;
     installationGuide?: string;
     capacityInfo?: string;
+    manufacturerName?: string | null;
+    distributorName?: string | null;
+    manufacturerReference?: string | null;
     status?: ProductStatus;
     presentationTitle?: string;
     stockUnitLabel?: string;
@@ -225,6 +231,11 @@ export function AdminProductsSection({
   const [certStandard, setCertStandard] = useState(
     "ASTM D6400 / EN 13432 · 100% Compostable",
   );
+  const [manufacturerName, setManufacturerName] = useState("");
+  const [distributorName, setDistributorName] = useState(
+    "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+  );
+  const [manufacturerReference, setManufacturerReference] = useState("");
 
   // 6. Publicación y Marketplace
   const [status, setStatus] = useState<ProductStatus>("ACTIVE");
@@ -301,6 +312,12 @@ export function AdminProductsSection({
     setCardPosX(50);
     setCardPosY(50);
     setIsCompostable(false);
+    setCertStandard("ASTM D6400 / EN 13432 · 100% Compostable");
+    setManufacturerName(
+      "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
+    );
+    setDistributorName("VIDECOL PRODUCTOS ECOLÓGICOS SAS");
+    setManufacturerReference("");
     setHasPackVariant(false);
     setPackSku("");
     setStatus("ACTIVE");
@@ -359,6 +376,16 @@ export function AdminProductsSection({
       prod.sustainability?.certificationStandard ??
         "ASTM D6400 / EN 13432 · 100% Compostable",
     );
+    setManufacturerName(
+      prod.manufacturerName ??
+        ((prod.businessLine ?? "WATER_FILTERS") === "ECOLOGICAL_PRODUCTS"
+          ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+          : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"),
+    );
+    setDistributorName(
+      prod.distributorName ?? "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    );
+    setManufacturerReference(prod.manufacturerReference ?? prod.reference ?? "");
     setStatus(prod.status);
     setMercadoLibreUrl(prod.mercadoLibreUrl ?? "");
     setMercadoLibreEnabled(prod.mercadoLibreEnabled !== false);
@@ -587,6 +614,9 @@ export function AdminProductsSection({
         technicalSpecs: technicalSpecs.trim() || undefined,
         installationGuide: installationGuide.trim() || undefined,
         capacityInfo: capacityInfo.trim() || undefined,
+        manufacturerName: manufacturerName.trim() || null,
+        distributorName: distributorName.trim() || null,
+        manufacturerReference: manufacturerReference.trim() || null,
         mercadoLibreUrl: mercadoLibreUrl.trim() || null,
         mercadoLibreEnabled,
       });
@@ -640,6 +670,9 @@ export function AdminProductsSection({
         technicalSpecs: technicalSpecs.trim(),
         installationGuide: installationGuide.trim(),
         capacityInfo: capacityInfo.trim(),
+        manufacturerName: manufacturerName.trim() || null,
+        distributorName: distributorName.trim() || null,
+        manufacturerReference: manufacturerReference.trim() || null,
         status: targetStatus,
         presentationTitle: presentationTitle.trim(),
         stockUnitLabel: stockUnitLabel.trim(),
@@ -892,6 +925,7 @@ export function AdminProductsSection({
                             setCardBg("#ECFDF5");
                             setImages(["/images/products/eco-vasos-bagazo.svg"]);
                             setIsCompostable(true);
+                            setManufacturerName("VIDECOL PRODUCTOS ECOLÓGICOS SAS");
                           } else {
                             setPrefix("FIL");
                             setCategory("Sistemas de Grifo");
@@ -900,6 +934,9 @@ export function AdminProductsSection({
                             setCardBg("#F4F8FB");
                             setImages(["/images/products/quavite-chrome-1.webp"]);
                             setIsCompostable(false);
+                            setManufacturerName(
+                              "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
+                            );
                           }
                         }
                       }}
@@ -952,33 +989,103 @@ export function AdminProductsSection({
                   </div>
                 </div>
 
-                <div className="mt-3.5 border-t border-slate-200/80 pt-3">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
-                    <input
-                      type="checkbox"
-                      checked={isCompostable}
-                      onChange={(e) => {
-                        setIsCompostable(e.target.checked);
-                        setIsDirty(true);
-                      }}
-                      className="size-4 accent-[#047857]"
-                    />
-                    <span>
-                      Mostrar sello de producto biodegradable / compostable certificado en la tarjeta
+                <div className="mt-4 rounded-xl border border-emerald-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-[#047857]">
+                        ✓ Autenticidad Técnica y Origen del Producto (Visible en la página del producto)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Personaliza qué aparece en el bloque &ldquo;Fabricante / Tecnología&rdquo;, &ldquo;Comercializador en Colombia&rdquo;, &ldquo;Ref&rdquo; y &ldquo;Especificación / Norma Documentada&rdquo;.
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                      Ref: {manufacturerReference.trim() || editingProduct?.reference || `VID-${prefix}-001`}
                     </span>
-                  </label>
-                  {isCompostable && (
-                    <input
-                      type="text"
-                      value={certStandard}
-                      onChange={(e) => {
-                        setCertStandard(e.target.value);
-                        setIsDirty(true);
-                      }}
-                      placeholder="Ejemplo: ASTM D6400 / EN 13432 · 100% Compostable"
-                      className="mt-2 h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
-                    />
-                  )}
+                  </div>
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                        Fabricante / Tecnología
+                      </label>
+                      <input
+                        type="text"
+                        value={manufacturerName}
+                        onChange={(e) => {
+                          setManufacturerName(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        placeholder={
+                          businessLine === "ECOLOGICAL_PRODUCTS"
+                            ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+                            : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"
+                        }
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                        Comercializador en Colombia
+                      </label>
+                      <input
+                        type="text"
+                        value={distributorName}
+                        onChange={(e) => {
+                          setDistributorName(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        placeholder="VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                        Referencia Técnica (Ref:)
+                      </label>
+                      <input
+                        type="text"
+                        value={manufacturerReference}
+                        onChange={(e) => {
+                          setManufacturerReference(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        placeholder="Ej. VID-ECO-006 o FIL-001"
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
+                      <input
+                        type="checkbox"
+                        checked={isCompostable}
+                        onChange={(e) => {
+                          setIsCompostable(e.target.checked);
+                          setIsDirty(true);
+                        }}
+                        className="size-4 accent-[#047857]"
+                      />
+                      <span>
+                        Mostrar Especificación / Norma Documentada (Sello biodegradable / técnico)
+                      </span>
+                    </label>
+                    {isCompostable && (
+                      <input
+                        type="text"
+                        value={certStandard}
+                        onChange={(e) => {
+                          setCertStandard(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        placeholder="Ejemplo: ASTM D6400 / EN 13432 · 100% Compostable"
+                        className="mt-2 h-9 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      />
+                    )}
+                  </div>
                 </div>
               </section>
 

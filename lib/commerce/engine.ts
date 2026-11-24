@@ -308,11 +308,14 @@ export function mapEnterpriseProductToStorefrontProduct(
     mercadoLibreUrl: ep.mercadoLibreUrl ?? null,
     mercadoLibreEnabled: ep.mercadoLibreEnabled ?? Boolean(ep.mercadoLibreUrl),
     authenticityInfo: {
-      manufacturerName: isEcological
-        ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
-        : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
-      distributorName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-      referenceCode: ep.manufacturerReference ?? ep.reference,
+      manufacturerName:
+        ep.manufacturerName?.trim() ||
+        (isEcological
+          ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+          : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"),
+      distributorName:
+        ep.distributorName?.trim() || "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+      referenceCode: ep.manufacturerReference?.trim() || ep.reference,
       hasVerifiedSupplier: hasVerifiedSupplier || Boolean(ep.reference),
       certificationStandard: ep.sustainability?.certificationStandard ?? null,
       technicalDocSummary:
@@ -1251,6 +1254,9 @@ export async function createCatalogProduct(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  manufacturerName?: string | null;
+  distributorName?: string | null;
+  manufacturerReference?: string | null;
   mercadoLibreUrl?: string | null;
   mercadoLibreEnabled?: boolean;
   actorEmail?: string;
@@ -1425,7 +1431,10 @@ export async function createCatalogProduct(input: {
               ? "KIT"
               : "SIMPLE",
       status: input.status ?? "ACTIVE",
-      manufacturerReference: `VID-${reference}`,
+      manufacturerReference:
+        input.manufacturerReference?.trim() || `VID-${reference}`,
+      manufacturerName: input.manufacturerName?.trim() || null,
+      distributorName: input.distributorName?.trim() || null,
       taxRatePercent: 19,
       trackInventory: true,
       allowBackorder: false,
@@ -5133,6 +5142,9 @@ export async function updateCatalogProductAndVariant(input: {
   technicalSpecs?: string;
   installationGuide?: string;
   capacityInfo?: string;
+  manufacturerName?: string | null;
+  distributorName?: string | null;
+  manufacturerReference?: string | null;
   status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
   presentationTitle?: string;
   stockUnitLabel?: string;
@@ -5193,6 +5205,27 @@ export async function updateCatalogProductAndVariant(input: {
     if (input.capacityInfo !== undefined && input.capacityInfo.trim() !== product.capacityInfo) {
       product.capacityInfo = input.capacityInfo.trim();
       changes.push("Capacidad/rendimiento actualizado");
+    }
+    if (input.manufacturerName !== undefined) {
+      const nextMfg = input.manufacturerName?.trim() || null;
+      if (nextMfg !== (product.manufacturerName ?? null)) {
+        product.manufacturerName = nextMfg;
+        changes.push(`Fabricante / Tecnología: "${nextMfg ?? "Por defecto"}"`);
+      }
+    }
+    if (input.distributorName !== undefined) {
+      const nextDist = input.distributorName?.trim() || null;
+      if (nextDist !== (product.distributorName ?? null)) {
+        product.distributorName = nextDist;
+        changes.push(`Comercializador: "${nextDist ?? "Por defecto"}"`);
+      }
+    }
+    if (input.manufacturerReference !== undefined) {
+      const nextRef = input.manufacturerReference?.trim() || product.reference;
+      if (nextRef !== product.manufacturerReference) {
+        product.manufacturerReference = nextRef;
+        changes.push(`Referencia técnica (Ref): "${nextRef}"`);
+      }
     }
     if (input.status && input.status !== product.status) {
       changes.push(`Estado: ${product.status} → ${input.status}`);
