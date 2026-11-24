@@ -4873,6 +4873,16 @@ export async function updateCatalogProductAndVariant(input: {
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
+  variants?: Array<{
+    id?: string;
+    sku: string;
+    title: string;
+    sellingPrice: number;
+    purchaseCost: number;
+    compareAtPrice?: number | null;
+    stockUnitLabel?: string;
+    unitsPerPack?: number;
+  }>;
   images?: Array<{ url: string; altText?: string | null }>;
   cardConfig?: Partial<ProductCardVisualConfig>;
   sustainability?: Partial<ProductSustainabilityInfo>;
@@ -4981,7 +4991,146 @@ export async function updateCatalogProductAndVariant(input: {
       ? product.variants.find((v) => v.id === input.variantId)
       : product.variants[0];
 
-    if (variant) {
+    if (input.variants && input.variants.length > 0) {
+      const baseStockVar =
+        product.variants.find((v) =>
+          db.inventoryLevels.some((l) => l.variantId === v.id),
+        ) ?? product.variants[0];
+      const baseStockVarId = baseStockVar?.id ?? null;
+      const defaultImg =
+        product.images[0]?.url ?? "/images/products/quavite-chrome-1.webp";
+
+      const nextVariants: EnterpriseVariant[] = [];
+      const usedSkusInProduct = new Set<string>();
+
+      for (let i = 0; i < input.variants.length; i++) {
+        const item = input.variants[i]!;
+        const existingVar = item.id
+          ? product.variants.find((v) => v.id === item.id)
+          : undefined;
+        const cleanTitle = escapeHtmlText(
+          item.title.trim() || `Tamaño / Opción ${i + 1}`,
+        );
+        let cleanSku = (
+          item.sku?.trim() ||
+          existingVar?.sku ||
+          `${product.reference}-T${i + 1}`
+        ).toUpperCase();
+        if (usedSkusInProduct.has(cleanSku)) {
+          cleanSku = `${cleanSku}-${i + 1}`;
+        }
+        // Check duplicate SKU in other products
+        const dupOtherProduct = db.products.some(
+          (p) =>
+            p.id !== product.id &&
+            p.variants.some((v) => v.sku.toUpperCase() === cleanSku),
+        );
+        if (dupOtherProduct) {
+          cleanSku = `${product.reference}-${cleanSku}`;
+        }
+        usedSkusInProduct.add(cleanSku);
+
+        const price = Math.max(100, Number(item.sellingPrice) || 1000);
+        const cost = Math.max(0, Number(item.purchaseCost) || 0);
+        const compare =
+          item.compareAtPrice && Number(item.compareAtPrice) > price
+            ? Number(item.compareAtPrice)
+            : null;
+        const margin =
+          price > 0
+            ? Number((((price - cost) / price) * 100).toFixed(2))
+            : 0;
+        const unitsPerPack = Math.max(1, Number(item.unitsPerPack) || 1);
+        const stockUnitLabel = escapeHtmlText(
+          item.stockUnitLabel?.trim() || existingVar?.stockUnitLabel || "unidad",
+        );
+
+        if (existingVar) {
+          const oldSku = existingVar.sku;
+          existingVar.sku = cleanSku;
+          existingVar.title = cleanTitle;
+          existingVar.selectedOptions = [{ name: "Presentación", value: cleanTitle }];
+          existingVar.sellingPrice = price;
+          existingVar.purchaseCost = cost;
+          existingVar.costIncomplete = cost === 0;
+          existingVar.compareAtPrice = compare;
+          existingVar.profitMarginPercent = margin;
+          existingVar.stockUnitLabel = stockUnitLabel;
+          existingVar.unitsPerPack = unitsPerPack;
+          if (existingVar.id !== baseStockVarId && !existingVar.baseStockVariantId) {
+            existingVar.baseStockVariantId = baseStockVarId;
+          }
+          for (const lvl of db.inventoryLevels) {
+            if (lvl.variantId === existingVar.id || lvl.sku === oldSku) {
+              lvl.sku = cleanSku;
+              if (lvl.variantId === existingVar.id) {
+                lvl.unitCost = cost;
+              }
+            }
+          }
+          nextVariants.push(existingVar);
+        } else {
+          const newVarId = `var-${crypto.randomUUID().slice(0, 8)}`;
+          nextVariants.push({
+            id: newVarId,
+            productId: product.id,
+            sku: cleanSku,
+            barcode: null,
+            supplierSku: cleanSku,
+            title: cleanTitle,
+            selectedOptions: [{ name: "Presentación", value: cleanTitle }],
+            purchaseCost: cost,
+            costIncomplete: cost === 0,
+            sellingPrice: price,
+            compareAtPrice: compare,
+            promotionalPrice: null,
+            profitMarginPercent: margin,
+            currencyCode: "COP",
+            weightGrams: 500 * unitsPerPack,
+            dimensionsCm: { length: 14, width: 9, height: 16 },
+            requiresShipping: true,
+            availableForSale: true,
+            imageUrl: defaultImg,
+            stockUnitLabel,
+            unitsPerPack,
+            baseStockVariantId: baseStockVarId,
+          });
+        }
+      }
+
+      // Ensure the base stock variant is never orphaned if the user deleted its row
+      if (
+        baseStockVarId &&
+        !nextVariants.some((v) => v.id === baseStockVarId) &&
+        nextVariants[0]
+      ) {
+        const newBaseId = nextVariants[0].id;
+        nextVariants[0].baseStockVariantId = null;
+        for (const v of nextVariants.slice(1)) {
+          if (v.baseStockVariantId === baseStockVarId) {
+            v.baseStockVariantId = newBaseId;
+          }
+        }
+        for (const lvl of db.inventoryLevels) {
+          if (lvl.variantId === baseStockVarId) {
+            lvl.variantId = newBaseId;
+            lvl.sku = nextVariants[0].sku;
+            lvl.unitCost = nextVariants[0].purchaseCost;
+          }
+        }
+      }
+
+      product.variants = nextVariants;
+      product.options = [
+        { name: "Presentación", values: nextVariants.map((v) => v.title) },
+      ];
+      if (product.productType !== "REPLACEMENT_PART") {
+        product.productType = nextVariants.length > 1 ? "VARIABLE" : "SIMPLE";
+      }
+      changes.push(
+        `Tamaños/presentaciones actualizados (${nextVariants.map((v) => `${v.title}: $${v.sellingPrice.toLocaleString("es-CO")}`).join(", ")})`,
+      );
+    } else if (variant) {
       if (input.presentationTitle && input.presentationTitle.trim() !== variant.title) {
         changes.push(`Presentación (${variant.sku}): "${variant.title}" → "${input.presentationTitle.trim()}"`);
         variant.title = escapeHtmlText(input.presentationTitle.trim());
@@ -5048,6 +5197,9 @@ export async function updateCatalogProductAndVariant(input: {
               ),
             )
           : 0;
+      product.options = [
+        { name: "Presentación", values: product.variants.map((v) => v.title) },
+      ];
     }
 
     product.updatedAt = new Date().toISOString();

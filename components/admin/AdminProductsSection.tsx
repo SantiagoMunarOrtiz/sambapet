@@ -130,6 +130,16 @@ export function AdminProductsSection({
     sellingPrice?: number;
     purchaseCost?: number;
     compareAtPrice?: number | null;
+    variants?: Array<{
+      id?: string;
+      sku: string;
+      title: string;
+      sellingPrice: number;
+      purchaseCost: number;
+      compareAtPrice?: number | null;
+      stockUnitLabel?: string;
+      unitsPerPack?: number;
+    }>;
     images?: Array<{ url: string; altText?: string | null }>;
     cardConfig?: Partial<ProductCardVisualConfig>;
     sustainability?: Partial<ProductSustainabilityInfo>;
@@ -176,8 +186,20 @@ export function AdminProductsSection({
   const [compareAtPrice, setCompareAtPrice] = useState<number>(229000);
   const [purchaseCost, setPurchaseCost] = useState<number>(78000);
 
-  // 4. Inventario y variantes
+  // 4. Inventario, tamaños y variantes con precios independientes por tamaño
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
+  const [variantsDraft, setVariantsDraft] = useState<
+    Array<{
+      id?: string;
+      sku: string;
+      title: string;
+      sellingPrice: number;
+      compareAtPrice: number;
+      purchaseCost: number;
+      stockUnitLabel: string;
+      unitsPerPack: number;
+    }>
+  >([]);
   const [presentationTitle, setPresentationTitle] = useState(
     "Kit Individual (Filtro + Cartucho Aragon)",
   );
@@ -209,6 +231,36 @@ export function AdminProductsSection({
   const [mercadoLibreUrl, setMercadoLibreUrl] = useState("");
   const [mercadoLibreEnabled, setMercadoLibreEnabled] = useState(true);
 
+  const scrollToEditorTop = () => {
+    if (typeof window === "undefined") return;
+    window.setTimeout(() => {
+      const el = document.getElementById("admin-product-editor-form");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }, 60);
+  };
+
+  const syncSelectedVariantIntoDraft = (patch: Partial<{
+    sku: string;
+    title: string;
+    sellingPrice: number;
+    compareAtPrice: number;
+    purchaseCost: number;
+    stockUnitLabel: string;
+  }>) => {
+    setVariantsDraft((prev) => {
+      if (prev.length === 0) return prev;
+      return prev.map((v, idx) => {
+        const isTarget = selectedVariantId ? v.id === selectedVariantId : idx === 0;
+        if (!isTarget) return v;
+        return { ...v, ...patch };
+      });
+    });
+  };
+
   const startCreateForm = () => {
     setFormMode("CREATE");
     setIsDirty(false);
@@ -227,6 +279,19 @@ export function AdminProductsSection({
     setSellingPrice(189000);
     setCompareAtPrice(229000);
     setPurchaseCost(78000);
+    setVariantsDraft([
+      {
+        id: "new-var-1",
+        sku: "",
+        title: "Unidad Individual",
+        sellingPrice: 189000,
+        compareAtPrice: 229000,
+        purchaseCost: 78000,
+        stockUnitLabel: "unidad",
+        unitsPerPack: 1,
+      },
+    ]);
+    setSelectedVariantId("new-var-1");
     setInitialWarehouseId(warehouses[0]?.id ?? "wh-bog-01");
     setInitialStock(25);
     setReorderPoint(15);
@@ -241,10 +306,13 @@ export function AdminProductsSection({
     setStatus("ACTIVE");
     setMercadoLibreUrl("");
     setMercadoLibreEnabled(true);
+    scrollToEditorTop();
   };
 
-  const startEditProduct = (prod: EnterpriseProduct) => {
-    const firstVar = prod.variants[0];
+  const startEditProduct = (prod: EnterpriseProduct, targetVariantId?: string) => {
+    const chosenVar =
+      (targetVariantId ? prod.variants.find((v) => v.id === targetVariantId) : undefined) ??
+      prod.variants[0];
     setFormMode(prod.id);
     setIsDirty(false);
     setValidationError(null);
@@ -258,13 +326,25 @@ export function AdminProductsSection({
       (prod.reference.split("-")[0] as "FIL" | "CAR" | "KIT" | "ECO") || "FIL",
     );
     setCategory(prod.category);
-    setSelectedVariantId(firstVar?.id ?? "");
-    setSku(firstVar?.sku ?? "");
-    setPresentationTitle(firstVar?.title ?? "Presentación estándar");
-    setStockUnitLabel(firstVar?.stockUnitLabel ?? "unidad");
-    setSellingPrice(firstVar?.sellingPrice ?? 0);
-    setCompareAtPrice(firstVar?.compareAtPrice ?? 0);
-    setPurchaseCost(firstVar?.purchaseCost ?? 0);
+    setSelectedVariantId(chosenVar?.id ?? "");
+    setSku(chosenVar?.sku ?? "");
+    setPresentationTitle(chosenVar?.title ?? "Presentación estándar");
+    setStockUnitLabel(chosenVar?.stockUnitLabel ?? "unidad");
+    setSellingPrice(chosenVar?.sellingPrice ?? 0);
+    setCompareAtPrice(chosenVar?.compareAtPrice ?? 0);
+    setPurchaseCost(chosenVar?.purchaseCost ?? 0);
+    setVariantsDraft(
+      prod.variants.map((v) => ({
+        id: v.id,
+        sku: v.sku,
+        title: v.title,
+        sellingPrice: v.sellingPrice,
+        compareAtPrice: v.compareAtPrice ?? 0,
+        purchaseCost: v.purchaseCost,
+        stockUnitLabel: v.stockUnitLabel ?? "unidad",
+        unitsPerPack: v.unitsPerPack ?? 1,
+      })),
+    );
     setImages(
       prod.images.length > 0
         ? prod.images.map((i) => i.url)
@@ -282,6 +362,7 @@ export function AdminProductsSection({
     setStatus(prod.status);
     setMercadoLibreUrl(prod.mercadoLibreUrl ?? "");
     setMercadoLibreEnabled(prod.mercadoLibreEnabled !== false);
+    scrollToEditorTop();
   };
 
   useEffect(() => {
@@ -387,19 +468,51 @@ export function AdminProductsSection({
         setValidationError("El inventario inicial de apertura no puede ser negativo.");
         return;
       }
+      const primaryVar = variantsDraft[0];
+      const extraVars = variantsDraft.slice(1);
+      const basePrimaryPrice = primaryVar ? primaryVar.sellingPrice : sellingPrice;
+      const basePrimaryCost = primaryVar ? primaryVar.purchaseCost : purchaseCost;
+      const basePrimaryCompare = primaryVar ? primaryVar.compareAtPrice : compareAtPrice;
+      const basePrimaryTitle = primaryVar?.title?.trim() || presentationTitle.trim() || "Unidad Individual";
+      const basePrimarySku =
+        primaryVar?.sku?.trim().toUpperCase() || effectiveSku;
+
+      const combinedExtraPacks = [
+        ...extraVars.map((ev, idx) => ({
+          sku:
+            ev.sku.trim().toUpperCase() ||
+            `${basePrimarySku}-T${idx + 2}`,
+          title: ev.title.trim() || `Tamaño ${idx + 2}`,
+          sellingPrice: Math.max(100, Number(ev.sellingPrice) || basePrimaryPrice),
+          purchaseCost: Math.max(0, Number(ev.purchaseCost) || basePrimaryCost),
+          unitsPerPack: Math.max(1, Number(ev.unitsPerPack) || 1),
+        })),
+        ...(hasPackVariant && packSku.trim()
+          ? [
+              {
+                sku: packSku.trim().toUpperCase(),
+                title: packTitle.trim() || "Caja Mayorista",
+                sellingPrice: packPrice,
+                purchaseCost: packCost > 0 ? packCost : basePrimaryCost * packUnits,
+                unitsPerPack: Math.max(2, packUnits),
+              },
+            ]
+          : []),
+      ];
+
       const ok = await onCreateProduct({
         prefix,
         businessLine,
         title: title.trim(),
         description: effectiveDescription,
         category: category.trim() || "General",
-        presentationTitle: presentationTitle.trim() || "Unidad Individual",
-        stockUnitLabel: stockUnitLabel.trim() || "unidad",
+        presentationTitle: basePrimaryTitle,
+        stockUnitLabel: primaryVar?.stockUnitLabel?.trim() || stockUnitLabel.trim() || "unidad",
         status: targetStatus,
-        sku: effectiveSku,
-        purchaseCost,
-        sellingPrice,
-        compareAtPrice: compareAtPrice > sellingPrice ? compareAtPrice : null,
+        sku: basePrimarySku,
+        purchaseCost: basePrimaryCost,
+        sellingPrice: basePrimaryPrice,
+        compareAtPrice: basePrimaryCompare > basePrimaryPrice ? basePrimaryCompare : null,
         initialWarehouseId,
         initialStock,
         reorderPoint: Math.max(0, reorderPoint),
@@ -418,18 +531,7 @@ export function AdminProductsSection({
               certificationStandard: certStandard.trim(),
             }
           : undefined,
-        packVariants:
-          hasPackVariant && packSku.trim()
-            ? [
-                {
-                  sku: packSku.trim().toUpperCase(),
-                  title: packTitle.trim() || "Caja Mayorista",
-                  sellingPrice: packPrice,
-                  purchaseCost: packCost > 0 ? packCost : purchaseCost * packUnits,
-                  unitsPerPack: Math.max(2, packUnits),
-                },
-              ]
-            : undefined,
+        packVariants: combinedExtraPacks.length > 0 ? combinedExtraPacks : undefined,
         technicalSpecs: technicalSpecs.trim() || undefined,
         installationGuide: installationGuide.trim() || undefined,
         capacityInfo: capacityInfo.trim() || undefined,
@@ -443,6 +545,39 @@ export function AdminProductsSection({
         onClearOpenFormRequest?.();
       }
     } else if (editingProduct) {
+      const normalizedVariantsPayload =
+        variantsDraft.length > 0
+          ? variantsDraft.map((vd, idx) => {
+              const isSelected = selectedVariantId
+                ? vd.id === selectedVariantId
+                : idx === 0;
+              const vTitle = isSelected
+                ? presentationTitle.trim() || vd.title.trim()
+                : vd.title.trim();
+              const vSku = isSelected
+                ? sku.trim().toUpperCase() || vd.sku.trim().toUpperCase()
+                : vd.sku.trim().toUpperCase();
+              const vPrice = isSelected ? sellingPrice : vd.sellingPrice;
+              const vCost = isSelected ? purchaseCost : vd.purchaseCost;
+              const vCompare = isSelected ? compareAtPrice : vd.compareAtPrice;
+              const vUnitLabel = isSelected
+                ? stockUnitLabel.trim() || vd.stockUnitLabel
+                : vd.stockUnitLabel;
+              return {
+                id: vd.id?.startsWith("new-var-") ? undefined : vd.id,
+                sku:
+                  vSku ||
+                  `${editingProduct.reference}-T${idx + 1}`,
+                title: vTitle || `Tamaño / Opción ${idx + 1}`,
+                sellingPrice: Math.max(100, Number(vPrice) || 1000),
+                purchaseCost: Math.max(0, Number(vCost) || 0),
+                compareAtPrice: vCompare > vPrice ? vCompare : null,
+                stockUnitLabel: vUnitLabel || "unidad",
+                unitsPerPack: Math.max(1, Number(vd.unitsPerPack) || 1),
+              };
+            })
+          : undefined;
+
       const ok = await onUpdateProduct({
         productId: editingProduct.id,
         variantId: selectedVariantId || editingProduct.variants[0]?.id,
@@ -460,6 +595,7 @@ export function AdminProductsSection({
         sellingPrice,
         purchaseCost,
         compareAtPrice: compareAtPrice > 0 ? compareAtPrice : null,
+        variants: normalizedVariantsPayload,
         images: images.map((url) => ({ url, altText: title.trim() })),
         cardConfig: {
           backgroundColor: cardBg,
@@ -533,7 +669,10 @@ export function AdminProductsSection({
           FORMULARIO DE CREACIÓN / EDICIÓN ORGANIZADO EN 6 SECCIONES CLARAS
          ===================================================================== */}
       {formMode !== null && canWriteProducts && (
-        <div className="rounded-2xl border-2 border-[#047857]/30 bg-white p-5 shadow-md sm:p-6">
+        <div
+          id="admin-product-editor-form"
+          className="scroll-mt-20 rounded-2xl border-2 border-[#047857]/30 bg-white p-5 shadow-md sm:p-6"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1163,96 +1302,334 @@ export function AdminProductsSection({
                 </div>
               </section>
 
-              {/* SECCIÓN 5: INVENTARIO Y PRESENTACIONES */}
+              {/* SECCIÓN 5: INVENTARIO, TAMAÑOS (8 OZ / 12 OZ / BOLSAS) Y PRECIOS POR TAMAÑO */}
               <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5">
-                <h5 className="text-sm font-bold text-slate-900">
-                  5. Inventario y presentaciones
-                </h5>
-                <p className="text-xs text-slate-500">
-                  {formMode === "CREATE"
-                    ? "Define con cuántas unidades inicia este producto hoy en bodega y cuándo quieres recibir alerta de stock bajo."
-                    : "Administra el SKU y la presentación. Para sumar mercancía nueva o ajustar cantidades, usa las acciones de Inventario para conservar el historial."}
-                </p>
-
-                {editingProduct && editingProduct.variants.length > 1 && (
-                  <div className="mt-3">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Selecciona qué presentación de este producto deseas editar
-                    </label>
-                    <select
-                      value={selectedVariantId}
-                      onChange={(e) => {
-                        const vId = e.target.value;
-                        setSelectedVariantId(vId);
-                        const found = editingProduct.variants.find((v) => v.id === vId);
-                        if (found) {
-                          setSku(found.sku);
-                          setPresentationTitle(found.title);
-                          setStockUnitLabel(found.stockUnitLabel ?? "unidad");
-                          setSellingPrice(found.sellingPrice);
-                          setPurchaseCost(found.purchaseCost);
-                          setCompareAtPrice(found.compareAtPrice ?? 0);
-                        }
-                      }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                    >
-                      {editingProduct.variants.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          [{v.sku}] {v.title} — {cop(v.sellingPrice)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Código SKU (Opcional, se autogenera)
-                    </label>
-                    <input
-                      type="text"
-                      value={sku}
-                      onChange={(e) => {
-                        setSku(e.target.value.toUpperCase());
-                        setIsDirty(true);
-                      }}
-                      placeholder="Ej. FIL-001-IND o ECO-005"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase"
-                    />
+                    <h5 className="text-sm font-bold text-slate-900">
+                      5. Tamaños, Presentaciones (8 oz, 12 oz, Bolsas) y Precios por Tamaño
+                    </h5>
+                    <p className="text-xs text-slate-500">
+                      Cada tamaño o presentación tiene su propio precio de venta, precio antes (tachado), costo interno y SKU. Si el cliente cambia de tamaño en la tienda, el precio cambia automáticamente.
+                    </p>
                   </div>
+                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]">
+                    {variantsDraft.length} {variantsDraft.length === 1 ? "tamaño configurado" : "tamaños configurados"}
+                  </span>
+                </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Nombre de la presentación *
-                    </label>
-                    <input
-                      type="text"
-                      value={presentationTitle}
-                      onChange={(e) => {
-                        setPresentationTitle(e.target.value);
-                        setIsDirty(true);
-                      }}
-                      placeholder="Ej. Unidad Individual o Rollo x 100"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
+                {/* Plantillas rápidas de Tamaños para Vasos (8 oz y 12 oz) y Bolsas (Pequeña, Mediana, Grande) */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-white p-3 text-xs">
+                  <span className="font-bold text-slate-700">Plantillas rápidas de tamaños:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const baseRef = editingProduct?.reference ?? prefix;
+                      const nextList = [
+                        {
+                          id: variantsDraft[0]?.id ?? "new-var-8oz",
+                          sku: `${baseRef}-8OZ`,
+                          title: "Vaso 8 oz (Paquete x 50 Unidades)",
+                          sellingPrice: 15900,
+                          compareAtPrice: 18900,
+                          purchaseCost: 7800,
+                          stockUnitLabel: "paquete x 50 uds (8 oz)",
+                          unitsPerPack: 1,
+                        },
+                        {
+                          id: variantsDraft[1]?.id ?? "new-var-12oz",
+                          sku: `${baseRef}-12OZ`,
+                          title: "Vaso 12 oz (Paquete x 50 Unidades)",
+                          sellingPrice: 18500,
+                          compareAtPrice: 22000,
+                          purchaseCost: 9200,
+                          stockUnitLabel: "paquete x 50 uds (12 oz)",
+                          unitsPerPack: 1,
+                        },
+                        {
+                          id: variantsDraft[2]?.id ?? "new-var-c500",
+                          sku: `${baseRef}-C500`,
+                          title: "Caja Institucional 12 oz x 10 Paquetes (500 Unidades)",
+                          sellingPrice: 168000,
+                          compareAtPrice: 185000,
+                          purchaseCost: 92000,
+                          stockUnitLabel: "caja x 10 paquetes (500 uds)",
+                          unitsPerPack: 10,
+                        },
+                      ];
+                      setVariantsDraft(nextList);
+                      setSelectedVariantId(nextList[0]!.id!);
+                      setSku(nextList[0]!.sku);
+                      setPresentationTitle(nextList[0]!.title);
+                      setStockUnitLabel(nextList[0]!.stockUnitLabel);
+                      setSellingPrice(nextList[0]!.sellingPrice);
+                      setCompareAtPrice(nextList[0]!.compareAtPrice);
+                      setPurchaseCost(nextList[0]!.purchaseCost);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1.5 font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    🥤 Vasos: 8 oz ($15.900) + 12 oz ($18.500) + Caja x 500
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const baseRef = editingProduct?.reference ?? prefix;
+                      const nextList = [
+                        {
+                          id: variantsDraft[0]?.id ?? "new-var-peq",
+                          sku: `${baseRef}-PEQ`,
+                          title: "Tamaño Pequeña 20x30 cm (Rollo x 100 Bolsas)",
+                          sellingPrice: 22900,
+                          compareAtPrice: 26900,
+                          purchaseCost: 11000,
+                          stockUnitLabel: "rollo x 100 bolsas (20x30 cm)",
+                          unitsPerPack: 1,
+                        },
+                        {
+                          id: variantsDraft[1]?.id ?? "new-var-med",
+                          sku: `${baseRef}-MED`,
+                          title: "Tamaño Mediana 30x40 cm (Rollo x 100 Bolsas)",
+                          sellingPrice: 29900,
+                          compareAtPrice: 34900,
+                          purchaseCost: 14500,
+                          stockUnitLabel: "rollo x 100 bolsas (30x40 cm)",
+                          unitsPerPack: 1,
+                        },
+                        {
+                          id: variantsDraft[2]?.id ?? "new-var-gra",
+                          sku: `${baseRef}-GRA`,
+                          title: "Tamaño Grande 50x70 cm (Rollo x 100 Bolsas)",
+                          sellingPrice: 44900,
+                          compareAtPrice: 52000,
+                          purchaseCost: 22000,
+                          stockUnitLabel: "rollo x 100 bolsas (50x70 cm)",
+                          unitsPerPack: 1,
+                        },
+                      ];
+                      setVariantsDraft(nextList);
+                      setSelectedVariantId(nextList[0]!.id!);
+                      setSku(nextList[0]!.sku);
+                      setPresentationTitle(nextList[0]!.title);
+                      setStockUnitLabel(nextList[0]!.stockUnitLabel);
+                      setSellingPrice(nextList[0]!.sellingPrice);
+                      setCompareAtPrice(nextList[0]!.compareAtPrice);
+                      setPurchaseCost(nextList[0]!.purchaseCost);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1.5 font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    🛍️ Bolsas: Pequeña 20x30 + Mediana 30x40 + Grande 50x70
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const baseRef = editingProduct?.reference ?? prefix;
+                      const nextIdx = variantsDraft.length + 1;
+                      const newId = `new-var-${Date.now().toString().slice(-4)}-${nextIdx}`;
+                      const newItem = {
+                        id: newId,
+                        sku: `${baseRef}-T${nextIdx}`,
+                        title: `Nuevo Tamaño / Opción ${nextIdx}`,
+                        sellingPrice: sellingPrice > 0 ? sellingPrice : 25000,
+                        compareAtPrice: compareAtPrice > 0 ? compareAtPrice : 30000,
+                        purchaseCost: purchaseCost > 0 ? purchaseCost : 12000,
+                        stockUnitLabel: stockUnitLabel || "unidad",
+                        unitsPerPack: 1,
+                      };
+                      setVariantsDraft((prev) => [...prev, newItem]);
+                      setSelectedVariantId(newId);
+                      setSku(newItem.sku);
+                      setPresentationTitle(newItem.title);
+                      setStockUnitLabel(newItem.stockUnitLabel);
+                      setSellingPrice(newItem.sellingPrice);
+                      setCompareAtPrice(newItem.compareAtPrice);
+                      setPurchaseCost(newItem.purchaseCost);
+                      setIsDirty(true);
+                    }}
+                    className="rounded-lg bg-[#047857] px-3 py-1.5 font-bold text-white hover:bg-[#065F46]"
+                  >
+                    + Agregar nuevo tamaño con su propio precio
+                  </button>
+                </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Unidad de conteo
-                    </label>
-                    <input
-                      type="text"
-                      value={stockUnitLabel}
-                      onChange={(e) => {
-                        setStockUnitLabel(e.target.value);
-                        setIsDirty(true);
-                      }}
-                      placeholder="Ej. unidad, paquete x 50 uds..."
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
+                {/* Lista Interactiva de Todos los Tamaños y sus Precios Independientes */}
+                <div className="mt-3.5 space-y-2.5">
+                  {variantsDraft.map((vd, idx) => {
+                    const isSelected = selectedVariantId
+                      ? vd.id === selectedVariantId
+                      : idx === 0;
+                    return (
+                      <div
+                        key={vd.id ?? `vd-${idx}`}
+                        onClick={() => {
+                          if (!isSelected) {
+                            setSelectedVariantId(vd.id ?? "");
+                            setSku(vd.sku);
+                            setPresentationTitle(vd.title);
+                            setStockUnitLabel(vd.stockUnitLabel);
+                            setSellingPrice(vd.sellingPrice);
+                            setCompareAtPrice(vd.compareAtPrice);
+                            setPurchaseCost(vd.purchaseCost);
+                          }
+                        }}
+                        className={`rounded-xl border p-3.5 transition-all ${
+                          isSelected
+                            ? "border-2 border-[#047857] bg-[#ECFDF5]/60 shadow-2xs"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                            <span className="rounded bg-[#047857] px-2 py-0.5 font-mono text-[10px] text-white">
+                              TAMAÑO #{idx + 1}
+                            </span>
+                            <span>{vd.title || `Opción ${idx + 1}`}</span>
+                            {isSelected && (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                                ● Editando arriba en Vista Previa
+                              </span>
+                            )}
+                          </span>
+                          {variantsDraft.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const remaining = variantsDraft.filter((_, i) => i !== idx);
+                                setVariantsDraft(remaining);
+                                if (isSelected && remaining[0]) {
+                                  setSelectedVariantId(remaining[0].id ?? "");
+                                  setSku(remaining[0].sku);
+                                  setPresentationTitle(remaining[0].title);
+                                  setStockUnitLabel(remaining[0].stockUnitLabel);
+                                  setSellingPrice(remaining[0].sellingPrice);
+                                  setCompareAtPrice(remaining[0].compareAtPrice);
+                                  setPurchaseCost(remaining[0].purchaseCost);
+                                }
+                                setIsDirty(true);
+                              }}
+                              className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                            >
+                              ✕ Quitar este tamaño
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Nombre del Tamaño / Presentación (ej. Vaso 8 oz, Vaso 12 oz, Bolsa 30x40) *
+                            </label>
+                            <input
+                              type="text"
+                              value={vd.title}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setVariantsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, title: val } : item,
+                                  ),
+                                );
+                                if (isSelected) setPresentationTitle(val);
+                                setIsDirty(true);
+                              }}
+                              placeholder="Ej. Vaso 8 oz (Paquete x 50) o Bolsa Mediana 30x40 cm"
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#047857]">
+                              Precio Venta (COP) *
+                            </label>
+                            <input
+                              type="number"
+                              min={100}
+                              value={vd.sellingPrice}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setVariantsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, sellingPrice: val } : item,
+                                  ),
+                                );
+                                if (isSelected) setSellingPrice(val);
+                                setIsDirty(true);
+                              }}
+                              className="mt-1 w-full rounded-lg border-2 border-[#047857] bg-white px-2.5 py-1.5 font-mono text-xs font-extrabold text-slate-900"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Precio Antes (Tachado)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={vd.compareAtPrice}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setVariantsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, compareAtPrice: val } : item,
+                                  ),
+                                );
+                                if (isSelected) setCompareAtPrice(val);
+                                setIsDirty(true);
+                              }}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-700"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Costo Interno (COP)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={vd.purchaseCost}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setVariantsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, purchaseCost: val } : item,
+                                  ),
+                                );
+                                if (isSelected) setPurchaseCost(val);
+                                setIsDirty(true);
+                              }}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-700"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              SKU de este Tamaño
+                            </label>
+                            <input
+                              type="text"
+                              value={vd.sku}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase();
+                                setVariantsDraft((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, sku: val } : item,
+                                  ),
+                                );
+                                if (isSelected) setSku(val);
+                                setIsDirty(true);
+                              }}
+                              placeholder="Ej. ECO-001-8OZ"
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase text-slate-800"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {formMode === "CREATE" ? (
@@ -1889,16 +2266,7 @@ export function AdminProductsSection({
                             {canWriteProducts && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  startEditProduct(prod);
-                                  setSelectedVariantId(v.id);
-                                  setSku(v.sku);
-                                  setPresentationTitle(v.title);
-                                  setStockUnitLabel(v.stockUnitLabel ?? "unidad");
-                                  setSellingPrice(v.sellingPrice);
-                                  setCompareAtPrice(v.compareAtPrice ?? 0);
-                                  setPurchaseCost(v.purchaseCost);
-                                }}
+                                onClick={() => startEditProduct(prod, v.id)}
                                 className="mt-1 inline-block text-[11px] font-bold text-[#047857] hover:underline"
                               >
                                 ✏️ Editar oferta / precio

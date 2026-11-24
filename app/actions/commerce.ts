@@ -1891,6 +1891,16 @@ export async function adminUpdateProductAction(input: {
   sellingPrice?: number;
   purchaseCost?: number;
   compareAtPrice?: number | null;
+  variants?: Array<{
+    id?: string;
+    sku: string;
+    title: string;
+    sellingPrice: number;
+    purchaseCost: number;
+    compareAtPrice?: number | null;
+    stockUnitLabel?: string;
+    unitsPerPack?: number;
+  }>;
   images?: Array<{ url: string; altText?: string | null }>;
   cardConfig?: Partial<ProductCardVisualConfig>;
   sustainability?: Partial<ProductSustainabilityInfo>;

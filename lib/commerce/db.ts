@@ -317,96 +317,53 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.brand = seedProd.brand;
         existingProd.seoTitle = seedProd.seoTitle;
       }
-      if (
-        !existingProd.description ||
-        existingProd.description.length < seedProd.description.length
-      ) {
+      if (!existingProd.description) {
         existingProd.description = seedProd.description;
         existingProd.descriptionHtml = seedProd.descriptionHtml;
       }
       existingProd.technicalSpecs =
-        existingProd.technicalSpecs || seedProd.technicalSpecs;
+        existingProd.technicalSpecs ?? seedProd.technicalSpecs;
       existingProd.installationGuide =
-        existingProd.installationGuide || seedProd.installationGuide;
+        existingProd.installationGuide ?? seedProd.installationGuide;
       existingProd.capacityInfo =
-        existingProd.capacityInfo || seedProd.capacityInfo;
+        existingProd.capacityInfo ?? seedProd.capacityInfo;
       existingProd.warrantyInfo =
-        existingProd.warrantyInfo || seedProd.warrantyInfo;
+        existingProd.warrantyInfo ?? seedProd.warrantyInfo;
       existingProd.sustainability =
         existingProd.sustainability ?? seedProd.sustainability;
-      if (existingProd.id === "prod-fil-001") {
-        if (existingProd.images.length < seedProd.images.length) {
-          existingProd.images = seedProd.images;
-        }
-        existingProd.options = seedProd.options;
-        for (const v of existingProd.variants) {
-          if (v.id === "var-fil-001-fam" || v.sku === "KIT-001-FAM") {
-            v.title = "Pack Familiar (Filtro + 2 Cartuchos)";
-            v.selectedOptions = [
-              { name: "Presentación", value: "Pack Familiar (Filtro + 2 Cartuchos)" },
-            ];
-            v.imageUrl = "/images/filtro-imagenes/producto-3.webp";
-            if (v.sellingPrice === 299000 || v.sellingPrice === 340000) {
-              v.sellingPrice = 370000;
-              v.compareAtPrice = 429000;
-              v.purchaseCost = 152000;
-              v.profitMarginPercent = 58.92;
-            }
-          } else {
-            v.imageUrl = "/images/filtro-imagenes/producto-1.webp";
-            if (v.sellingPrice === 189000) {
-              v.sellingPrice = 300000;
-              v.compareAtPrice = 349000;
-              v.purchaseCost = 120000;
-              v.profitMarginPercent = 60;
-            }
-          }
-        }
-      }
-      if (existingProd.id === "prod-car-001") {
+      if (!Array.isArray(existingProd.images) || existingProd.images.length === 0) {
         existingProd.images = seedProd.images;
-        for (const v of existingProd.variants) {
-          if (v.id === "var-car-001-anu" || v.sku === "CAR-002-PACK3") {
-            v.imageUrl = "/images/cartucho-filtro/cartucho-2.webp";
-            if (v.sellingPrice === 185000 || v.sellingPrice === 108000) {
-              v.sellingPrice = 130000;
-              v.compareAtPrice = 156000;
-              v.purchaseCost = 48000;
-              v.profitMarginPercent = 63.08;
-            }
-          } else {
-            v.imageUrl = "/images/cartucho-filtro/cartucho.webp";
-            if (v.sellingPrice === 74000) {
-              v.sellingPrice = 40000;
-              v.compareAtPrice = 52000;
-              v.purchaseCost = 16000;
-              v.profitMarginPercent = 60;
-            }
-          }
+      }
+      // Upgrade prod-eco-001 (Vasos) to include 8 oz & 12 oz sizes if 8 oz is missing
+      if (
+        existingProd.id === "prod-eco-001" &&
+        !existingProd.variants.some((v) => v.id === "var-eco-001-8oz" || v.sku === "ECO-001-8OZ")
+      ) {
+        const seed8oz = seedProd.variants.find((v) => v.id === "var-eco-001-8oz");
+        if (seed8oz) {
+          existingProd.variants.unshift({ ...seed8oz });
+        }
+        const v12 = existingProd.variants.find((v) => v.id === "var-eco-001-p50");
+        if (v12 && v12.title === "Paquete x 50 Unidades (12 oz)") {
+          v12.title = "Vaso 12 oz (Paquete x 50 Unidades)";
+          v12.selectedOptions = [{ name: "Presentación", value: v12.title }];
         }
       }
-      if (existingProd.id === "prod-eco-003") {
-        for (const v of existingProd.variants) {
-          if (v.id === "var-eco-003-p50" || v.sku === "ECO-003-P50") {
-            if (v.sellingPrice === 22500) {
-              v.sellingPrice = 500;
-              v.compareAtPrice = 1500;
-              v.purchaseCost = 200;
-              v.profitMarginPercent = 60;
-            }
-          }
-        }
+      // Upgrade prod-eco-004 (Bolsas) to include Pequeña, Mediana, and Grande sizes if only 1 variant exists
+      if (
+        existingProd.id === "prod-eco-004" &&
+        existingProd.variants.length === 1 &&
+        existingProd.variants[0]?.id === "var-eco-004-r100"
+      ) {
+        existingProd.variants = seedProd.variants.map((sv) => ({ ...sv }));
+        existingProd.productType = "VARIABLE";
       }
-      // Ensure every variant has a professional compareAtPrice ("Antes") offer if not already set
-      for (const v of existingProd.variants) {
-        const seedVar = seedProd.variants.find((sv) => sv.id === v.id || sv.sku === v.sku);
-        if (!v.compareAtPrice || v.compareAtPrice <= v.sellingPrice) {
-          v.compareAtPrice =
-            seedVar?.compareAtPrice && seedVar.compareAtPrice > v.sellingPrice
-              ? seedVar.compareAtPrice
-              : Math.round((v.sellingPrice * 1.18) / 100) * 100;
-        }
-      }
+      existingProd.options = [
+        {
+          name: "Presentación",
+          values: existingProd.variants.map((v) => v.title),
+        },
+      ];
       if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {
         existingProd.mercadoLibreUrl = seedProd.mercadoLibreUrl;
         existingProd.mercadoLibreEnabled = seedProd.mercadoLibreEnabled ?? true;

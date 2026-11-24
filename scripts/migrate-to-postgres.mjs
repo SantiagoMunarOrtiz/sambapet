@@ -109,6 +109,130 @@ async function main() {
       }
     }
 
+    const eco1 = db.products.find((p) => p.id === "prod-eco-001");
+    if (eco1) {
+      eco1.title = "Vasos Ecológicos Compostables en Fibra de Bagazo (8 oz y 12 oz)";
+      eco1.productType = "VARIABLE";
+      if (!eco1.variants.some((v) => v.id === "var-eco-001-8oz" || v.sku === "ECO-001-8OZ")) {
+        eco1.variants.unshift({
+          id: "var-eco-001-8oz",
+          productId: "prod-eco-001",
+          sku: "ECO-001-8OZ",
+          barcode: "7709990004012",
+          supplierSku: "VID-CUP8-50",
+          title: "Vaso 8 oz (Paquete x 50 Unidades)",
+          selectedOptions: [{ name: "Presentación", value: "Vaso 8 oz (Paquete x 50 Unidades)" }],
+          purchaseCost: 7800,
+          sellingPrice: 15900,
+          compareAtPrice: 18900,
+          promotionalPrice: null,
+          profitMarginPercent: 50.94,
+          currencyCode: "COP",
+          weightGrams: 390,
+          dimensionsCm: { length: 9, width: 9, height: 28 },
+          requiresShipping: true,
+          availableForSale: true,
+          imageUrl: "/images/products/eco-vasos-bagazo.svg",
+          stockUnitLabel: "paquete x 50 uds (8 oz)",
+          unitsPerPack: 1,
+          baseStockVariantId: "var-eco-001-p50",
+        });
+      }
+      const v12 = eco1.variants.find((v) => v.id === "var-eco-001-p50");
+      if (v12) {
+        v12.title = "Vaso 12 oz (Paquete x 50 Unidades)";
+        v12.selectedOptions = [{ name: "Presentación", value: v12.title }];
+      }
+      eco1.options = [
+        { name: "Presentación", values: eco1.variants.map((v) => v.title) },
+      ];
+    }
+
+    const eco4 = db.products.find((p) => p.id === "prod-eco-004");
+    if (eco4 && eco4.variants.length < 3) {
+      eco4.productType = "VARIABLE";
+      eco4.variants = [
+        {
+          id: "var-eco-004-peq",
+          productId: "prod-eco-004",
+          sku: "ECO-004-PEQ",
+          barcode: "7709990007003",
+          supplierSku: "VID-BAG-PEQ",
+          title: "Tamaño Pequeña 20x30 cm (Rollo x 100 Bolsas)",
+          selectedOptions: [
+            { name: "Presentación", value: "Tamaño Pequeña 20x30 cm (Rollo x 100 Bolsas)" },
+          ],
+          purchaseCost: 11000,
+          sellingPrice: 22900,
+          compareAtPrice: 26900,
+          promotionalPrice: null,
+          profitMarginPercent: 51.97,
+          currencyCode: "COP",
+          weightGrams: 520,
+          dimensionsCm: { length: 10, width: 10, height: 22 },
+          requiresShipping: true,
+          availableForSale: true,
+          imageUrl: "/images/products/eco-bolsas-biodegradables.svg",
+          stockUnitLabel: "rollo x 100 bolsas (20x30 cm)",
+          unitsPerPack: 1,
+          baseStockVariantId: "var-eco-004-r100",
+        },
+        {
+          id: "var-eco-004-r100",
+          productId: "prod-eco-004",
+          sku: "ECO-004-R100",
+          barcode: "7709990007010",
+          supplierSku: "VID-BAG-100",
+          title: "Tamaño Mediana 30x40 cm (Rollo x 100 Bolsas)",
+          selectedOptions: [
+            { name: "Presentación", value: "Tamaño Mediana 30x40 cm (Rollo x 100 Bolsas)" },
+          ],
+          purchaseCost: 14500,
+          sellingPrice: 29900,
+          compareAtPrice: 34900,
+          promotionalPrice: null,
+          profitMarginPercent: 51.51,
+          currencyCode: "COP",
+          weightGrams: 740,
+          dimensionsCm: { length: 12, width: 12, height: 26 },
+          requiresShipping: true,
+          availableForSale: true,
+          imageUrl: "/images/products/eco-bolsas-biodegradables.svg",
+          stockUnitLabel: "rollo x 100 bolsas (30x40 cm)",
+          unitsPerPack: 1,
+          baseStockVariantId: null,
+        },
+        {
+          id: "var-eco-004-gra",
+          productId: "prod-eco-004",
+          sku: "ECO-004-GRA",
+          barcode: "7709990007027",
+          supplierSku: "VID-BAG-GRA",
+          title: "Tamaño Grande 50x70 cm (Rollo x 100 Bolsas)",
+          selectedOptions: [
+            { name: "Presentación", value: "Tamaño Grande 50x70 cm (Rollo x 100 Bolsas)" },
+          ],
+          purchaseCost: 22000,
+          sellingPrice: 44900,
+          compareAtPrice: 52000,
+          promotionalPrice: null,
+          profitMarginPercent: 51,
+          currencyCode: "COP",
+          weightGrams: 1150,
+          dimensionsCm: { length: 14, width: 14, height: 32 },
+          requiresShipping: true,
+          availableForSale: true,
+          imageUrl: "/images/products/eco-bolsas-biodegradables.svg",
+          stockUnitLabel: "rollo x 100 bolsas (50x70 cm)",
+          unitsPerPack: 1,
+          baseStockVariantId: "var-eco-004-r100",
+        },
+      ];
+      eco4.options = [
+        { name: "Presentación", values: eco4.variants.map((v) => v.title) },
+      ];
+    }
+
     const eco3 = db.products.find((p) => p.id === "prod-eco-003");
     if (eco3) {
       for (const v of eco3.variants) {
