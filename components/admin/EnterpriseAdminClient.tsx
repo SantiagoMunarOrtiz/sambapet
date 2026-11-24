@@ -4047,11 +4047,18 @@ export function EnterpriseAdminClient({
               onClearEditProductRequest={() => setOpenEditProductRequestedId(null)}
               onCreateProduct={async (input) => {
                 try {
-                  const created = await adminCreateProductAction(input);
+                  const res = await adminCreateProductAction(input);
+                  if (!res || !res.ok) {
+                    showToast(
+                      "err",
+                      res?.error || "Error al crear el producto.",
+                    );
+                    return false;
+                  }
                   await refreshSnapshot();
                   showToast(
                     "ok",
-                    `Producto ${created.reference} (${created.title}) guardado correctamente.`,
+                    `Producto ${res.product.reference} (${res.product.title}) guardado correctamente.`,
                   );
                   return true;
                 } catch (e) {
@@ -4064,11 +4071,18 @@ export function EnterpriseAdminClient({
               }}
               onUpdateProduct={async (input) => {
                 try {
-                  const updated = await adminUpdateProductAction(input);
+                  const res = await adminUpdateProductAction(input);
+                  if (!res || !res.ok) {
+                    showToast(
+                      "err",
+                      res?.error || "Error al actualizar el producto.",
+                    );
+                    return false;
+                  }
                   await refreshSnapshot();
                   showToast(
                     "ok",
-                    `Producto ${updated.reference} actualizado y sincronizado con la tienda pública.`,
+                    `Producto ${res.product.reference} actualizado y sincronizado con la tienda pública.`,
                   );
                   return true;
                 } catch (e) {
@@ -4081,9 +4095,21 @@ export function EnterpriseAdminClient({
               }}
               onDeleteProduct={async (productId) => {
                 try {
-                  await adminDeleteProductAction(productId);
+                  const res = await adminDeleteProductAction(productId);
+                  if (!res || !res.ok) {
+                    showToast(
+                      "err",
+                      res?.error || "Error al eliminar el producto.",
+                    );
+                    return;
+                  }
                   await refreshSnapshot();
-                  showToast("ok", "Producto eliminado del catálogo.");
+                  showToast(
+                    "ok",
+                    res.archivedInstead
+                      ? `Producto ${res.reference} archivado (conserva historial de pedidos).`
+                      : `Producto ${res.reference} eliminado del catálogo.`,
+                  );
                 } catch (e) {
                   showToast(
                     "err",
@@ -4160,7 +4186,14 @@ export function EnterpriseAdminClient({
                   return;
                 }
                 try {
-                  await adminDeleteProductAction(productId);
+                  const res = await adminDeleteProductAction(productId);
+                  if (!res || !res.ok) {
+                    showToast(
+                      "err",
+                      res?.error || "Error al eliminar el producto.",
+                    );
+                    return;
+                  }
                   await refreshSnapshot();
                   showToast("ok", `Producto "${productTitle}" eliminado correctamente.`);
                 } catch (e) {

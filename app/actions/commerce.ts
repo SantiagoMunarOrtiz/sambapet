@@ -186,6 +186,7 @@ export async function getAdminSessionAction(): Promise<AdminSession | null> {
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) return null;
 
+  await commerceDb.ensureHydrated();
   const { staffAccounts, revokedList } = commerceDb.read((db) => ({
     staffAccounts: db.staffAccounts ?? [],
     revokedList: db.revokedSessionIds ?? [],
@@ -898,6 +899,7 @@ export async function getAdminPortalStateAction() {
  * Snapshot of the entire Enterprise Admin state + computed real-time BI analytics.
  */
 export async function getAdminDashboardSnapshotAction() {
+  await commerceDb.ensureHydrated(true);
   const session = assertPermission(await getAdminSessionAction(), "products:read");
   void syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
 
@@ -1534,18 +1536,31 @@ export async function adminCreateProductAction(input: {
   mercadoLibreUrl?: string | null;
   mercadoLibreEnabled?: boolean;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "products:write");
-  assertWarehouseScope(session, input.initialWarehouseId);
+  try {
+    const session = assertPermission(await getAdminSessionAction(), "products:write");
+    assertWarehouseScope(session, input.initialWarehouseId);
 
-  const product = await createCatalogProduct({
-    ...input,
-    actorEmail: session.email,
-  });
+    const product = await createCatalogProduct({
+      ...input,
+      actorEmail: session.email,
+    });
 
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  return product;
+    try {
+      revalidatePath("/");
+      revalidatePath("/products");
+    } catch {
+      // Ignore revalidation context errors
+    }
+    return { ok: true as const, product };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "No se pudo crear el producto. Verifica los campos e intenta nuevamente.",
+    };
+  }
 }
 
 /**
@@ -1907,16 +1922,29 @@ export async function adminUpdateProductAction(input: {
   mercadoLibreUrl?: string | null;
   mercadoLibreEnabled?: boolean;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "products:write");
-  const updated = await updateCatalogProductAndVariant({
-    ...input,
-    actorEmail: session.email,
-    actorRole: session.role,
-  });
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  return updated;
+  try {
+    const session = assertPermission(await getAdminSessionAction(), "products:write");
+    const updated = await updateCatalogProductAndVariant({
+      ...input,
+      actorEmail: session.email,
+      actorRole: session.role,
+    });
+    try {
+      revalidatePath("/");
+      revalidatePath("/products");
+    } catch {
+      // Ignore revalidation context errors
+    }
+    return { ok: true as const, product: updated };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "No se pudo guardar el producto. Verifica los datos e intenta nuevamente.",
+    };
+  }
 }
 
 export async function adminUpdateLowStockThresholdAction(input: {
@@ -1942,16 +1970,29 @@ export async function adminGetOrderTraceabilityAction(orderIdOrNumber: string) {
 }
 
 export async function adminDeleteProductAction(productId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "products:write");
-  const res = await deleteCatalogProduct({
-    productId,
-    actorEmail: session.email,
-    actorRole: session.role,
-  });
-  revalidatePath("/");
-  revalidatePath("/products");
-  revalidatePath("/admin");
-  return res;
+  try {
+    const session = assertPermission(await getAdminSessionAction(), "products:write");
+    const res = await deleteCatalogProduct({
+      productId,
+      actorEmail: session.email,
+      actorRole: session.role,
+    });
+    try {
+      revalidatePath("/");
+      revalidatePath("/products");
+    } catch {
+      // Ignore revalidation context errors
+    }
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "No se pudo eliminar el producto.",
+    };
+  }
 }
 
 export async function adminCreateWarehouseAction(input: {
@@ -2096,7 +2137,7 @@ export async function adminDeleteDiscountAction(discountId: string) {
 }
 
 export async function adminClearOperationalDataAction() {
-  const session = assertOwnerPermission(
+  const session = assertExecutiveAdminPermission(
     await getAdminSessionAction(),
     "reinicio de datos operativos del sistema",
   );

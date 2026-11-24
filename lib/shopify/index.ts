@@ -58,6 +58,7 @@ const isDiscontinuedTitaniumProduct = (p: {
 export async function getProducts(opts: { first?: number; query?: string } = {}): Promise<Product[]> {
   const first = opts.first ?? 24;
   if (!isShopifyConfigured) {
+    await commerceDb.ensureHydrated();
     return commerceDb.read((db) => {
       const activeProducts = sortProductsWaterFilterFirst(
         db.products.filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p)),
@@ -93,6 +94,7 @@ const PRODUCT_HANDLE_ALIASES: Record<string, string> = {
 export async function getProduct(handle: string): Promise<Product | null> {
   const canonicalHandle = PRODUCT_HANDLE_ALIASES[handle] ?? handle;
   if (!isShopifyConfigured) {
+    await commerceDb.ensureHydrated();
     return commerceDb.read((db) => {
       const ep = db.products.find(
         (p) => (p.handle === canonicalHandle || p.handle === handle) && p.status === "ACTIVE",
@@ -120,6 +122,7 @@ export async function getCollectionWithProducts(
   if (!isShopifyConfigured) {
     const collection = STOREFRONT_COLLECTIONS.find((c) => c.handle === handle);
     if (!collection) return null;
+    await commerceDb.ensureHydrated();
     const products = commerceDb.read((db) =>
       sortProductsWaterFilterFirst(
         db.products.filter(

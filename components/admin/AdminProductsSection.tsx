@@ -398,6 +398,26 @@ export function AdminProductsSection({
     return products.find((p) => p.id === formMode) ?? null;
   }, [formMode, products]);
 
+  const getSuggestedBaseRef = (targetPrefix = prefix) => {
+    if (editingProduct?.reference) return editingProduct.reference;
+    const existingRefs = new Set(
+      products.map((p) => p.reference.toUpperCase()),
+    );
+    const existingSkus = new Set(
+      products.flatMap((p) => p.variants.map((v) => v.sku.toUpperCase())),
+    );
+    let seq = products.length + 1;
+    while (
+      existingRefs.has(`${targetPrefix}-${String(seq).padStart(3, "0")}`) ||
+      existingSkus.has(`${targetPrefix}-${String(seq).padStart(3, "0")}-8OZ`) ||
+      existingSkus.has(`${targetPrefix}-${String(seq).padStart(3, "0")}-PEQ`) ||
+      existingSkus.has(`${targetPrefix}-${String(seq).padStart(3, "0")}-T1`)
+    ) {
+      seq++;
+    }
+    return `${targetPrefix}-${String(seq).padStart(3, "0")}`;
+  };
+
   const estimatedProfit = sellingPrice - purchaseCost;
   const estimatedMarginPercent =
     sellingPrice > 0 ? Math.round((estimatedProfit / sellingPrice) * 1000) / 10 : 0;
@@ -468,29 +488,61 @@ export function AdminProductsSection({
         setValidationError("El inventario inicial de apertura no puede ser negativo.");
         return;
       }
+      const existingCatalogSkus = new Set(
+        products.flatMap((p) => p.variants.map((v) => v.sku.toUpperCase())),
+      );
+      const usedInDraft = new Set<string>();
+      const ensureUniqueNewSku = (candidate: string, fallbackSuffix: string) => {
+        const clean =
+          candidate.trim().toUpperCase() ||
+          `${getSuggestedBaseRef()}-${fallbackSuffix}`;
+        if (!existingCatalogSkus.has(clean) && !usedInDraft.has(clean)) {
+          usedInDraft.add(clean);
+          return clean;
+        }
+        let attempt = 2;
+        while (
+          existingCatalogSkus.has(`${clean}-${attempt}`) ||
+          usedInDraft.has(`${clean}-${attempt}`)
+        ) {
+          attempt++;
+        }
+        const unique = `${clean}-${attempt}`;
+        usedInDraft.add(unique);
+        return unique;
+      };
+
       const primaryVar = variantsDraft[0];
       const extraVars = variantsDraft.slice(1);
       const basePrimaryPrice = primaryVar ? primaryVar.sellingPrice : sellingPrice;
       const basePrimaryCost = primaryVar ? primaryVar.purchaseCost : purchaseCost;
       const basePrimaryCompare = primaryVar ? primaryVar.compareAtPrice : compareAtPrice;
       const basePrimaryTitle = primaryVar?.title?.trim() || presentationTitle.trim() || "Unidad Individual";
-      const basePrimarySku =
-        primaryVar?.sku?.trim().toUpperCase() || effectiveSku;
+      const basePrimarySku = ensureUniqueNewSku(
+        primaryVar?.sku?.trim() || effectiveSku,
+        "T1",
+      );
 
       const combinedExtraPacks = [
         ...extraVars.map((ev, idx) => ({
-          sku:
-            ev.sku.trim().toUpperCase() ||
-            `${basePrimarySku}-T${idx + 2}`,
+          sku: ensureUniqueNewSku(
+            ev.sku.trim().toUpperCase() || `${basePrimarySku}-T${idx + 2}`,
+            `T${idx + 2}`,
+          ),
           title: ev.title.trim() || `Tamaño ${idx + 2}`,
           sellingPrice: Math.max(100, Number(ev.sellingPrice) || basePrimaryPrice),
           purchaseCost: Math.max(0, Number(ev.purchaseCost) || basePrimaryCost),
+          compareAtPrice:
+            ev.compareAtPrice && Number(ev.compareAtPrice) > Number(ev.sellingPrice)
+              ? Number(ev.compareAtPrice)
+              : null,
+          stockUnitLabel: ev.stockUnitLabel?.trim() || stockUnitLabel.trim() || "unidad",
           unitsPerPack: Math.max(1, Number(ev.unitsPerPack) || 1),
         })),
         ...(hasPackVariant && packSku.trim()
           ? [
               {
-                sku: packSku.trim().toUpperCase(),
+                sku: ensureUniqueNewSku(packSku.trim().toUpperCase(), "CAJA"),
                 title: packTitle.trim() || "Caja Mayorista",
                 sellingPrice: packPrice,
                 purchaseCost: packCost > 0 ? packCost : basePrimaryCost * packUnits,
@@ -720,11 +772,11 @@ export function AdminProductsSection({
                   Nombre claro y descripción detallada que verán tus clientes en la tarjeta y en la página del producto.
                 </p>
 
-                <div className="mt-3.5 space-y-3.5">
+                <div className="mt-3.5 space-y-4">
                   <div>
                     <label
                       htmlFor="prod-form-title"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700"
                     >
                       Nombre del producto *
                     </label>
@@ -737,14 +789,14 @@ export function AdminProductsSection({
                         setIsDirty(true);
                       }}
                       placeholder="Ejemplo: Filtro Purificador de Agua para Llave de Cocina · Geyser Euro o Vasos Compostables 12 oz"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="prod-form-desc"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700"
                     >
                       Descripción principal para el cliente *
                     </label>
@@ -757,14 +809,14 @@ export function AdminProductsSection({
                         setIsDirty(true);
                       }}
                       placeholder="Ejemplo: Explica qué incluye el producto, sus materiales, beneficios principales, resistencia o capacidad de filtración..."
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3.5 sm:grid-cols-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Materiales / Especificaciones (Opcional)
+                      <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                        Materiales / Especificaciones
                       </label>
                       <input
                         type="text"
@@ -774,12 +826,12 @@ export function AdminProductsSection({
                           setIsDirty(true);
                         }}
                         placeholder="Ej. Polímero Aragon + carbón de coco"
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Guía de uso o instalación (Opcional)
+                      <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                        Guía de uso / Instalación
                       </label>
                       <input
                         type="text"
@@ -789,12 +841,12 @@ export function AdminProductsSection({
                           setIsDirty(true);
                         }}
                         placeholder="Ej. Instalación en 2 min sin herramientas"
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Capacidad o rendimiento (Opcional)
+                      <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                        Capacidad / Rendimiento
                       </label>
                       <input
                         type="text"
@@ -803,8 +855,8 @@ export function AdminProductsSection({
                           setCapacityInfo(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. 3.000 litros o 12 oz (355 ml)"
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        placeholder="Ej. 3.000 litros o 8 oz / 12 oz"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -820,9 +872,9 @@ export function AdminProductsSection({
                   Ubica el producto en su línea y categoría para que los clientes lo encuentren fácilmente en la tienda.
                 </p>
 
-                <div className="mt-3.5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
                       Línea de negocio *
                     </label>
                     <select
@@ -851,7 +903,7 @@ export function AdminProductsSection({
                           }
                         }
                       }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
                     >
                       <option value="WATER_FILTERS">💧 Filtros de agua y cartuchos</option>
                       <option value="ECOLOGICAL_PRODUCTS">🌱 Desechables ecológicos</option>
@@ -859,7 +911,7 @@ export function AdminProductsSection({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
                       Tipo de referencia
                     </label>
                     <select
@@ -869,18 +921,18 @@ export function AdminProductsSection({
                         setPrefix(e.target.value as "FIL" | "CAR" | "KIT" | "ECO");
                         setIsDirty(true);
                       }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs disabled:opacity-60"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#047857] focus:outline-none disabled:opacity-60"
                     >
-                      <option value="FIL">FIL (Purificador / Filtro)</option>
-                      <option value="CAR">CAR (Cartucho de recambio)</option>
-                      <option value="KIT">KIT (Pack o Kit familiar)</option>
-                      <option value="ECO">ECO (Producto ecológico)</option>
+                      <option value="FIL">FIL · Purificador / Filtro</option>
+                      <option value="CAR">CAR · Cartucho de recambio</option>
+                      <option value="KIT">KIT · Pack o Kit familiar</option>
+                      <option value="ECO">ECO · Producto ecológico</option>
                     </select>
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Categoría (elige una sugerida o escribe una nueva) *
+                  <div>
+                    <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                      Categoría del producto *
                     </label>
                     <input
                       list="videcol-categories-datalist"
@@ -889,8 +941,8 @@ export function AdminProductsSection({
                         setCategory(e.target.value);
                         setIsDirty(true);
                       }}
-                      placeholder="Ej. Sistemas de Grifo, Cartuchos y Recambios, Bolsas y Empaques..."
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900"
+                      placeholder="Ej. Vasos y Bebidas, Bolsas y Empaques..."
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
                     <datalist id="videcol-categories-datalist">
                       {allCategories.map((cat) => (
@@ -900,7 +952,7 @@ export function AdminProductsSection({
                   </div>
                 </div>
 
-                <div className="mt-3 border-t border-slate-200/80 pt-3">
+                <div className="mt-3.5 border-t border-slate-200/80 pt-3">
                   <label className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
                     <input
                       type="checkbox"
@@ -924,7 +976,7 @@ export function AdminProductsSection({
                         setIsDirty(true);
                       }}
                       placeholder="Ejemplo: ASTM D6400 / EN 13432 · 100% Compostable"
-                      className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      className="mt-2 h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
                   )}
                 </div>
@@ -1193,13 +1245,13 @@ export function AdminProductsSection({
                   </button>
                 </div>
 
-                <div className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
-                  <div>
+                <div className="mt-3.5 grid items-start gap-3.5 sm:grid-cols-3">
+                  <div className="flex flex-col">
                     <label
                       htmlFor="prod-form-compare"
-                      className="block text-xs font-bold text-slate-700"
+                      className="mb-1.5 block truncate text-xs font-bold text-slate-700"
                     >
-                      1. Precio ANTES (Tachado en COP)
+                      1. Precio ANTES (Tachado)
                     </label>
                     <input
                       id="prod-form-compare"
@@ -1207,23 +1259,25 @@ export function AdminProductsSection({
                       min={0}
                       value={compareAtPrice}
                       onChange={(e) => {
-                        setCompareAtPrice(Number(e.target.value));
+                        const val = Number(e.target.value);
+                        setCompareAtPrice(val);
+                        syncSelectedVariantIntoDraft({ compareAtPrice: val });
                         setIsDirty(true);
                       }}
                       placeholder="Ej. 229000"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-700 focus:border-[#047857] focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-700 focus:border-[#047857] focus:outline-none"
                     />
-                    <span className="mt-0.5 block text-[10px] text-slate-500">
-                      Se muestra tachado (Antes: {compareAtPrice > 0 ? cop(compareAtPrice) : "$0"})
+                    <span className="mt-1 block truncate text-[11px] text-slate-500">
+                      Tachado: {compareAtPrice > 0 ? cop(compareAtPrice) : "$0 COP"}
                     </span>
                   </div>
 
-                  <div>
+                  <div className="flex flex-col">
                     <label
                       htmlFor="prod-form-price"
-                      className="block text-xs font-bold text-[#047857]"
+                      className="mb-1.5 block truncate text-xs font-bold text-[#047857]"
                     >
-                      2. Precio AHORA / En Oferta (COP) *
+                      2. Precio AHORA (Venta) *
                     </label>
                     <input
                       id="prod-form-price"
@@ -1231,22 +1285,24 @@ export function AdminProductsSection({
                       min={100}
                       value={sellingPrice}
                       onChange={(e) => {
-                        setSellingPrice(Number(e.target.value));
+                        const val = Number(e.target.value);
+                        setSellingPrice(val);
+                        syncSelectedVariantIntoDraft({ sellingPrice: val });
                         setIsDirty(true);
                       }}
-                      className="mt-1 w-full rounded-xl border-2 border-[#047857] bg-white px-3.5 py-2 font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
+                      className="h-11 w-full rounded-xl border-2 border-[#047857] bg-white px-3.5 font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
                     />
-                    <span className="mt-0.5 block text-[10px] font-semibold text-[#047857]">
-                      Precio final que paga el cliente: {cop(sellingPrice)}
+                    <span className="mt-1 block truncate text-[11px] font-semibold text-[#047857]">
+                      Paga el cliente: {cop(sellingPrice)}
                     </span>
                   </div>
 
-                  <div>
+                  <div className="flex flex-col">
                     <label
                       htmlFor="prod-form-cost"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="mb-1.5 block truncate text-xs font-bold text-slate-700"
                     >
-                      3. Tu Costo Interno de Compra (COP)
+                      3. Costo Interno (COP)
                     </label>
                     <input
                       id="prod-form-cost"
@@ -1254,24 +1310,26 @@ export function AdminProductsSection({
                       min={0}
                       value={purchaseCost}
                       onChange={(e) => {
-                        setPurchaseCost(Number(e.target.value));
+                        const val = Number(e.target.value);
+                        setPurchaseCost(val);
+                        syncSelectedVariantIntoDraft({ purchaseCost: val });
                         setIsDirty(true);
                       }}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 focus:border-[#047857] focus:outline-none"
                     />
-                    <span className="mt-0.5 block text-[10px] text-slate-500">
-                      Solo visible en administración (para margen)
+                    <span className="mt-1 block truncate text-[11px] text-slate-500">
+                      Costo interno para margen
                     </span>
                   </div>
                 </div>
 
                 {/* Vista previa en vivo del bloque de Oferta Antes / Después */}
-                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-white p-3.5 text-xs shadow-2xs">
+                <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-emerald-300 bg-white p-3.5 text-xs shadow-2xs sm:flex-row sm:items-center">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857]">
                       Vista Previa de Oferta en Tienda
                     </span>
-                    <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                    <div className="mt-1 flex flex-wrap items-center gap-2.5">
                       {compareAtPrice > sellingPrice && (
                         <span className="font-mono text-xs text-slate-400 line-through">
                           Antes: {cop(compareAtPrice)}
@@ -1288,14 +1346,14 @@ export function AdminProductsSection({
                       )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <span className="block text-slate-600">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 sm:border-t-0 sm:pt-0">
+                    <span className="text-slate-600">
                       Ganancia neta:{" "}
                       <strong className="font-mono text-slate-900">
                         {cop(estimatedProfit)}
                       </strong>
                     </span>
-                    <span className="inline-block rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono font-bold text-[#047857]">
+                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 font-mono font-bold text-[#047857]">
                       Margen: {estimatedMarginPercent}%
                     </span>
                   </div>
@@ -1324,7 +1382,7 @@ export function AdminProductsSection({
                   <button
                     type="button"
                     onClick={() => {
-                      const baseRef = editingProduct?.reference ?? prefix;
+                      const baseRef = getSuggestedBaseRef();
                       const nextList = [
                         {
                           id: variantsDraft[0]?.id ?? "new-var-8oz",
@@ -1374,7 +1432,7 @@ export function AdminProductsSection({
                   <button
                     type="button"
                     onClick={() => {
-                      const baseRef = editingProduct?.reference ?? prefix;
+                      const baseRef = getSuggestedBaseRef();
                       const nextList = [
                         {
                           id: variantsDraft[0]?.id ?? "new-var-peq",
@@ -1516,10 +1574,10 @@ export function AdminProductsSection({
                           )}
                         </div>
 
-                        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              Nombre del Tamaño / Presentación (ej. Vaso 8 oz, Vaso 12 oz, Bolsa 30x40) *
+                        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-12">
+                          <div className="sm:col-span-2 lg:col-span-4">
+                            <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                              Tamaño o Presentación *
                             </label>
                             <input
                               type="text"
@@ -1534,13 +1592,13 @@ export function AdminProductsSection({
                                 if (isSelected) setPresentationTitle(val);
                                 setIsDirty(true);
                               }}
-                              placeholder="Ej. Vaso 8 oz (Paquete x 50) o Bolsa Mediana 30x40 cm"
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                              placeholder="Ej. Vaso 8 oz (Paquete x 50) o Bolsa 30x40 cm"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-bold text-[#047857]">
+                          <div className="lg:col-span-2">
+                            <label className="mb-1.5 block truncate text-xs font-bold text-[#047857]">
                               Precio Venta (COP) *
                             </label>
                             <input
@@ -1557,13 +1615,13 @@ export function AdminProductsSection({
                                 if (isSelected) setSellingPrice(val);
                                 setIsDirty(true);
                               }}
-                              className="mt-1 w-full rounded-lg border-2 border-[#047857] bg-white px-2.5 py-1.5 font-mono text-xs font-extrabold text-slate-900"
+                              className="h-10 w-full rounded-xl border-2 border-[#047857] bg-white px-3 font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              Precio Antes (Tachado)
+                          <div className="lg:col-span-2">
+                            <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                              Precio Antes (COP)
                             </label>
                             <input
                               type="number"
@@ -1579,12 +1637,12 @@ export function AdminProductsSection({
                                 if (isSelected) setCompareAtPrice(val);
                                 setIsDirty(true);
                               }}
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-700"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#047857] focus:outline-none"
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
+                          <div className="lg:col-span-2">
+                            <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
                               Costo Interno (COP)
                             </label>
                             <input
@@ -1601,13 +1659,13 @@ export function AdminProductsSection({
                                 if (isSelected) setPurchaseCost(val);
                                 setIsDirty(true);
                               }}
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-700"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#047857] focus:outline-none"
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-600">
-                              SKU de este Tamaño
+                          <div className="lg:col-span-2">
+                            <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                              Código SKU
                             </label>
                             <input
                               type="text"
@@ -1623,7 +1681,7 @@ export function AdminProductsSection({
                                 setIsDirty(true);
                               }}
                               placeholder="Ej. ECO-001-8OZ"
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase text-slate-800"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs uppercase text-slate-800 focus:border-[#047857] focus:outline-none"
                             />
                           </div>
                         </div>
@@ -1634,10 +1692,10 @@ export function AdminProductsSection({
 
                 {formMode === "CREATE" ? (
                   <>
-                    <div className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
+                    <div className="mt-4 grid items-end gap-3.5 sm:grid-cols-3">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Inventario inicial de apertura (unidades)
+                        <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                          Inventario inicial (unidades)
                         </label>
                         <input
                           type="number"
@@ -1647,12 +1705,12 @@ export function AdminProductsSection({
                             setInitialStock(Number(e.target.value));
                             setIsDirty(true);
                           }}
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs font-bold"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs font-bold text-slate-900 focus:border-[#047857] focus:outline-none"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700">
+                        <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
                           Bodega inicial
                         </label>
                         <select
@@ -1661,7 +1719,7 @@ export function AdminProductsSection({
                             setInitialWarehouseId(e.target.value);
                             setIsDirty(true);
                           }}
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                         >
                           {warehouses.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -1672,8 +1730,8 @@ export function AdminProductsSection({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Stock mínimo (alerta de stock bajo)
+                        <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
+                          Alerta de stock mínimo
                         </label>
                         <input
                           type="number"
@@ -1683,7 +1741,7 @@ export function AdminProductsSection({
                             setReorderPoint(Number(e.target.value));
                             setIsDirty(true);
                           }}
-                          className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
                         />
                       </div>
                     </div>

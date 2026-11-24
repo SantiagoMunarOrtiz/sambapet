@@ -716,6 +716,20 @@ export async function ensurePostgresMigrationsApplied(): Promise<{
     return { applied: false, version: CURRENT_MIGRATION_VERSION, checksum };
   }
 
+  try {
+    const pool = getPostgresPool();
+    const existing = await pool.query(
+      `SELECT version FROM schema_migrations WHERE version = $1 LIMIT 1`,
+      [CURRENT_MIGRATION_VERSION],
+    );
+    if (existing.rows.length > 0) {
+      globalForPg.__videcolPgMigrated = true;
+      return { applied: false, version: CURRENT_MIGRATION_VERSION, checksum };
+    }
+  } catch {
+    // Table may not exist yet; proceed with full DDL migration below
+  }
+
   const unpooledUrl = getUnpooledDatabaseUrl();
   if (!unpooledUrl) {
     throw new Error("No se encontró DATABASE_URL / DATABASE_URL_UNPOOLED para ejecutar migraciones.");
@@ -870,6 +884,24 @@ export async function syncRelationalTablesInTx(
   const variantIds = new Set<string>();
   for (const prod of state.products ?? []) {
     productIds.add(prod.id);
+    for (const v of prod.variants ?? []) {
+      variantIds.add(v.id);
+    }
+  }
+  if (variantIds.size > 0) {
+    await client.query(
+      `DELETE FROM product_variants WHERE NOT (id = ANY($1::text[]))`,
+      [Array.from(variantIds)],
+    );
+  }
+  if (productIds.size > 0) {
+    await client.query(
+      `DELETE FROM products WHERE NOT (id = ANY($1::text[]))`,
+      [Array.from(productIds)],
+    );
+  }
+
+  for (const prod of state.products ?? []) {
     const safeSupplierId =
       prod.supplierId && supplierIds.has(prod.supplierId) ? prod.supplierId : null;
     await client.query(
@@ -943,7 +975,14 @@ export async function syncRelationalTablesInTx(
     );
 
     for (const v of prod.variants ?? []) {
-      variantIds.add(v.id);
+      const safeMargin = Math.max(
+        -999.99,
+        Math.min(999.99, Number(v.profitMarginPercent) || 0),
+      );
+      await client.query(
+        `DELETE FROM product_variants WHERE sku = $1 AND id <> $2`,
+        [v.sku, v.id],
+      );
       await client.query(
         `INSERT INTO product_variants (
            id, product_id, sku, barcode, supplier_sku, title, presentation_label,
@@ -989,7 +1028,7 @@ export async function syncRelationalTablesInTx(
           v.promotionalPrice !== null && v.promotionalPrice !== undefined
             ? Math.round(v.promotionalPrice)
             : null,
-          v.profitMarginPercent ?? 0,
+          safeMargin,
           v.currencyCode || "COP",
           Math.round(v.weightGrams || 450),
           JSON.stringify(v.dimensionsCm ?? { length: 12, width: 10, height: 14 }),
@@ -1002,18 +1041,6 @@ export async function syncRelationalTablesInTx(
         ],
       );
     }
-  }
-  if (variantIds.size > 0) {
-    await client.query(
-      `DELETE FROM product_variants WHERE NOT (id = ANY($1::text[]))`,
-      [Array.from(variantIds)],
-    );
-  }
-  if (productIds.size > 0) {
-    await client.query(
-      `DELETE FROM products WHERE NOT (id = ANY($1::text[]))`,
-      [Array.from(productIds)],
-    );
   }
 
   // 5. Inventory Levels (enforces PostgreSQL CHECK constraints on accounting equation!)
@@ -1075,8 +1102,8 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  // 6. Inventory Movements (Append-Only Ledger)
-  for (const mov of (state.inventoryMovements ?? []).slice(0, 150)) {
+  // 6. Inventory Movements (Append-Only Ledger — sync latest 15 entries per tx for sub-second latency)
+  for (const mov of (state.inventoryMovements ?? []).slice(0, 15)) {
     await client.query(
       `INSERT INTO inventory_movements (
          id, reference, product_id, variant_id, sku, warehouse_id,
@@ -1443,7 +1470,7 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  for (const whEvt of (state.webhookEvents ?? []).slice(0, 100)) {
+  for (const whEvt of (state.webhookEvents ?? []).slice(0, 5)) {
     await client.query(
       `INSERT INTO webhook_events (
          id, event_id, provider, event_type, reference, external_transaction_id,
@@ -1472,7 +1499,7 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  for (const idemKey of (state.processedIdempotencyKeys ?? []).slice(-200)) {
+  for (const idemKey of (state.processedIdempotencyKeys ?? []).slice(-5)) {
     await client.query(
       `INSERT INTO idempotency_keys (idempotency_key, processed_at)
        VALUES ($1, NOW())
@@ -1603,9 +1630,11 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  const reviewIds = new Set<string>();
-  for (const rev of state.reviews ?? []) {
-    reviewIds.add(rev.id);
+  // Only sync real/recent customer reviews per transaction (avoiding 357 sequential round-trips on every product edit)
+  const recentReviewsToSync = (state.reviews ?? [])
+    .filter((r) => !r.id.startsWith("sim-rev-"))
+    .slice(0, 20);
+  for (const rev of recentReviewsToSync) {
     await client.query(
       `INSERT INTO customer_reviews (
          id, product_id, product_handle, product_title, variant_title,
@@ -1642,12 +1671,6 @@ export async function syncRelationalTablesInTx(
         rev.createdAt,
         rev.updatedAt,
       ],
-    );
-  }
-  if (reviewIds.size > 0) {
-    await client.query(
-      `DELETE FROM customer_reviews WHERE NOT (id = ANY($1::text[]))`,
-      [Array.from(reviewIds)],
     );
   }
 
@@ -1689,7 +1712,7 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  for (const jti of (state.revokedSessionIds ?? []).slice(-200)) {
+  for (const jti of (state.revokedSessionIds ?? []).slice(-5)) {
     await client.query(
       `INSERT INTO revoked_sessions (jti, revoked_at)
        VALUES ($1, NOW())
@@ -1754,8 +1777,8 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  // 14. Audit Logs, Notifications, Outbox Events
-  for (const aud of (state.auditLogs ?? []).slice(0, 100)) {
+  // 14. Audit Logs, Notifications, Outbox Events (sync latest 10 append-only entries per tx)
+  for (const aud of (state.auditLogs ?? []).slice(0, 10)) {
     await client.query(
       `INSERT INTO audit_logs (
          id, actor_email, actor_role, action, entity_type, entity_id, summary, created_at
@@ -1774,7 +1797,7 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  for (const notif of (state.notifications ?? []).slice(0, 60)) {
+  for (const notif of (state.notifications ?? []).slice(0, 5)) {
     await client.query(
       `INSERT INTO notifications (
          id, idempotency_key, channel, recipient, event_trigger, title, body, read, created_at
@@ -1794,7 +1817,7 @@ export async function syncRelationalTablesInTx(
     );
   }
 
-  for (const evt of (state.outboxEvents ?? []).slice(0, 60)) {
+  for (const evt of (state.outboxEvents ?? []).slice(0, 5)) {
     await client.query(
       `INSERT INTO outbox_events (id, event_name, payload, created_at)
        VALUES ($1,$2,$3::jsonb,$4)

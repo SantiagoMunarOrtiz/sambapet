@@ -226,6 +226,15 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       existingStaff.role = "OWNER";
       existingStaff.active = true;
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
+    } else if (
+      seedStaff.id === "usr-admin-pro-cristian" ||
+      seedStaff.id === "usr-admin-pro-jennifer"
+    ) {
+      existingStaff.role = "ADMIN_PRO";
+      existingStaff.active = true;
+      existingStaff.assignedWarehouseId = null;
+      existingStaff.customRoleId = null;
+      existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
     } else {
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
     }
@@ -302,12 +311,18 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       !(l.sku ?? "").includes("KIT-002"),
   );
 
+  const isEmptyCatalog = parsed.products.length === 0;
   for (const seedProd of seedRef.products) {
     const existingProd = parsed.products.find(
       (p) => p.id === seedProd.id || p.handle === seedProd.handle,
     );
+    const wasDeletedByAdmin = (parsed.auditLogs ?? []).some(
+      (a) => a.action === "PRODUCT_DELETED" && a.entityId === seedProd.id,
+    );
     if (!existingProd) {
-      parsed.products.push(seedProd);
+      if (isEmptyCatalog && !wasDeletedByAdmin) {
+        parsed.products.push(seedProd);
+      }
     } else {
       if (
         existingProd.title.includes("Quavite") ||
@@ -333,30 +348,6 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         existingProd.sustainability ?? seedProd.sustainability;
       if (!Array.isArray(existingProd.images) || existingProd.images.length === 0) {
         existingProd.images = seedProd.images;
-      }
-      // Upgrade prod-eco-001 (Vasos) to include 8 oz & 12 oz sizes if 8 oz is missing
-      if (
-        existingProd.id === "prod-eco-001" &&
-        !existingProd.variants.some((v) => v.id === "var-eco-001-8oz" || v.sku === "ECO-001-8OZ")
-      ) {
-        const seed8oz = seedProd.variants.find((v) => v.id === "var-eco-001-8oz");
-        if (seed8oz) {
-          existingProd.variants.unshift({ ...seed8oz });
-        }
-        const v12 = existingProd.variants.find((v) => v.id === "var-eco-001-p50");
-        if (v12 && v12.title === "Paquete x 50 Unidades (12 oz)") {
-          v12.title = "Vaso 12 oz (Paquete x 50 Unidades)";
-          v12.selectedOptions = [{ name: "Presentación", value: v12.title }];
-        }
-      }
-      // Upgrade prod-eco-004 (Bolsas) to include Pequeña, Mediana, and Grande sizes if only 1 variant exists
-      if (
-        existingProd.id === "prod-eco-004" &&
-        existingProd.variants.length === 1 &&
-        existingProd.variants[0]?.id === "var-eco-004-r100"
-      ) {
-        existingProd.variants = seedProd.variants.map((sv) => ({ ...sv }));
-        existingProd.productType = "VARIABLE";
       }
       existingProd.options = [
         {
@@ -391,7 +382,13 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     }
   }
   for (const seedLvl of seedRef.inventoryLevels) {
+    const productStillExists = parsed.products.some(
+      (p) =>
+        p.id === seedLvl.productId &&
+        p.variants.some((v) => v.id === seedLvl.variantId),
+    );
     if (
+      productStillExists &&
       !parsed.inventoryLevels.some(
         (l) => l.variantId === seedLvl.variantId && l.warehouseId === seedLvl.warehouseId,
       )
@@ -520,8 +517,7 @@ export class TransactionalCommerceDB {
         ? isPostgresConfigured()
         : !isUnitTestProcess && isPostgresConfigured();
     this.pgTenantId = options?.pgTenantId ?? "singleton";
-    this.syncRelationalTables =
-      options?.syncRelationalTables ?? (this.pgTenantId === "singleton");
+    this.syncRelationalTables = options?.syncRelationalTables ?? false;
   }
 
   getLockFilePath(): string {
@@ -806,6 +802,43 @@ export class TransactionalCommerceDB {
   }
 
   /**
+   * Fast in-process async hydration from Neon PostgreSQL using the shared pg.Pool
+   * (avoids spawning a child Node process via execFileSync on serverless cold starts).
+   */
+  async ensureHydrated(forceReload = false): Promise<CommerceDatabaseState> {
+    if (!this.usePostgres) {
+      return this.load(forceReload);
+    }
+    const cacheFresh =
+      this.state !== null &&
+      !forceReload &&
+      Date.now() - this.lastPgSyncAtMs < 1500;
+    if (cacheFresh && this.state) {
+      return this.state;
+    }
+    try {
+      const pool = getPostgresPool();
+      const res = await pool.query(
+        `SELECT version, state_json FROM commerce_state_store WHERE id = $1 LIMIT 1`,
+        [this.pgTenantId],
+      );
+      if (res.rows.length > 0 && res.rows[0]?.state_json) {
+        const normalized = normalizeHydratedState(
+          res.rows[0].state_json as CommerceDatabaseState,
+        );
+        this.historicalReviewsSynced = true;
+        this.state = normalized;
+        this.lastPgSyncAtMs = Date.now();
+        this.persist(normalized);
+        return this.state;
+      }
+    } catch {
+      // Fallback to existing state or load()
+    }
+    return this.load(forceReload);
+  }
+
+  /**
    * Read-only snapshot access
    */
   read<T>(reader: (db: CommerceDatabaseState) => T): T {
@@ -954,10 +987,6 @@ export class TransactionalCommerceDB {
             }
           }
 
-          if (this.syncRelationalTables) {
-            await syncRelationalTablesInTx(client, workingCopy);
-          }
-
           const nextVersion = currentVersion + 1;
           await client.query(
             `INSERT INTO commerce_state_store (id, version, state_json, updated_at)
@@ -968,6 +997,16 @@ export class TransactionalCommerceDB {
                updated_at = NOW()`,
             [this.pgTenantId, nextVersion, JSON.stringify(workingCopy)],
           );
+
+          if (this.syncRelationalTables) {
+            await client.query("SAVEPOINT rel_sync");
+            try {
+              await syncRelationalTablesInTx(client, workingCopy);
+              await client.query("RELEASE SAVEPOINT rel_sync");
+            } catch {
+              await client.query("ROLLBACK TO SAVEPOINT rel_sync").catch(() => undefined);
+            }
+          }
 
           await client.query("COMMIT");
 
