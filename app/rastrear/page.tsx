@@ -205,54 +205,6 @@ function TrackingPageContent() {
                 </div>
               </div>
 
-              {result.paymentProvider === "MANUAL_TRANSFER" &&
-                result.paymentStatus !== "paid" &&
-                result.transferReconciliation && (
-                  <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-4 text-xs text-emerald-950">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-[#047857]">
-                        Canal elegido: {result.transferReconciliation.channelLabel} · Destinatario:{" "}
-                        {result.transferReconciliation.recipientName}
-                      </p>
-                      {result.reservationExpiresAt && (
-                        <span className="font-mono font-bold text-amber-800">
-                          ⏱ Reserva activa hasta:{" "}
-                          {new Date(result.reservationExpiresAt).toLocaleTimeString("es-CO", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}{" "}
-                          (30 min)
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5">{result.transferReconciliation.instructions}</p>
-                    <p className="mt-2 font-semibold text-emerald-950">
-                      Verificaremos el abono antes de despachar tu pedido
-                    </p>
-                    <div className="mt-2.5">
-                      <a
-                        href={`https://wa.me/${
-                          (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "") &&
-                          (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "") !==
-                            "573000000000"
-                            ? (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "")
-                            : "573155894782"
-                        }?text=${encodeURIComponent(
-                          `Hola VIDECOL, envío el comprobante de mi pedido ${result.orderNumber} por valor de $${result.amountDueNowCop.toLocaleString("es-CO")} COP realizado por el canal ${result.transferReconciliation.channelLabel}. Quedo atento a la verificación del abono para el despacho.`,
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
-                      >
-                        <span>Enviar comprobante por WhatsApp</span>
-                      </a>
-                      <p className="mt-1 text-[11px] font-semibold text-emerald-900">
-                        WhatsApp Oficial VIDECOL: +57 315 589 4782
-                      </p>
-                    </div>
-                  </div>
-                )}
-
               {/* Artículos del pedido */}
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {result.items.map((item) => (

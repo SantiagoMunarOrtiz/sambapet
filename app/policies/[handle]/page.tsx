@@ -49,7 +49,7 @@ const POLICIES: Record<
     sections: [
       {
         heading: "1. Envío Gratis Pagando en Línea ($0 COP)",
-        body: "Todos los pedidos pagados 100% en línea mediante Wompi Bancolombia (PSE, Nequi, Botón Bancolombia, Tarjetas Débito o Crédito), Mercado Pago o transferencia directa verificada por Nequi, Llave (Bre-B / Transfiya), DaviPlata o Bancolombia tienen Envío 100% GRATIS ($0 COP) a cualquier municipio o ciudad de Colombia.",
+        body: "Todos los pedidos pagados 100% en línea mediante Wompi Bancolombia (PSE, Nequi, Botón Bancolombia, Tarjetas Débito o Crédito) o Mercado Pago tienen Envío 100% GRATIS ($0 COP) a cualquier municipio o ciudad de Colombia.",
       },
       {
         heading: "2. Envíos con Pago Contra Entrega (Coordinadora)",

@@ -277,6 +277,7 @@ export async function loginAdminAction(input: {
     };
   }
 
+  await commerceDb.ensureHydrated(true);
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
   const matched = staffAccounts.find(
     (s) =>
@@ -448,6 +449,7 @@ export async function verifyAdminPasswordStep1Action(input: {
     };
   }
 
+  await commerceDb.ensureHydrated(true);
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
   const matchedStaff = staffAccounts.find(
     (s) =>
@@ -588,6 +590,7 @@ export async function completeAdminStep2TotpLoginAction(input: {
     };
   }
 
+  await commerceDb.ensureHydrated(true);
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
   const matched = staffAccounts.find(
     (s) =>
@@ -1059,14 +1062,19 @@ export async function submitCheckoutOrderAction(input: {
     }
   }
 
-  // Block retired COD_FULL_ON_DELIVERY modality on the server for all new storefront checkout orders
+  // Block retired COD_FULL_ON_DELIVERY and MANUAL_TRANSFER modalities on the server for all new storefront checkout orders
+  if (input.paymentProvider === "MANUAL_TRANSFER") {
+    throw new Error(
+      "Modalidad no disponible: El pago por transferencia manual ya no está habilitado. Por favor selecciona Wompi Bancolombia, Mercado Pago o Contra Entrega con Envío Prepagado.",
+    );
+  }
   if (
     input.codPaymentMode === "COD_FULL_ON_DELIVERY" ||
     (input.paymentProvider === "CASH_ON_DELIVERY" &&
       input.codPaymentMode !== "COD_SHIPPING_PREPAID")
   ) {
     throw new Error(
-      "Modalidad no disponible (COD_FULL_ON_DELIVERY): La opción 'Pago Contra Entrega Total al Recibir' solo existe para consulta histórica. Por favor selecciona una de las 4 opciones vigentes antes de confirmar.",
+      "Modalidad no disponible (COD_FULL_ON_DELIVERY): La opción 'Pago Contra Entrega Total al Recibir' solo existe para consulta histórica. Por favor selecciona una de las 3 opciones vigentes antes de confirmar.",
     );
   }
 
@@ -1126,37 +1134,6 @@ export async function submitCheckoutOrderAction(input: {
       paymentProvider: order.paymentProvider,
       gatewayUrl: null,
       gatewayMode: "CASH_ON_DELIVERY" as const,
-      paymentReference: order.paymentTransactionRef,
-      integritySignature: "",
-      trackingPath: `/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`,
-    };
-  }
-
-  // Direct Nequi / Llave (Bre-B) / DaviPlata / Bancolombia transfer (MANUAL_TRANSFER):
-  // Never redirect to the sandbox gateway page (/checkout/pasarela); instead show the inline
-  // payment instructions & WhatsApp receipt confirmation screen in /checkout and register in Admin.
-  if (order.paymentProvider === "MANUAL_TRANSFER") {
-    await clearCartAction();
-    safeRevalidatePaths("/");
-    safeRevalidatePaths("/products");
-    safeRevalidatePaths("/admin");
-
-    return {
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      trackingToken: order.trackingToken,
-      totalCop: order.total,
-      shippingCostCop: order.shippingCost,
-      amountDueNowCop: order.amountDueNowCop ?? order.total,
-      remainingBalanceOnDeliveryCop: 0,
-      codPaymentMode: "FULL_PREPAID" as const,
-      paymentStatus: order.paymentStatus,
-      paymentProvider: order.paymentProvider,
-      reservationExpiresAt: order.reservationExpiresAt ?? null,
-      transferChannel: order.transferChannel ?? null,
-      transferReconciliation: order.transferReconciliation ?? null,
-      gatewayUrl: null,
-      gatewayMode: "MANUAL_TRANSFER" as const,
       paymentReference: order.paymentTransactionRef,
       integritySignature: "",
       trackingPath: `/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`,

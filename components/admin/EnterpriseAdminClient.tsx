@@ -2619,7 +2619,7 @@ export function EnterpriseAdminClient({
                         : "border border-slate-300 bg-slate-50 text-slate-700"
                     }`}
                   >
-                    ✓ Pedidos y Nequi / Llave / DaviPlata / Bancolombia ({confirmedAndTransferOrders.length})
+                    ✓ Pedidos Confirmados y Contra Entrega ({confirmedAndTransferOrders.length})
                   </button>
                   <button
                     type="button"
@@ -2695,33 +2695,6 @@ export function EnterpriseAdminClient({
                 </div>
               </div>
 
-              {/* Filtro Rápido por Canal de Transferencia (Nequi, Llave, DaviPlata, Bancolombia) */}
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
-                <span className="font-bold text-slate-700">Filtrar canal transferencia:</span>
-                {(
-                  [
-                    { id: "ALL", label: "Todos los canales" },
-                    { id: "NEQUI", label: "Nequi" },
-                    { id: "LLAVE_BREB", label: "Llave (Bre-B / Transfiya)" },
-                    { id: "DAVIPLATA", label: "DaviPlata" },
-                    { id: "BANCOLOMBIA", label: "Bancolombia" },
-                  ] as const
-                ).map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setTransferChannelFilter(ch.id)}
-                    className={`rounded-lg px-2.5 py-1 font-semibold ${
-                      transferChannelFilter === ch.id
-                        ? "bg-[#047857] text-white"
-                        : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    {ch.label}
-                  </button>
-                ))}
-              </div>
-
               {/* Configuración Global de Contra Entrega (Coordinadora) y Controles de Pedidos Rechazados */}
               <div className="rounded-2xl border border-emerald-700/25 bg-emerald-50/40 p-5 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -2768,7 +2741,7 @@ export function EnterpriseAdminClient({
                     <p className="mt-1">
                       {showUncompletedGatewayAttempts
                         ? "Aquí solo se listan las sesiones donde alguien abrió Wompi o Mercado Pago y cerró la ventana sin pagar (su reserva temporal expira a los 30 minutos)."
-                        : "Cuando un cliente complete su pago en Wompi/Mercado Pago o registre su transferencia por Nequi / Llave / DaviPlata / Bancolombia, aparecerá aquí al instante."}
+                        : "Cuando un cliente complete su pago en Wompi Bancolombia, Mercado Pago o Contra Entrega con Envío Prepagado, aparecerá aquí al instante."}
                     </p>
                   </div>
                 ) : (
@@ -2886,94 +2859,22 @@ export function EnterpriseAdminClient({
                               )}
                             {(ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold") &&
                               ord.status !== "cancelled" &&
-                              (ord.paymentProvider === "MANUAL_TRANSFER" ||
-                                ord.paymentProvider === "CASH_ON_DELIVERY") && (
+                              ord.paymentProvider === "CASH_ON_DELIVERY" && (
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {ord.paymentProvider === "MANUAL_TRANSFER" && (
-                                  <>
-                                    <input
-                                      type="number"
-                                      placeholder="Monto COP"
-                                      value={
-                                        transferReconcileInputs[ord.id]?.amountCop ??
-                                        String(ord.amountDueNowCop ?? ord.total)
-                                      }
-                                      onChange={(e) =>
-                                        setTransferReconcileInputs((prev) => ({
-                                          ...prev,
-                                          [ord.id]: {
-                                            amountCop: e.target.value,
-                                            bankRef:
-                                              prev[ord.id]?.bankRef ??
-                                              `REF-${ord.orderNumber}`,
-                                          },
-                                        }))
-                                      }
-                                      className="h-8 w-28 rounded-lg border border-slate-300 px-2 font-mono text-xs text-slate-900"
-                                    />
-                                    <input
-                                      type="text"
-                                      placeholder="Ref. bancaria (Nequi/Llave/DaviPlata/Bancolombia)"
-                                      value={
-                                        transferReconcileInputs[ord.id]?.bankRef ??
-                                        `REF-${ord.orderNumber}`
-                                      }
-                                      onChange={(e) =>
-                                        setTransferReconcileInputs((prev) => ({
-                                          ...prev,
-                                          [ord.id]: {
-                                            amountCop:
-                                              prev[ord.id]?.amountCop ??
-                                              String(ord.amountDueNowCop ?? ord.total),
-                                            bankRef: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                      className="h-8 w-44 rounded-lg border border-slate-300 px-2 font-mono text-xs text-slate-900"
-                                    />
-                                  </>
-                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
                                     startTransition(async () => {
                                       try {
-                                        const enteredCop = Number(
-                                          transferReconcileInputs[ord.id]?.amountCop ??
-                                            (ord.amountDueNowCop ?? ord.total),
-                                        );
-                                        const enteredRef =
-                                          transferReconcileInputs[ord.id]?.bankRef ??
-                                          `REF-${ord.orderNumber}`;
-                                        const updated = await adminUpdateOrderStatusAction({
+                                        await adminUpdateOrderStatusAction({
                                           orderId: ord.id,
                                           action: "CONFIRM_PAYMENT",
-                                          confirmedAmountCop:
-                                            ord.paymentProvider === "MANUAL_TRANSFER"
-                                              ? enteredCop
-                                              : undefined,
-                                          bankMovementReference:
-                                            ord.paymentProvider === "MANUAL_TRANSFER"
-                                              ? enteredRef
-                                              : undefined,
                                         });
                                         await refreshSnapshot();
-                                        if (updated.paymentStatus === "on_hold") {
-                                          showToast(
-                                            "err",
-                                            `Pedido ${ord.orderNumber} retenido en revisión: ${
-                                              updated.transferReconciliation?.reviewReason ??
-                                              "Discrepancia en monto o referencia bancaria."
-                                            }`,
-                                          );
-                                        } else {
-                                          showToast(
-                                            "ok",
-                                            ord.paymentProvider === "CASH_ON_DELIVERY"
-                                              ? `Recaudo Contra Entrega confirmado para ${ord.orderNumber}.`
-                                              : `Pago por Nequi / Llave / DaviPlata / Bancolombia confirmado para ${ord.orderNumber}. Stock pasó de Reservado a Comprometido.`,
-                                          );
-                                        }
+                                        showToast(
+                                          "ok",
+                                          `Recaudo Contra Entrega confirmado para ${ord.orderNumber}.`,
+                                        );
                                       } catch (e) {
                                         showToast("err", e instanceof Error ? e.message : "Error");
                                       }
@@ -2981,9 +2882,7 @@ export function EnterpriseAdminClient({
                                   }
                                   className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                                 >
-                                  {ord.paymentProvider === "CASH_ON_DELIVERY"
-                                    ? "✓ Confirmar Recaudo Contra Entrega"
-                                    : "✓ Confirmar Pago Nequi / Llave / DaviPlata / Bancolombia"}
+                                  ✓ Confirmar Recaudo Contra Entrega
                                 </button>
                               </div>
                             )}
