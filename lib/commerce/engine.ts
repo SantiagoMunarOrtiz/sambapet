@@ -2088,10 +2088,12 @@ export async function createCheckoutOrder(input: {
     }
 
     // 3. Evaluate discount code (Single authoritative server rule with SKU/Pack eligibility)
+    //    If a session coupon (e.g. VIDECOL5) is not eligible for the items in the cart,
+    //    ignore the coupon gracefully (discountAmountCop = 0) instead of blocking the purchase with a 500 error.
     const isWholesale = input.customer.documentType === "NIT" || Boolean(input.customer.companyName);
     const {
-      discount,
-      discountAmountCop,
+      discount: evaluatedDiscount,
+      discountAmountCop: rawDiscountAmountCop,
       lineDiscountsByVariantId,
       error: discountError,
     } = evaluateDiscountCode(
@@ -2107,9 +2109,8 @@ export async function createCheckoutOrder(input: {
         lineTotal: oi.lineTotal,
       })),
     );
-    if (discountError) {
-      throw new Error(discountError);
-    }
+    const discount = discountError ? null : evaluatedDiscount;
+    const discountAmountCop = discountError ? 0 : rawDiscountAmountCop;
     if (discount) {
       discount.usageCount += 1;
     }

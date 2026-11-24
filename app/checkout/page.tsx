@@ -235,16 +235,6 @@ export default function CheckoutPage() {
         // Ignore storage error
       }
       try {
-        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
-        if (savedCoupon && savedCoupon.trim()) {
-          const cleanCode = savedCoupon.trim().toUpperCase();
-          setDiscountInput(cleanCode);
-          setAppliedDiscountCode(cleanCode);
-        }
-      } catch {
-        // Ignore storage error
-      }
-      try {
         const raw = window.sessionStorage.getItem(CHECKOUT_DRAFT_STORAGE_KEY);
         if (!raw) return;
         const draft = JSON.parse(raw) as Partial<CheckoutDraft> & {
@@ -322,6 +312,31 @@ export default function CheckoutPage() {
   ]);
 
   const subtotalCop = Number(cart.cost.subtotalAmount.amount) || 0;
+
+  // Auto-apply saved VIDECOL5 coupon from sessionStorage ONLY when cart contains an eligible water filter/cartridge SKU
+  useEffect(() => {
+    if (cart.lines.length === 0) return;
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
+        if (!savedCoupon || !savedCoupon.trim()) return;
+        const cleanCode = savedCoupon.trim().toUpperCase();
+        const hasEligibleForVidecol5 = cart.lines.some(
+          (l) =>
+            l.merchandise.id === "var-fil-001-ind" ||
+            l.merchandise.id === "var-car-001-uni",
+        );
+        if (cleanCode === "VIDECOL5" && !hasEligibleForVidecol5) {
+          return;
+        }
+        setDiscountInput((prev) => prev || cleanCode);
+        setAppliedDiscountCode((prev) => prev || cleanCode);
+      } catch {
+        // Ignore storage error
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [cart.lines]);
 
   useEffect(() => {
     let active = true;
@@ -544,7 +559,10 @@ export default function CheckoutPage() {
             variantId: l.merchandise.id,
             quantity: l.quantity,
           })),
-          discountCode: appliedDiscountCode || undefined,
+          discountCode:
+            !discountError && discountAmountCop > 0 && appliedDiscountCode
+              ? appliedDiscountCode
+              : undefined,
           carrierCode: isFullPrepaidOnline ? selectedCarrier : "COORDINADORA",
           shippingCostCop: customerShippingChargeCop,
           paymentProvider: resolvedProvider,

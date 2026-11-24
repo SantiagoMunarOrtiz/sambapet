@@ -22,16 +22,10 @@ export function CartDrawer() {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Estado para recordatorio de carrito olvidado (persistido en sessionStorage al cerrar)
+  // Estado para recordatorio de carrito olvidado (hidratación segura sin mismatch SSR vs Client)
+  const [hasMounted, setHasMounted] = useState(false);
   const [showFloatingReminder, setShowFloatingReminder] = useState(false);
-  const [dismissedFloating, setDismissedFloating] = useState(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return window.sessionStorage.getItem("videcol_cart_toast_dismissed") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [dismissedFloating, setDismissedFloating] = useState(false);
   const [reminderEmail, setReminderEmail] = useState("");
   const [sendingReminder, setSendingReminder] = useState(false);
   const [reminderSuccess, setReminderSuccess] = useState<string | null>(null);
@@ -45,9 +39,13 @@ export function CartDrawer() {
       try {
         const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
         setActiveCouponCode(saved.trim().toUpperCase());
+        const wasDismissed =
+          window.sessionStorage.getItem("videcol_cart_toast_dismissed") === "1";
+        setDismissedFloating(wasDismissed);
       } catch {
         // Ignore storage error
       }
+      setHasMounted(true);
     };
     const rafId = window.requestAnimationFrame(readCoupon);
     window.addEventListener("videcol-coupon-change", readCoupon);
@@ -505,7 +503,7 @@ export function CartDrawer() {
       </div>
 
       {/* Ventana Flotante de Marketing: Modo 1 ("¿Olvidaste tu carrito? + Bono VIDECOL5") y Modo 2 ("Bono Exclusivo VIDECOL5 en Filtros") */}
-      {showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
+      {hasMounted && showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
         <div
           role="region"
           aria-label="Ventana flotante de promoción y recordatorio de carrito"
@@ -702,7 +700,7 @@ export function CartDrawer() {
       )}
 
       {/* Píldora Flotante Minimizada (Esquina inferior izquierda) para reabrir el Bono VIDECOL5 o Carrito en 1 toque */}
-      {!showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
+      {hasMounted && !showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
         <button
           type="button"
           onClick={() => {
