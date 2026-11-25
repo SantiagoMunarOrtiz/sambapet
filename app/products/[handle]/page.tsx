@@ -212,6 +212,161 @@ async function ProductDetailContent({ params }: Props) {
             }}
           />
 
+          {/* Ficha Estructurada Geyser Euro 61005 + Cartucho Aragon 30050 (Revisión 24 de noviembre de 2026) */}
+          {!isEcological && (
+            <div className="mt-8 space-y-4 rounded-2xl border border-[#047857]/25 bg-white p-5 shadow-2xs">
+              {product.handle === "cartucho-aragon-multietapa" ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-[11px] font-bold text-[#047857]">
+                      Repuesto Original · Referencia Aragon 30050 (Para Geyser Euro 61005)
+                    </span>
+                    <a
+                      href="https://geyser.com/catalog/cartridges/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-[#047857] underline hover:text-ink"
+                    >
+                      Catálogo Geyser con ambas referencias ↗
+                    </a>
+                  </div>
+                  <h3 className="text-base font-bold text-ink">
+                    Cartucho Aragon para tu Geyser Euro (Ref. 30050)
+                  </h3>
+                  <p className="text-xs leading-relaxed text-ink/85 sm:text-sm">
+                    Cuando llegue el momento del cambio, conserva el filtro y reemplaza únicamente el cartucho. Comprueba que tu equipo sea el <strong>Geyser Euro 61005</strong>. Este repuesto corresponde a la <strong>referencia 30050</strong> (rinde hasta 3.000 litros según el agua de entrada, con regeneración aproximada cada 300–500 litros).
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <Link
+                      href="/products/quavite-chrome-pro"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2 text-xs font-bold text-[#047857] hover:bg-[#047857] hover:text-white"
+                    >
+                      <span>Ver filtro completo Geyser Euro 61005 ($303.999 COP con bono)</span>
+                      <span aria-hidden>→</span>
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                    <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-[11px] font-bold text-[#047857]">
+                      Referencia Geyser Euro 61005 · Cartucho Aragon 30050
+                    </span>
+                    <a
+                      href="https://geyser.com/catalog/filters_for_kitchen/geyser-euro/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-[#047857] underline hover:text-ink"
+                    >
+                      Ficha del fabricante Geyser Euro ↗
+                    </a>
+                  </div>
+
+                  {/* 1. Una sola llave para llenar la jarra y lavar los platos */}
+                  <div className="rounded-xl border border-line bg-bone/50 p-4">
+                    <h3 className="text-sm font-bold text-ink">
+                      1. Una sola llave para llenar la jarra y lavar los platos
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
+                      Gira la palanca para servir agua filtrada en tu vaso, llenar el termo o preparar el tinto. Cuando vayas a lavar los platos, vuelve al chorro normal. El kit incluye el filtro <strong>Geyser Euro (Ref. 61005)</strong> y un <strong>cartucho Aragon (Ref. 30050)</strong>.
+                    </p>
+                  </div>
+
+                  {/* 2. ¿Te molesta el sabor a cloro? */}
+                  <div className="rounded-xl border border-line bg-bone/50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-ink">
+                        2. ¿Te molesta el sabor a cloro?
+                      </h3>
+                      <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                        150 L: 99 % · 1.000 L: 95 % · 3.000 L: 95 %
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
+                      Geyser reporta que su filtro Euro redujo el cloro un <strong>99 % a los 150 litros</strong> y un <strong>95 % tanto a los 1.000 como a los 3.000 litros</strong>. El resultado depende del agua de entrada. El fabricante recomienda filtrar a un caudal de <strong>hasta 0,5 litros por minuto</strong>.
+                    </p>
+                    <a
+                      href="https://geyser.com/catalog/filters_for_kitchen/geyser-euro/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-block text-xs font-bold text-[#047857] underline hover:text-ink"
+                    >
+                      Ver tabla del manual en español, página 35 ↗
+                    </a>
+                  </div>
+
+                  {/* 3. ¿Le sirve a mi grifo? */}
+                  <div
+                    id="compatibilidad-grifo"
+                    className="rounded-xl border-2 border-[#047857]/35 bg-[#ECFDF5]/65 p-4"
+                  >
+                    <h3 className="text-sm font-bold text-ink">
+                      3. ¿Le sirve a mi grifo? (Roscas M22 × 1 y M24 × 1)
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
+                      Mira la punta de la llave. El manual (pág. 36) indica <strong>montaje directo en grifos con rosca externa M22 × 1</strong> y <strong>montaje con adaptador incluido en grifos con rosca interna M24 × 1</strong>. Si tienes dudas, envíanos una foto de la boquilla y te ayudamos a revisar la compatibilidad antes de comprar.
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                      <a
+                        href="https://wa.me/573155894782?text=Hola%20VIDECOL%2C%20te%20env%C3%ADo%20una%20foto%20de%20la%20boquilla%20de%20mi%20grifo%20para%20revisar%20si%20es%20compatible%20con%20el%20Geyser%20Euro%2061005."
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-extrabold text-white shadow-2xs hover:bg-[#065F46]"
+                      >
+                        <span>📷 Enviar foto de mi grifo por WhatsApp (+57 315 589 4782)</span>
+                        <span aria-hidden>↗</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* 4. ¿Cuándo toca limpiar o cambiar el cartucho? */}
+                  <div className="rounded-xl border border-line bg-bone/50 p-4">
+                    <h3 className="text-sm font-bold text-ink">
+                      4. ¿Cuándo toca limpiar o cambiar el cartucho?
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
+                      Geyser sitúa la regeneración aproximadamente entre <strong>300 y 500 litros</strong>, según el agua de entrada. El máximo total indicado es de <strong>3.000 litros por cartucho</strong>. Si baja el flujo de agua filtrada, revisa las instrucciones de mantenimiento. Cuando toque reemplazarlo, conservas el equipo y compras el cartucho Aragon (Ref. 30050) por separado.
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <Link
+                        href="/products/cartucho-aragon-multietapa"
+                        className="text-xs font-bold text-[#047857] underline hover:text-ink"
+                      >
+                        Ver repuesto Cartucho Aragon Ref. 30050 ($44.999 COP) →
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* 5. ¿Qué agua puedo usar? */}
+                  <div className="rounded-xl border border-line bg-bone/50 p-4">
+                    <h3 className="text-sm font-bold text-ink">
+                      5. ¿Qué agua puedo usar?
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
+                      Úsalo en la llave de <strong>agua fría de una red de agua potable</strong>. Si el acueducto emite una alerta de calidad, sigue las indicaciones de la autoridad local.
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                      <a
+                        href="https://www.cdc.gov/healthywater/drinking/home-water-treatment/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#047857] underline hover:text-ink"
+                      >
+                        Guía CDC sobre el alcance de los filtros domésticos ↗
+                      </a>
+                      <Link
+                        href="/#comparador-botellones"
+                        className="font-semibold text-[#047857] underline hover:text-ink"
+                      >
+                        Calcular cuánto ahorras frente a botellones →
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Acordeones Específicos según la Línea de Negocio del Producto */}
           <div className="mt-8 divide-y divide-line border-y border-line text-sm">
             {product.ingredients && (

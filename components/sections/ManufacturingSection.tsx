@@ -34,29 +34,29 @@ const PROCESS_STEPS: ProcessStep[] = [
   },
   {
     number: "04",
-    title: "Carbón de Coco + Plata (Ag+)",
-    summary: "99.9% libre de cloro y olores",
-    detail: "Elimina cloro y pesticidas mientras la plata activa impide bacterias.",
+    title: "Reducción de Cloro Documentada",
+    summary: "99 % (150 L) · 95 % (1.000 L) · 95 % (3.000 L)",
+    detail: "Secuencia reportada por Geyser en el manual oficial (pág. 35) para el modelo Euro 61005 con cartucho Aragon 30050.",
   },
   {
     number: "05",
-    title: "Mineralización Equilibrada",
-    summary: "Calcio natural sin sarro",
-    detail: "Conserva electrolitos esenciales y protege cafeteras y teteras.",
+    title: "Compatibilidad M22 × 1 y M24 × 1",
+    summary: "Montaje directo o con adaptador",
+    detail: "Montaje directo en grifos con rosca externa M22 × 1 y con adaptador incluido en rosca interna M24 × 1 (manual, pág. 36).",
   },
   {
     number: "06",
-    title: "Caudal Óptimo hasta 0,5 L/min",
-    summary: "3.000 L de capacidad (Ref. 61005)",
-    detail: "Filtración certificada Geyser Euro al abrir el grifo con auto-indicación de recambio.",
+    title: "Caudal Recomendado hasta 0,5 L/min",
+    summary: "Hasta 3.000 L por cartucho (Ref. 30050)",
+    detail: "Regeneración aproximada entre 300 y 500 L según el agua de entrada. Al final de su vida útil solo reemplazas el cartucho.",
   },
 ];
 
 const VIDEO_HIGHLIGHTS = [
-  { code: "PASO 01", label: "Retira la Boquilla", detail: "Desenrosca el aireador original de la llave de tu cocina" },
-  { code: "PASO 02", label: "Coloca el Adaptador", detail: "Incluye acoples universales para rosca interna y externa" },
-  { code: "PASO 03", label: "Conecta el Filtro", detail: "Enrosca el cuerpo cromado Geyser Euro sin herramientas" },
-  { code: "PASO 04", label: "Activa el Flujo Dual", detail: "Alterna con la palanca entre agua normal y agua purificada" },
+  { code: "0–3 S", label: "¿Quién pide el próximo botellón?", detail: "Olvídate del botellón vacío junto a la puerta de la cocina" },
+  { code: "3–9 S", label: "Llena la jarra aquí, en la llave", detail: "Gira la palanca para servir agua filtrada y vuelve al chorro normal para lavar los platos" },
+  { code: "9–15 S", label: "Geyser Euro 61005 + Aragon 30050", detail: "Kit completo con cartucho incluido (hasta 3.000 L a 0,5 L/min)" },
+  { code: "BOQUILLA", label: "Rosca M22 × 1 y M24 × 1", detail: "Envíanos una foto de la punta de tu grifo por WhatsApp y revisamos compatibilidad" },
 ];
 
 const GEYSER_EURO_VIDEO_SRC =

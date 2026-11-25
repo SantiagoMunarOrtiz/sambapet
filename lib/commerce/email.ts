@@ -262,7 +262,7 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
   }, 0);
   const videcol5SavingsCop =
     eligibleSubtotalForVidecol5 > 0 ? Math.round(eligibleSubtotalForVidecol5 * 0.05) : 0;
-  const compatibilityUrl = `${baseUrl}/products/quavite-chrome-pro#compatibilidad`;
+  const compatibilityUrl = `${baseUrl}/products/quavite-chrome-pro#compatibilidad-grifo`;
 
   const stageHeadlines: Record<
     RecoveryReminderStage,
@@ -270,22 +270,22 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
   > = {
     1: {
       subject: "Tu selección en VIDECOL",
-      headline: "Tu selección en VIDECOL",
+      headline: "¿Te quedó la duda de si encaja en tu grifo?",
       intro:
-        "Guardaste estos productos en tu carrito. Puedes volver para revisar sus precios y elegir cómo recibirlos.",
+        "Dejaste el Geyser Euro en tu carrito. Te ayudamos a revisar la boquilla antes de comprar: si quieres revisar la compatibilidad (rosca externa M22 × 1 o interna M24 × 1), responde con una foto de la punta del grifo de tu cocina o envíanosla por WhatsApp (+57 315 589 4782). Si ya la comprobaste, puedes retomar tu compra aquí.",
     },
     2: hasWaterFilter
       ? {
           subject: "¿Este filtro sirve para tu grifo?",
-          headline: "¿Este filtro sirve para tu grifo?",
+          headline: "¿Te quedó la duda de si encaja en tu grifo?",
           intro:
-            "Revisa qué tipo de llave tienes y qué adaptadores incluye el kit antes de decidir.",
+            "Dejaste el Geyser Euro (Ref. 61005 + Cartucho Aragon 30050) en tu carrito. Te ayudamos a revisar la boquilla antes de comprar: responde con una foto de la punta del grifo de tu cocina o envíanosla por WhatsApp (+57 315 589 4782). Si ya la comprobaste, puedes retomar tu compra aquí.",
         }
       : {
           subject: "Comprueba si este repuesto corresponde a tu filtro",
           headline: "Comprueba si este repuesto corresponde a tu filtro",
           intro:
-            "Verifica que tu purificador sea el modelo de grifo Geyser Euro antes de pedir tu recambio Aragon.",
+            "Cuando llegue el momento del cambio, conserva el filtro y reemplaza el cartucho. Comprueba que tu equipo sea el Geyser Euro 61005 (este repuesto corresponde a la referencia Aragon 30050).",
         },
     3: {
       subject: "Tu selección guardada en VIDECOL Colombia",

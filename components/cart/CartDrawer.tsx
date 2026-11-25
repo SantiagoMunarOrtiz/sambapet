@@ -33,6 +33,7 @@ export function CartDrawer() {
   const [activeCouponCode, setActiveCouponCode] = useState<string>("");
   const [floatingCouponInput, setFloatingCouponInput] = useState<string>("VIDECOL5");
   const [addingPromoFilter, setAddingPromoFilter] = useState(false);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(15 * 60);
 
   useEffect(() => {
     const readCoupon = () => {
@@ -54,6 +55,47 @@ export function CartDrawer() {
       window.removeEventListener("videcol-coupon-change", readCoupon);
     };
   }, []);
+
+  // Temporizador regresivo en vivo (15 minutos en sessionStorage) como estrategia de urgencia para cierre de ventas
+  useEffect(() => {
+    if (!hasMounted) return;
+    const PROMO_DURATION_SEC = 15 * 60;
+    const STORAGE_KEY = "videcol_promo_deadline_v1";
+
+    const getRemainingSeconds = () => {
+      try {
+        const now = Date.now();
+        const raw = window.sessionStorage.getItem(STORAGE_KEY);
+        let deadline = raw ? Number(raw) : 0;
+        if (!deadline || Number.isNaN(deadline) || deadline <= now) {
+          deadline = now + PROMO_DURATION_SEC * 1000;
+          window.sessionStorage.setItem(STORAGE_KEY, String(deadline));
+        }
+        return Math.max(1, Math.floor((deadline - now) / 1000));
+      } catch {
+        return PROMO_DURATION_SEC;
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      setCountdownSeconds(getRemainingSeconds());
+    });
+    const interval = window.setInterval(() => {
+      setCountdownSeconds(getRemainingSeconds());
+    }, 1000);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearInterval(interval);
+    };
+  }, [hasMounted]);
+
+  const formattedCountdown = `${String(Math.floor(countdownSeconds / 60)).padStart(2, "0")}:${String(
+    countdownSeconds % 60,
+  ).padStart(2, "0")}`;
+  const countdownProgressPct = Math.min(
+    100,
+    Math.max(6, Math.round((countdownSeconds / (15 * 60)) * 100)),
+  );
 
   const eligibleSubtotalForVidecol5 = cart.lines.reduce((sum, l) => {
     const isFilterIndiv = l.merchandise.id === "var-fil-001-ind";
@@ -507,29 +549,129 @@ export function CartDrawer() {
         )}
       </div>
 
-      {/* Ventana Flotante de Recuperación de Carrito ("¿Olvidaste tu carrito?") — Solo cuando hay productos en el carrito */}
-      {hasMounted && showFloatingReminder && !isOpen && !isCheckoutOrAdmin && cart.lines.length > 0 && (
+      {/* Ventana Flotante de Marketing con Temporizador Regresivo de Descuento (Modo Carrito Olvidado y Modo Bono Exclusivo VIDECOL5) */}
+      {hasMounted && showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
         <div
           role="region"
-          aria-label="Ventana flotante de recordatorio de carrito"
+          aria-label="Ventana flotante de descuento por tiempo limitado y recordatorio de carrito"
           className="pointer-events-auto fixed bottom-4 left-3 right-16 z-[55] max-w-sm rounded-2xl border-2 border-[#047857] bg-white p-4 text-ink shadow-2xl sm:bottom-5 sm:left-5 sm:right-auto"
         >
-          <div className="flex items-start gap-3">
-            {cart.lines[0]?.merchandise.image && (
-              <div className="relative size-12 shrink-0 overflow-hidden rounded-xl border border-[#047857]/20 bg-[#ECFDF5]">
-                <Image
-                  src={cart.lines[0].merchandise.image.url}
-                  alt={cart.lines[0].merchandise.product.title}
-                  fill
-                  sizes="48px"
-                  className="object-contain p-1"
-                />
+          {/* Barra Superior de Urgencia con Contador Regresivo en Vivo */}
+          <div className="mb-2.5 rounded-xl bg-emerald-950 px-3 py-1.5 text-white">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+              <span className="inline-flex items-center gap-1 text-emerald-300">
+                <span>⏱</span>
+                <span>TIEMPO DE DESCUENTO ACTIVO</span>
+              </span>
+              <span className="rounded bg-[#047857] px-2 py-0.5 font-mono text-xs font-black tracking-wider text-white">
+                {formattedCountdown}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                style={{ width: `${countdownProgressPct}%` }}
+                className="h-full rounded-full bg-emerald-400 transition-all duration-1000"
+              />
+            </div>
+          </div>
+
+          {cart.lines.length > 0 ? (
+            <div className="flex items-start gap-3">
+              {cart.lines[0]?.merchandise.image && (
+                <div className="relative size-12 shrink-0 overflow-hidden rounded-xl border border-[#047857]/20 bg-[#ECFDF5]">
+                  <Image
+                    src={cart.lines[0].merchandise.image.url}
+                    alt={cart.lines[0].merchandise.product.title}
+                    fill
+                    sizes="48px"
+                    className="object-contain p-1"
+                  />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    🛒 ¿Olvidaste tu carrito? ({cart.totalQuantity})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFloatingReminder(false);
+                      setDismissedFloating(true);
+                      try {
+                        window.sessionStorage.setItem("videcol_cart_toast_dismissed", "1");
+                      } catch {
+                        // Ignore storage error
+                      }
+                    }}
+                    aria-label="Minimizar ventana flotante"
+                    className="rounded-full p-1 text-mute hover:bg-[#ECFDF5] hover:text-[#047857]"
+                  >
+                    <CloseIcon size={14} />
+                  </button>
+                </div>
+                <p className="mt-1 truncate text-xs font-bold text-ink">
+                  {cart.lines[0]?.merchandise.product.title}
+                </p>
+                {videcol5DiscountCop > 0 ? (
+                  <p className="mt-0.5 text-[11px] font-semibold text-[#047857]">
+                    ✓ Bono VIDECOL5 activo (-${videcol5DiscountCop.toLocaleString("es-CO")} COP) · Total:{" "}
+                    <strong>${netMerchandiseCop.toLocaleString("es-CO")} COP</strong> + Envío gratis online
+                  </p>
+                ) : eligibleSubtotalForVidecol5 > 0 ? (
+                  <p className="mt-0.5 text-[11px] font-semibold text-[#047857]">
+                    🎁 ¡Tu bono <strong>VIDECOL5</strong> (-${Math.round(eligibleSubtotalForVidecol5 * 0.05).toLocaleString("es-CO")} COP) vence en {formattedCountdown}!
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-[11px] text-mute">
+                    Subtotal: <strong className="text-ink">{formatMoney(cart.cost.subtotalAmount)}</strong> · Envío gratis online
+                  </p>
+                )}
+                <div className="mt-2.5 flex items-center gap-2">
+                  <Link
+                    href="/checkout"
+                    onClick={() => {
+                      if (eligibleSubtotalForVidecol5 > 0) {
+                        try {
+                          window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                          window.dispatchEvent(
+                            new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                          );
+                          setActiveCouponCode("VIDECOL5");
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }
+                    }}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-[#047857] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#065F46]"
+                  >
+                    <span>
+                      {eligibleSubtotalForVidecol5 > 0
+                        ? videcol5DiscountCop > 0
+                          ? `Pagar con Bono (${formattedCountdown})`
+                          : `🎟️ Aplicar Bono y Pagar`
+                        : "Finalizar Compra"}
+                    </span>
+                    <ArrowRight size={12} />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFloatingReminder(false);
+                      open();
+                    }}
+                    className="inline-flex h-9 items-center justify-center rounded-xl border border-[#047857] bg-[#ECFDF5] px-3 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    Ver carrito
+                  </button>
+                </div>
               </div>
-            )}
-            <div className="min-w-0 flex-1">
+            </div>
+          ) : (
+            <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                  🛒 ¿Olvidaste tu carrito? ({cart.totalQuantity})
+                  🎁 Bono Exclusivo Geyser Euro 61005 (-5%)
                 </span>
                 <button
                   type="button"
@@ -542,44 +684,93 @@ export function CartDrawer() {
                       // Ignore storage error
                     }
                   }}
-                  aria-label="Minimizar ventana flotante"
+                  aria-label="Minimizar ventana de bono"
                   className="rounded-full p-1 text-mute hover:bg-[#ECFDF5] hover:text-[#047857]"
                 >
                   <CloseIcon size={14} />
                 </button>
               </div>
-              <p className="mt-1 truncate text-xs font-bold text-ink">
-                {cart.lines[0]?.merchandise.product.title}
+
+              <p className="mt-1.5 text-xs font-extrabold text-ink sm:text-sm">
+                {activeCouponCode === "VIDECOL5"
+                  ? `✓ ¡Bono VIDECOL5 reservado por ${formattedCountdown}! Filtro a $303.999 COP`
+                  : `¡Descuento reservado por ${formattedCountdown}! Ahorra -$16.000 COP en tu Geyser Euro`}
               </p>
-              <p className="mt-0.5 text-[11px] text-mute">
-                Subtotal: <strong className="text-ink">{formatMoney(cart.cost.subtotalAmount)}</strong> · Envío gratis online
+              <p className="mt-0.5 text-[11px] leading-snug text-mute">
+                Dejé de subir botellones: lleva el kit <strong>Geyser Euro 61005 + Cartucho Aragon 30050</strong> (3.000 L) de{" "}
+                <span className="line-through">$319.999</span> a{" "}
+                <strong className="text-[#047857]">$303.999 COP</strong> con el bono{" "}
+                <strong className="font-mono text-ink">VIDECOL5</strong> + 🚚{" "}
+                <strong>Envío GRATIS</strong> en línea.
               </p>
-              <div className="mt-2.5 flex items-center gap-2">
-                <Link
-                  href="/checkout"
-                  className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-[#047857] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#065F46]"
-                >
-                  <span>Finalizar Compra</span>
-                  <ArrowRight size={12} />
-                </Link>
+
+              <div className="mt-2.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={floatingCouponInput}
+                  onChange={(e) => setFloatingCouponInput(e.target.value.toUpperCase())}
+                  aria-label="Código de bono promocional"
+                  className="h-9 w-28 rounded-xl border border-dashed border-[#047857] bg-[#ECFDF5]/60 px-2.5 text-center font-mono text-xs font-black uppercase text-[#047857] focus:outline-none"
+                />
                 <button
                   type="button"
                   onClick={() => {
-                    setShowFloatingReminder(false);
-                    open();
+                    try {
+                      window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                      window.dispatchEvent(
+                        new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                      );
+                      setActiveCouponCode("VIDECOL5");
+                      setFloatingCouponInput("VIDECOL5");
+                    } catch {
+                      // Ignore storage error
+                    }
                   }}
-                  className="inline-flex h-9 items-center justify-center rounded-xl border border-[#047857] bg-[#ECFDF5] px-3 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                  className="h-9 flex-1 rounded-xl border border-[#047857] bg-[#ECFDF5] px-2.5 text-[11px] font-extrabold text-[#047857] hover:bg-[#D1FAE5]"
                 >
-                  Ver carrito
+                  {activeCouponCode === "VIDECOL5"
+                    ? "✓ Bono Aplicado (-$16.000)"
+                    : "Activar Bono -5%"}
                 </button>
               </div>
+
+              <button
+                type="button"
+                disabled={addingPromoFilter}
+                onClick={async () => {
+                  try {
+                    window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
+                    window.dispatchEvent(
+                      new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
+                    );
+                    setActiveCouponCode("VIDECOL5");
+                  } catch {
+                    // Ignore storage error
+                  }
+                  setAddingPromoFilter(true);
+                  const ok = await addItem("var-fil-001-ind", 1);
+                  setAddingPromoFilter(false);
+                  if (ok) {
+                    setShowFloatingReminder(false);
+                    open();
+                  }
+                }}
+                className="mt-2 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#065F46] disabled:opacity-50"
+              >
+                <span>
+                  {addingPromoFilter
+                    ? "Aplicando bono y agregando…"
+                    : "🎟️ Aprovechar Bono y Llevar Filtro ($303.999)"}
+                </span>
+                <ArrowRight size={12} />
+              </button>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Píldora Flotante Minimizada (Esquina inferior izquierda) solo cuando hay productos en el carrito */}
-      {hasMounted && !showFloatingReminder && !isOpen && !isCheckoutOrAdmin && cart.lines.length > 0 && (
+      {/* Píldora Flotante Minimizada (Esquina inferior izquierda) con Reloj de Descuento en Vivo */}
+      {hasMounted && !showFloatingReminder && !isOpen && !isCheckoutOrAdmin && (
         <button
           type="button"
           onClick={() => {
@@ -588,7 +779,21 @@ export function CartDrawer() {
           }}
           className="pointer-events-auto fixed bottom-4 left-3 z-[55] inline-flex items-center gap-2 rounded-full border-2 border-[#047857] bg-white px-3.5 py-2 text-xs font-extrabold text-[#047857] shadow-lg transition-transform hover:scale-105 sm:bottom-5 sm:left-5"
         >
-          <span>🛒 ¿Olvidaste tu carrito? ({cart.totalQuantity})</span>
+          {cart.lines.length > 0 ? (
+            <>
+              <span>🛒 ¿Olvidaste tu carrito? ({cart.totalQuantity})</span>
+              <span className="rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                ⏱ {formattedCountdown}
+              </span>
+            </>
+          ) : (
+            <>
+              <span>🎟️ Bono Filtro -$16.000</span>
+              <span className="rounded-full bg-emerald-950 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                ⏱ {formattedCountdown}
+              </span>
+            </>
+          )}
         </button>
       )}
     </div>

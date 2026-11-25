@@ -28,33 +28,33 @@ type StoryBeat = {
 const STORY_BEATS: StoryBeat[] = [
   {
     index: "01",
-    label: "CROMO QUIRÚRGICO",
-    headline: "Cuerpo blindado con flujo dual.",
-    body: "Alterna al instante entre agua normal y agua 100% purificada.",
+    label: "COMODIDAD EN TU COCINA",
+    headline: "¿Quién sube el próximo botellón?",
+    body: "Con Geyser Euro (Ref. 61005), la jarra se llena directamente en la llave de tu cocina.",
     range: [0.16, 0.35],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
   },
   {
     index: "02",
-    label: "NÚCLEO ARAGON PATENTADO",
-    headline: "4 tecnologías en 1 cartucho.",
-    body: "Elimina 99.9% de cloro, metales pesados, bacterias y pesticidas.",
+    label: "CLORO DOCUMENTADO (MANUAL P. 35)",
+    headline: "¿El agua de tu llave te sabe a cloro?",
+    body: "Geyser reporta reducción de cloro del 99 % a los 150 L, 95 % a los 1.000 L y 95 % a los 3.000 L (hasta 0,5 L/min).",
     range: [0.38, 0.57],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
   },
   {
     index: "03",
-    label: "MINERALES SALUDABLES",
-    headline: "Calcio natural y cero sarro.",
-    body: "Conserva electrolitos esenciales y protege tus electrodomésticos.",
+    label: "USO DIARIO · PALANCA DUAL",
+    headline: "Tu próximo tinto empieza en la llave.",
+    body: "Gira la palanca para servir agua filtrada en tu vaso o tinto, y vuelve al chorro normal para lavar los platos.",
     range: [0.6, 0.78],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:right-[var(--gutter)]",
   },
   {
     index: "04",
-    label: "AHORRO INMEDIATO",
-    headline: "3.000 L sin cargar botellones.",
-    body: "Instala en 3 minutos sin herramientas. Equivale a 150 garrafones.",
+    label: "COMPATIBILIDAD M22×1 Y M24×1",
+    headline: "Mira la punta de tu grifo.",
+    body: "Montaje directo en rosca externa M22×1 y con adaptador en rosca interna M24×1. Rinde hasta 3.000 L por cartucho Aragon 30050.",
     range: [0.81, 0.99],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:left-[var(--gutter)]",
   },
@@ -457,30 +457,30 @@ export function ImageSequence() {
           className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4vh,3.5rem))] text-center will-change-[opacity,transform]"
         >
           <p data-hero-line className="eyebrow text-sand">
-            Purificación de Grifo Geyser Euro · Tecnología Multietapa Aragon en Colombia
+            Geyser Euro Ref. 61005 · Cartucho Aragon Ref. 30050 · Colombia
           </p>
-          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[14ch] text-bone sm:mt-4">
+          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[15ch] text-bone sm:mt-4">
             <span className="block overflow-hidden pb-1">
               <span data-hero-mask-line className="block will-change-transform">
-                Agua Pura al Instante
+                ¿Otra vez se acabó
               </span>
             </span>
             <span className="block overflow-hidden pb-1.5">
               <span data-hero-mask-line className="block will-change-transform">
-                Directo de tu Grifo.
+                el botellón?
               </span>
             </span>
           </h1>
-          <p data-hero-line className="lede mt-3 max-w-[34rem] text-bone/85 sm:mt-4">
-            Olvídate de comprar y cargar botellones pesados. Disfruta hasta 3.000 litros de agua pura, cristalina y libre de cloro directamente en la llave de tu cocina.
+          <p data-hero-line className="lede mt-3 max-w-[36rem] text-bone/85 sm:mt-4">
+            Llena tu jarra directamente en la llave de tu cocina. El Geyser Euro filtra el agua fría del acueducto y trae un cartucho Aragon que rinde hasta 3.000 litros, según la calidad del agua y el mantenimiento.
           </p>
           <ul
             data-hero-line
             className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
           >
-            <li>✓ 3.000 L por cartucho (Ref. 61005 · hasta 0,5 L/min)</li>
-            <li>✓ Instala en 3 min sin herramientas</li>
-            <li>✓ Envío gratis pagando en línea · Despacho a toda Colombia</li>
+            <li>✓ Cloro: 99 % (150 L) · 95 % (1.000 L) · 95 % (3.000 L)</li>
+            <li>✓ Caudal: hasta 0,5 L/min · Rosca M22 × 1 y M24 × 1</li>
+            <li>✓ Envío gratis pagando en línea · Contra entrega disponible</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
             <Link
@@ -488,14 +488,14 @@ export function ImageSequence() {
               href="/products/quavite-chrome-pro"
               className="btn btn-light arrow-link w-full md:w-auto"
             >
-              Conocer el Purificador de Grifo <ArrowRight />
+              Comprar el filtro por $303.999 COP <ArrowRight />
             </Link>
             <Link
               id="hero-cta-process"
-              href="/#products"
+              href="/products/quavite-chrome-pro#compatibilidad-grifo"
               className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
             >
-              Explorar Catálogo VIDECOL
+              ¿Le sirve a mi grifo?
             </Link>
           </div>
         </div>

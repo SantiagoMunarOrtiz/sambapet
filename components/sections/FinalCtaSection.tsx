@@ -62,19 +62,19 @@ export function FinalCtaSection() {
               </div>
 
               <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-3.5 text-bone sm:mt-5">
-                Olvídate de cargar botellones: agua pura y fresca directo de tu grifo.
+                ¿Cuánto gastaste en botellones este mes? Llena la jarra en tu llave con Geyser Euro.
               </h2>
 
               <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
-                Hasta 3.000 litros de agua purificada por cartucho Aragon con instalación en 3 minutos sin herramientas. Envío gratis a toda Colombia pagando en línea o despacho con pago contra entrega.
+                Filtro Geyser Euro (Ref. 61005) con cartucho Aragon (Ref. 30050) incluido: hasta 3.000 litros a 0,5 L/min, reducción de cloro documentada (99 % a 150 L · 95 % a 1.000 L · 95 % a 3.000 L) y roscas M22 × 1 / M24 × 1.
               </p>
 
               <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">
                 <Link href="/products/quavite-chrome-pro" className="btn btn-light arrow-link w-full md:w-auto">
-                  Ver el filtro <ArrowRight />
+                  Comprar el filtro por $303.999 COP <ArrowRight />
                 </Link>
-                <Link href="/distribuidores" className="btn btn-ghost-light w-full md:w-auto">
-                  Cotizar por volumen / B2B
+                <Link href="/products/quavite-chrome-pro#compatibilidad-grifo" className="btn btn-ghost-light w-full md:w-auto">
+                  ¿Le sirve a mi grifo?
                 </Link>
               </div>
             </div>
