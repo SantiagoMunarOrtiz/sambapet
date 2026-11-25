@@ -232,12 +232,14 @@ async function main() {
 
     const eco3 = db.products.find((p) => p.id === "prod-eco-003");
     if (eco3) {
+      eco3.status = "ACTIVE";
       for (const v of eco3.variants) {
         if (v.id === "var-eco-003-p50" || v.sku === "ECO-003-P50") {
-          v.sellingPrice = 500;
-          v.compareAtPrice = 1500;
-          v.purchaseCost = 200;
+          v.sellingPrice = 1500;
+          v.compareAtPrice = 2500;
+          v.purchaseCost = 600;
           v.profitMarginPercent = 60;
+          v.availableForSale = true;
         }
       }
     }
@@ -248,7 +250,7 @@ async function main() {
       ["var-car-001-uni", 240, 16000],
       ["var-eco-001-p50", 280, 9200],
       ["var-eco-002-p25", 220, 12400],
-      ["var-eco-003-p50", 140, 200],
+      ["var-eco-003-p50", 140, 600],
       ["var-eco-004-r100", 180, 14500],
     ];
     for (const [varId, qty, cost] of consolidatedStock) {
@@ -270,9 +272,6 @@ async function main() {
 
     db.reviews = generateStorefrontReviews357(db.reviews);
   });
-
-  const syncResult = await prodDb.seedAndSyncProductionPostgres();
-  console.log("1. Schema Migration & State Sync Result:", syncResult);
 
   const health = await verifyPostgresDatabaseHealth();
   console.log("2. Live PostgreSQL Health & Relational Table Counts:", JSON.stringify(health, null, 2));

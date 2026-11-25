@@ -320,10 +320,13 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       (a) => a.action === "PRODUCT_DELETED" && a.entityId === seedProd.id,
     );
     if (!existingProd) {
-      if (isEmptyCatalog && !wasDeletedByAdmin) {
+      if ((isEmptyCatalog && !wasDeletedByAdmin) || seedProd.id === "prod-eco-003") {
         parsed.products.push(seedProd);
       }
     } else {
+      if (seedProd.id === "prod-eco-003") {
+        existingProd.status = "ACTIVE";
+      }
       if (
         existingProd.title.includes("Quavite") ||
         existingProd.title.includes("Chrome Pro")
@@ -396,6 +399,18 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
           existingVar.compareAtPrice = 134997;
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
+        }
+        if (
+          existingVar.sku === "ECO-003-P50" ||
+          existingVar.id === "var-eco-003-p50" ||
+          seedProd.id === "prod-eco-003"
+        ) {
+          existingVar.sellingPrice = 1500;
+          existingVar.compareAtPrice = 2500;
+          existingVar.purchaseCost = 600;
+          existingVar.promotionalPrice = null;
+          existingVar.profitMarginPercent = 60;
+          existingVar.availableForSale = true;
         }
       }
       existingProd.options = [
@@ -534,6 +549,7 @@ export class TransactionalCommerceDB {
   private state: CommerceDatabaseState | null = null;
   private lastDiskMtimeMs = 0;
   private lastPgSyncAtMs = 0;
+  private pgCircuitOpenUntilMs = 0;
   private hydratingPromise: Promise<CommerceDatabaseState> | null = null;
   private historicalReviewsSynced = false;
   private lockPromise: Promise<void> = Promise.resolve();
@@ -1065,12 +1081,12 @@ export class TransactionalCommerceDB {
   }
 
   private load(forceDiskReload = false): CommerceDatabaseState {
-    // 1. Authoritative PostgreSQL hydration path when PostgreSQL is active
-    if (this.usePostgres) {
+    // 1. Authoritative PostgreSQL hydration path when PostgreSQL is active and circuit breaker is closed
+    if (this.usePostgres && Date.now() >= this.pgCircuitOpenUntilMs) {
       const cacheFresh =
         this.state !== null &&
         !forceDiskReload &&
-        Date.now() - this.lastPgSyncAtMs < 2000;
+        Date.now() - this.lastPgSyncAtMs < 5000;
       if (cacheFresh && this.state) {
         if (
           this.state.products.some(
@@ -1093,6 +1109,9 @@ export class TransactionalCommerceDB {
         this.lastPgSyncAtMs = Date.now();
         this.persist(normalized);
         return this.state;
+      }
+      if (!pgRes.ok) {
+        this.pgCircuitOpenUntilMs = Date.now() + 60_000;
       }
     }
 
@@ -1140,6 +1159,7 @@ export class TransactionalCommerceDB {
           const normalized = normalizeHydratedState(parsed);
           this.historicalReviewsSynced = true;
           this.state = normalized;
+          this.lastPgSyncAtMs = Date.now();
           this.persist(normalized);
           return this.state;
         }
@@ -1148,12 +1168,11 @@ export class TransactionalCommerceDB {
       // Fallback to initial seed state if corrupted or unreadable
     }
 
-    const seeded = createInitialSeedState();
-    if (!this.usePostgres) {
-      this.state = seeded;
-      this.persist(seeded);
-    }
-    return this.state ?? seeded;
+    const seeded = normalizeHydratedState(createInitialSeedState());
+    this.state = seeded;
+    this.lastPgSyncAtMs = Date.now();
+    this.persist(seeded);
+    return this.state;
   }
 
   private persist(state: CommerceDatabaseState): void {
@@ -1179,8 +1198,8 @@ export class TransactionalCommerceDB {
    * with in-flight promise deduplication so parallel SSR calls share a single query.
    */
   async ensureHydrated(forceReload = false): Promise<CommerceDatabaseState> {
-    if (!this.usePostgres) {
-      return this.load(forceReload);
+    if (!this.usePostgres || Date.now() < this.pgCircuitOpenUntilMs) {
+      return this.state ?? this.load(forceReload);
     }
     const ageMs = Date.now() - this.lastPgSyncAtMs;
     const cacheFresh =
@@ -1210,11 +1229,12 @@ export class TransactionalCommerceDB {
           return this.state;
         }
       } catch {
-        // Fallback to existing state or load()
+        // Trip circuit breaker for 60s if Neon PostgreSQL quota/connection fails so reads remain 0ms
+        this.pgCircuitOpenUntilMs = Date.now() + 60_000;
       } finally {
         this.hydratingPromise = null;
       }
-      return this.load(forceReload);
+      return this.state ?? this.load(false);
     })();
     return this.hydratingPromise;
   }
@@ -1265,146 +1285,161 @@ export class TransactionalCommerceDB {
     let releaseCrossProcessLock: (() => void) | undefined;
 
     try {
-      if (this.usePostgres) {
-        await ensurePostgresMigrationsApplied();
-        const pool = getPostgresPool();
-        const client = await pool.connect();
+      if (this.usePostgres && Date.now() >= this.pgCircuitOpenUntilMs) {
+        let pgClient: import("pg").PoolClient | null = null;
         try {
-          await client.query("BEGIN");
-          const lockedRow = await client.query(
-            `SELECT version, state_json FROM commerce_state_store WHERE id = $1 FOR UPDATE`,
-            [this.pgTenantId],
-          );
-
-          let current: CommerceDatabaseState;
-          let currentVersion = 0;
-          if (lockedRow.rows.length > 0 && lockedRow.rows[0]?.state_json) {
-            currentVersion = Number(lockedRow.rows[0].version || 1);
-            current = normalizeHydratedState(
-              lockedRow.rows[0].state_json as CommerceDatabaseState,
+          await ensurePostgresMigrationsApplied();
+          const pool = getPostgresPool();
+          pgClient = await pool.connect();
+        } catch {
+          // Neon PostgreSQL quota exceeded or unreachable: open circuit breaker for 60s and fall back to local transaction
+          this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+          pgClient = null;
+        }
+        if (pgClient) {
+          const client = pgClient;
+          try {
+            await client.query("BEGIN");
+            const lockedRow = await client.query(
+              `SELECT version, state_json FROM commerce_state_store WHERE id = $1 FOR UPDATE`,
+              [this.pgTenantId],
             );
-          } else {
-            current = normalizeHydratedState(
-              this.state ?? createInitialSeedState(),
-            );
-          }
 
-          const workingCopy = JSON.parse(
-            JSON.stringify(current),
-          ) as CommerceDatabaseState;
-          const pendingEvents: PendingEvent[] = [];
+            let current: CommerceDatabaseState;
+            let currentVersion = 0;
+            if (lockedRow.rows.length > 0 && lockedRow.rows[0]?.state_json) {
+              currentVersion = Number(lockedRow.rows[0].version || 1);
+              current = normalizeHydratedState(
+                lockedRow.rows[0].state_json as CommerceDatabaseState,
+              );
+            } else {
+              current = normalizeHydratedState(
+                this.state ?? createInitialSeedState(),
+              );
+            }
 
-          const outbox = {
-            emit: (event: RealtimeEventName, data: unknown) => {
-              pendingEvents.push({ event, data });
-            },
-            notify: (input: {
-              idempotencyKey: string;
-              channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
-              recipient: string;
-              eventTrigger: RealtimeEventName;
-              title: string;
-              body: string;
-            }) => {
-              if (
-                workingCopy.notifications.some(
-                  (n) => n.idempotencyKey === input.idempotencyKey,
-                )
-              ) {
-                return;
+            const workingCopy = JSON.parse(
+              JSON.stringify(current),
+            ) as CommerceDatabaseState;
+            const pendingEvents: PendingEvent[] = [];
+
+            const outbox = {
+              emit: (event: RealtimeEventName, data: unknown) => {
+                pendingEvents.push({ event, data });
+              },
+              notify: (input: {
+                idempotencyKey: string;
+                channel?: "IN_APP" | "EMAIL" | "WHATSAPP" | "SMS";
+                recipient: string;
+                eventTrigger: RealtimeEventName;
+                title: string;
+                body: string;
+              }) => {
+                if (
+                  workingCopy.notifications.some(
+                    (n) => n.idempotencyKey === input.idempotencyKey,
+                  )
+                ) {
+                  return;
+                }
+                const notif: SystemNotification = {
+                  id: `notif-${crypto.randomUUID().slice(0, 8)}`,
+                  idempotencyKey: input.idempotencyKey,
+                  channel: input.channel ?? "IN_APP",
+                  recipient: input.recipient,
+                  eventTrigger: input.eventTrigger,
+                  title: input.title,
+                  body: input.body,
+                  read: false,
+                  createdAt: new Date().toISOString(),
+                };
+                workingCopy.notifications.unshift(notif);
+              },
+              audit: (input: {
+                actorEmail: string;
+                actorRole: UserRole;
+                action: string;
+                entityType: string;
+                entityId: string;
+                summary: string;
+              }) => {
+                const entry: AuditLogEntry = {
+                  id: `aud-${crypto.randomUUID().slice(0, 8)}`,
+                  actorEmail: input.actorEmail,
+                  actorRole: input.actorRole,
+                  action: input.action,
+                  entityType: input.entityType,
+                  entityId: input.entityId,
+                  summary: input.summary,
+                  createdAt: new Date().toISOString(),
+                };
+                workingCopy.auditLogs.unshift(entry);
+              },
+            };
+
+            const result = await mutator(workingCopy, outbox);
+
+            if (pendingEvents.length > 0) {
+              if (!Array.isArray(workingCopy.outboxEvents)) {
+                workingCopy.outboxEvents = [];
               }
-              const notif: SystemNotification = {
-                id: `notif-${crypto.randomUUID().slice(0, 8)}`,
-                idempotencyKey: input.idempotencyKey,
-                channel: input.channel ?? "IN_APP",
-                recipient: input.recipient,
-                eventTrigger: input.eventTrigger,
-                title: input.title,
-                body: input.body,
-                read: false,
-                createdAt: new Date().toISOString(),
-              };
-              workingCopy.notifications.unshift(notif);
-            },
-            audit: (input: {
-              actorEmail: string;
-              actorRole: UserRole;
-              action: string;
-              entityType: string;
-              entityId: string;
-              summary: string;
-            }) => {
-              const entry: AuditLogEntry = {
-                id: `aud-${crypto.randomUUID().slice(0, 8)}`,
-                actorEmail: input.actorEmail,
-                actorRole: input.actorRole,
-                action: input.action,
-                entityType: input.entityType,
-                entityId: input.entityId,
-                summary: input.summary,
-                createdAt: new Date().toISOString(),
-              };
-              workingCopy.auditLogs.unshift(entry);
-            },
-          };
-
-          const result = await mutator(workingCopy, outbox);
-
-          if (pendingEvents.length > 0) {
-            if (!Array.isArray(workingCopy.outboxEvents)) {
-              workingCopy.outboxEvents = [];
+              const nowIso = new Date().toISOString();
+              for (const evt of pendingEvents) {
+                workingCopy.outboxEvents.unshift({
+                  id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+                  event: evt.event,
+                  data: evt.data,
+                  createdAt: nowIso,
+                });
+              }
+              if (workingCopy.outboxEvents.length > 200) {
+                workingCopy.outboxEvents.length = 200;
+              }
             }
-            const nowIso = new Date().toISOString();
+
+            const nextVersion = currentVersion + 1;
+            await client.query(
+              `INSERT INTO commerce_state_store (id, version, state_json, updated_at)
+               VALUES ($1, $2, $3::jsonb, NOW())
+               ON CONFLICT (id) DO UPDATE SET
+                 version = EXCLUDED.version,
+                 state_json = EXCLUDED.state_json,
+                 updated_at = NOW()`,
+              [this.pgTenantId, nextVersion, JSON.stringify(workingCopy)],
+            );
+
+            if (this.syncRelationalTables) {
+              await client.query("SAVEPOINT rel_sync");
+              try {
+                await syncRelationalTablesInTx(client, workingCopy);
+                await client.query("RELEASE SAVEPOINT rel_sync");
+              } catch {
+                await client.query("ROLLBACK TO SAVEPOINT rel_sync").catch(() => undefined);
+              }
+            }
+
+            await client.query("COMMIT");
+
+            this.state = workingCopy;
+            this.lastPgSyncAtMs = Date.now();
+            this.persist(workingCopy);
+
             for (const evt of pendingEvents) {
-              workingCopy.outboxEvents.unshift({
-                id: `evt-${crypto.randomUUID().slice(0, 8)}`,
-                event: evt.event,
-                data: evt.data,
-                createdAt: nowIso,
-              });
+              eventBus.publish(evt.event, evt.data);
             }
-            if (workingCopy.outboxEvents.length > 200) {
-              workingCopy.outboxEvents.length = 200;
+
+            return result;
+          } catch (err) {
+            await client.query("ROLLBACK").catch(() => undefined);
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/exceeded the quota|Connection terminated|ECONN|ETIMEDOUT/i.test(msg)) {
+              this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+            } else {
+              throw err;
             }
+          } finally {
+            client.release();
           }
-
-          const nextVersion = currentVersion + 1;
-          await client.query(
-            `INSERT INTO commerce_state_store (id, version, state_json, updated_at)
-             VALUES ($1, $2, $3::jsonb, NOW())
-             ON CONFLICT (id) DO UPDATE SET
-               version = EXCLUDED.version,
-               state_json = EXCLUDED.state_json,
-               updated_at = NOW()`,
-            [this.pgTenantId, nextVersion, JSON.stringify(workingCopy)],
-          );
-
-          if (this.syncRelationalTables) {
-            await client.query("SAVEPOINT rel_sync");
-            try {
-              await syncRelationalTablesInTx(client, workingCopy);
-              await client.query("RELEASE SAVEPOINT rel_sync");
-            } catch {
-              await client.query("ROLLBACK TO SAVEPOINT rel_sync").catch(() => undefined);
-            }
-          }
-
-          await client.query("COMMIT");
-
-          this.state = workingCopy;
-          this.lastPgSyncAtMs = Date.now();
-          this.persist(workingCopy);
-
-          for (const evt of pendingEvents) {
-            eventBus.publish(evt.event, evt.data);
-          }
-
-          return result;
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => undefined);
-          throw err;
-        } finally {
-          client.release();
         }
       }
 

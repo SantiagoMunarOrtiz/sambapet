@@ -107,7 +107,7 @@ export function getPostgresPool(): pg.Pool {
     ssl: isLocal ? false : { rejectUnauthorized: true },
     max: Number(process.env.PG_POOL_MAX ?? 5),
     idleTimeoutMillis: 15_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 3_000,
     allowExitOnIdle: true,
   });
 
@@ -1048,6 +1048,10 @@ export async function syncRelationalTablesInTx(
   for (const lvl of state.inventoryLevels ?? []) {
     if (!warehouseIds.has(lvl.warehouseId)) continue;
     levelIds.add(lvl.id);
+    await client.query(
+      `DELETE FROM inventory_levels WHERE id = $1 AND (variant_id <> $2 OR warehouse_id <> $3)`,
+      [lvl.id, lvl.variantId, lvl.warehouseId],
+    );
     await client.query(
       `INSERT INTO inventory_levels (
          id, product_id, variant_id, sku, warehouse_id, location_code,
