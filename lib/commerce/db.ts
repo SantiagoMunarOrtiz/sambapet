@@ -18,6 +18,7 @@ import {
   RESTORED_PUBLISHED_REVIEWS,
   type CommerceDatabaseState,
 } from "./seed";
+import productionSnapshotJson from "./production-snapshot.json";
 import type { AuditLogEntry, RealtimeEventName, SystemNotification, UserRole } from "./types";
 import crypto from "node:crypto";
 
@@ -165,6 +166,19 @@ export function sortProductsWaterFilterFirst<
   });
 }
 
+function loadBundledProductionSnapshot(): CommerceDatabaseState | null {
+  try {
+    const cloned = JSON.parse(
+      JSON.stringify(productionSnapshotJson),
+    ) as CommerceDatabaseState;
+    if (cloned && Array.isArray(cloned.products) && cloned.products.length > 0) {
+      return cloned;
+    }
+  } catch {
+    // Ignore if unavailable
+  }
+  return null;
+}
 function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabaseState {
   parsed.payments = Array.isArray(parsed.payments) ? parsed.payments : [];
   parsed.webhookEvents = Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [];
@@ -320,13 +334,10 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       (a) => a.action === "PRODUCT_DELETED" && a.entityId === seedProd.id,
     );
     if (!existingProd) {
-      if ((isEmptyCatalog && !wasDeletedByAdmin) || seedProd.id === "prod-eco-003") {
+      if (isEmptyCatalog && !wasDeletedByAdmin) {
         parsed.products.push(seedProd);
       }
     } else {
-      if (seedProd.id === "prod-eco-003") {
-        existingProd.status = "ACTIVE";
-      }
       if (
         existingProd.title.includes("Quavite") ||
         existingProd.title.includes("Chrome Pro")
@@ -400,18 +411,6 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
           existingVar.title = seedVar.title;
           existingVar.selectedOptions = seedVar.selectedOptions;
         }
-        if (
-          existingVar.sku === "ECO-003-P50" ||
-          existingVar.id === "var-eco-003-p50" ||
-          seedProd.id === "prod-eco-003"
-        ) {
-          existingVar.sellingPrice = 1500;
-          existingVar.compareAtPrice = 2500;
-          existingVar.purchaseCost = 600;
-          existingVar.promotionalPrice = null;
-          existingVar.profitMarginPercent = 60;
-          existingVar.availableForSale = true;
-        }
       }
       existingProd.options = [
         {
@@ -425,6 +424,77 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       }
     }
   }
+  // Reconcile real merchant-created products, enrolled staff TOTP accounts, and the standalone $1.500 test product from productionSnapshotJson in non-test runtime
+  if (!process.env.NODE_TEST_CONTEXT) {
+    const prodSnap = loadBundledProductionSnapshot();
+    if (prodSnap && Array.isArray(prodSnap.products)) {
+      // Remove prod-eco-001 (Vasos) which was deleted by admin in production
+      parsed.products = parsed.products.filter((p) => p.id !== "prod-eco-001");
+      parsed.inventoryLevels = parsed.inventoryLevels.filter(
+        (l) => l.productId !== "prod-eco-001",
+      );
+
+      for (const realProd of prodSnap.products) {
+        const idx = parsed.products.findIndex(
+          (p) => p.id === realProd.id || p.handle === realProd.handle,
+        );
+        const wasDeleted = (parsed.auditLogs ?? []).some(
+          (a) => a.action === "PRODUCT_DELETED" && a.entityId === realProd.id,
+        );
+        if (idx === -1) {
+          if (!wasDeleted) {
+            parsed.products.push(realProd);
+          }
+        } else if (
+          realProd.id === "prod-eco-002" ||
+          realProd.id === "prod-eco-003" ||
+          realProd.id === "prod-eco-004" ||
+          realProd.id === "prod-01f6720d" ||
+          realProd.id === "prod-2714656f" ||
+          realProd.id === "prod-b59aa66f" ||
+          realProd.id === "prod-test-1500"
+        ) {
+          // Restore merchant's real titles, uploaded photos, and variants if overwritten by seed defaults
+          const current = parsed.products[idx]!;
+          if (
+            current.title.includes("CPLA") ||
+            current.title.includes("Fécula de Maíz") ||
+            current.title.includes("3 Divisiones") ||
+            (realProd.id === "prod-eco-004" && current.variants.length > 1) ||
+            (realProd.id === "prod-eco-003" &&
+              current.variants.some((v) => v.sellingPrice === 500 || v.sellingPrice === 1500))
+          ) {
+            parsed.products[idx] = realProd;
+          }
+        }
+      }
+      for (const realLvl of prodSnap.inventoryLevels ?? []) {
+        if (
+          realLvl.productId !== "prod-eco-001" &&
+          !parsed.inventoryLevels.some(
+            (l) =>
+              l.variantId === realLvl.variantId &&
+              l.warehouseId === realLvl.warehouseId,
+          )
+        ) {
+          parsed.inventoryLevels.push(realLvl);
+        }
+      }
+      // Preserve enrolled TOTP secrets for staff accounts from production snapshot if missing in fallback
+      for (const snapStaff of prodSnap.staffAccounts ?? []) {
+        const targetStaff = (parsed.staffAccounts ?? []).find(
+          (s) => s.id === snapStaff.id || s.email.toLowerCase() === snapStaff.email.toLowerCase(),
+        );
+        if (targetStaff && !targetStaff.totpSecret && snapStaff.totpSecret) {
+          targetStaff.totpSecret = snapStaff.totpSecret;
+          targetStaff.totpConfirmed = snapStaff.totpConfirmed;
+          targetStaff.recoveryCodeHashes = snapStaff.recoveryCodeHashes;
+          targetStaff.lastUsedTotpStep = snapStaff.lastUsedTotpStep;
+        }
+      }
+    }
+  }
+
   // Always keep Purificador de Grifo VIDECOL (#1) and Cartucho Aragon (#2) at the top of the catalog
   parsed.products = sortProductsWaterFilterFirst(parsed.products);
   for (const rev of parsed.reviews ?? []) {
@@ -1168,7 +1238,13 @@ export class TransactionalCommerceDB {
       // Fallback to initial seed state if corrupted or unreadable
     }
 
-    const seeded = normalizeHydratedState(createInitialSeedState());
+    const bundledSnap =
+      !process.env.NODE_TEST_CONTEXT && this.pgTenantId === "singleton"
+        ? loadBundledProductionSnapshot()
+        : null;
+    const seeded = normalizeHydratedState(
+      bundledSnap ?? createInitialSeedState(),
+    );
     this.state = seeded;
     this.lastPgSyncAtMs = Date.now();
     this.persist(seeded);
