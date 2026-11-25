@@ -3,6 +3,9 @@ import Link from "next/link";
 import { ReviewsSection } from "@/components/sections/ReviewsSection";
 import { site } from "@/lib/utils/site";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export const metadata: Metadata = {
   title: "Reseñas de Clientes",
   description: `Conoce las reseñas reales de clientes en Colombia sobre los Filtros de agua y Productos ecológicos 100% compostables de ${site.name}.`,

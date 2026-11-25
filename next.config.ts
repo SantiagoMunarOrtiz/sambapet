@@ -1,4 +1,12 @@
+import crypto from "node:crypto";
 import type { NextConfig } from "next";
+
+const MOTION_BOOTSTRAP_SCRIPT =
+  "try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.classList.add('motion-ok')}catch(e){}";
+const MOTION_SCRIPT_SHA256 = crypto
+  .createHash("sha256")
+  .update(MOTION_BOOTSTRAP_SCRIPT, "utf8")
+  .digest("base64");
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -78,8 +86,18 @@ const nextConfig: NextConfig = {
       },
       {
         key: "Content-Security-Policy",
-        value: `${isProd ? "frame-ancestors 'none'; " : ""}default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' ${isProd ? "" : "'unsafe-eval' "}https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src 'self' https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
+        value: `${isProd ? "frame-ancestors 'none'; " : ""}default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' 'sha256-${MOTION_SCRIPT_SHA256}' ${isProd ? "" : "'unsafe-eval' "}https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src 'self' https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;${isProd ? " upgrade-insecure-requests;" : ""}`,
       },
+      {
+        key: "Content-Security-Policy-Report-Only",
+        value: `frame-ancestors 'none'; default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'sha256-${MOTION_SCRIPT_SHA256}' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: blob: https://cdn.shopify.com; font-src 'self' data: https://fonts.gstatic.com; media-src 'self'; connect-src 'self' https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; upgrade-insecure-requests;`,
+      },
+    ];
+
+    const privateNoStoreHeaders = [
+      ...securityHeaders,
+      { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
     ];
 
     return [
@@ -88,28 +106,48 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       {
+        source: "/admin",
+        headers: privateNoStoreHeaders,
+      },
+      {
         source: "/admin/:path*",
-        headers: [
-          ...securityHeaders,
-          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-        ],
+        headers: privateNoStoreHeaders,
       },
       {
         source: "/api/:path*",
-        headers: [
-          ...securityHeaders,
-          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-        ],
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/checkout",
+        headers: privateNoStoreHeaders,
       },
       {
         source: "/checkout/:path*",
-        headers: [
-          ...securityHeaders,
-          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-        ],
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/rastrear",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/rastrear/:path*",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/cart",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/cart/:path*",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/account",
+        headers: privateNoStoreHeaders,
+      },
+      {
+        source: "/account/:path*",
+        headers: privateNoStoreHeaders,
       },
       {
         // Image-sequence frames and the brand film are content-addressed by filename.

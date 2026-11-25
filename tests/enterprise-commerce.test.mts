@@ -46,6 +46,8 @@ import {
   verifyTotpCodeWithReplayProtection,
 } from "../lib/commerce/auth";
 import { generateLocalQrSvgDataUri } from "../lib/commerce/qr-svg";
+import { generateStorefrontReviews357 } from "../lib/reviews/simulation-357";
+import nextConfig from "@/next.config";
 import {
   runAutomationWorkflows,
   runFullEndToEndAutomationPipeline,
@@ -6457,6 +6459,146 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "190.24.10.55",
         "FINDING-06: Trusted platform IP header must take precedence over spoofable X-Forwarded-For",
       );
+    },
+  );
+
+  await t.test(
+    "34. Defensive Audit Verification (AUD-01 & AUD-02): Public Review Order Reference Privacy (SSR + Live Merge) & Browser Security Headers (CSP Report-Only SHA-256 Hash + Private No-Store Cache on Personal Routes)",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. AUD-01: Create a paid order and submit a verified review
+      const audOrder = await createCheckoutOrder({
+        customer: {
+          firstName: "Compradora",
+          lastName: "Privacidad",
+          email: "privacidad.aud01@videcol.co",
+          phone: "+57 315 100 2000",
+          documentType: "CC",
+          documentNumber: "1020900800",
+          addressLine1: "Calle 94 # 15-30",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Wompi Online",
+        autoConfirmPayment: true,
+        idempotencyKey: "AUD01-PAID-ORDER-001",
+      });
+
+      const createdReview = await submitAuthenticCustomerReview({
+        productIdOrHandle: "quavite-chrome-pro",
+        rating: 5,
+        title: "Agua cristalina y sin cloro desde el primer día",
+        comment: "Instalación rapidísima en la llave de la cocina y excelente caudal.",
+        customerDisplayName: "Compradora Privacidad",
+        customerEmail: "privacidad.aud01@videcol.co",
+        city: "Bogotá D.C.",
+        orderNumber: audOrder.orderNumber,
+      });
+
+      // Internal database record MUST retain orderNumber and orderId for internal admin traceability
+      const internalDbReview = commerceDb.read((db) =>
+        (db.reviews ?? []).find((r) => r.id === createdReview.id),
+      )!;
+      assert.equal(internalDbReview.verifiedPurchase, true);
+      assert.equal(
+        internalDbReview.orderNumber,
+        audOrder.orderNumber,
+        "AUD-01: Internal database review record must preserve orderNumber for admin traceability",
+      );
+      assert.equal(internalDbReview.orderId, audOrder.id);
+
+      // Public storefront reviews (SSR initial state and merged live reviews) MUST redact orderNumber, orderId, orderItemId, and customerEmail
+      // while preserving verifiedPurchase === true
+      const publicStorefrontReviews = commerceDb.read((db) =>
+        generateStorefrontReviews357(db.reviews),
+      );
+      assert.ok(publicStorefrontReviews.length >= 358);
+      for (const pubRev of publicStorefrontReviews) {
+        assert.equal(
+          pubRev.orderNumber,
+          null,
+          `AUD-01: Public storefront review ${pubRev.id} must never expose orderNumber`,
+        );
+        assert.equal(
+          pubRev.orderId,
+          null,
+          `AUD-01: Public storefront review ${pubRev.id} must never expose orderId`,
+        );
+        assert.equal(
+          pubRev.customerEmail,
+          "",
+          `AUD-01: Public storefront review ${pubRev.id} must never expose customerEmail`,
+        );
+      }
+      const publicMergedLiveReview = publicStorefrontReviews.find(
+        (r) => r.id === createdReview.id,
+      )!;
+      assert.equal(
+        publicMergedLiveReview.verifiedPurchase,
+        true,
+        "AUD-01: Verified purchase badge flag must be preserved on public storefront review",
+      );
+
+      // 2. AUD-02: Verify Next.js security headers include Content-Security-Policy-Report-Only with SHA-256 hash
+      //    (and no unsafe-inline in Report-Only script-src), plus private no-store cache headers on /rastrear, /cart, /account, /checkout, /admin
+      assert.ok(typeof nextConfig.headers === "function");
+      const headerRules = await nextConfig.headers!();
+      const globalRule = headerRules.find((r) => r.source === "/:path*")!;
+      assert.ok(globalRule, "Global /:path* header rule must exist");
+
+      const cspEnforced = globalRule.headers.find(
+        (h) => h.key === "Content-Security-Policy",
+      );
+      const cspReportOnly = globalRule.headers.find(
+        (h) => h.key === "Content-Security-Policy-Report-Only",
+      );
+      const hstsHeader = globalRule.headers.find(
+        (h) => h.key === "Strict-Transport-Security",
+      );
+      assert.ok(cspEnforced, "AUD-02: Content-Security-Policy must be present");
+      assert.ok(cspReportOnly, "AUD-02: Content-Security-Policy-Report-Only must be present");
+      assert.ok(hstsHeader?.value.includes("max-age=63072000"));
+      assert.ok(
+        cspReportOnly!.value.includes("'sha256-"),
+        "AUD-02: Content-Security-Policy-Report-Only must include the SHA-256 hash of the inline bootstrap script",
+      );
+      assert.equal(
+        cspReportOnly!.value.includes("script-src 'self' 'unsafe-inline'"),
+        false,
+        "AUD-02: Content-Security-Policy-Report-Only script-src must not permit 'unsafe-inline'",
+      );
+
+      for (const personalRoute of [
+        "/admin",
+        "/admin/:path*",
+        "/api/:path*",
+        "/checkout",
+        "/checkout/:path*",
+        "/rastrear",
+        "/rastrear/:path*",
+        "/cart",
+        "/cart/:path*",
+        "/account",
+        "/account/:path*",
+      ]) {
+        const rule = headerRules.find((r) => r.source === personalRoute);
+        assert.ok(
+          rule,
+          `AUD-02: Personal/authenticated route '${personalRoute}' must have an explicit header rule`,
+        );
+        const cacheHeader = rule!.headers.find((h) => h.key === "Cache-Control");
+        assert.ok(
+          cacheHeader?.value.includes("private") &&
+            cacheHeader?.value.includes("no-store"),
+          `AUD-02: Route '${personalRoute}' must enforce Cache-Control: private, no-store`,
+        );
+      }
     },
   );
 

@@ -690,11 +690,14 @@ export function generateStorefrontReviews357(
         title: ov.title,
         comment: ov.comment,
         customerDisplayName: ov.customerDisplayName,
+        customerEmail: "",
         city: ov.city,
         photoUrl: ov.photoUrl,
         photoCaption: ov.photoCaption,
         helpfulCount: ov.helpfulCount,
-        orderNumber: `ORD-2026-${String(100101 + idx)}`,
+        orderId: null,
+        orderItemId: null,
+        orderNumber: null,
         verifiedPurchase: true,
         isTestData: false,
         status: "PUBLISHED",
@@ -706,7 +709,10 @@ export function generateStorefrontReviews357(
       id: `videcol-rev-${String(idx + 1).padStart(3, "0")}`,
       title: cleanTitle,
       customerDisplayName: cleanName,
-      orderNumber: `ORD-2026-${String(100101 + idx)}`,
+      customerEmail: "",
+      orderId: null,
+      orderItemId: null,
+      orderNumber: null,
       verifiedPurchase: true,
       isTestData: false,
       status: "PUBLISHED",
@@ -722,6 +728,7 @@ export function generateStorefrontReviews357(
   });
 
   // Prepend any newly submitted live reviews from db.reviews (excluding the 12 default seed IDs rev-01..rev-eco-05 to keep exact 357 baseline)
+  // AUD-01: Redact private order references and customer emails on all public storefront review objects while preserving verifiedPurchase
   const seedIds = new Set([
     "rev-01",
     "rev-02",
@@ -736,14 +743,22 @@ export function generateStorefrontReviews357(
     "rev-eco-04",
     "rev-eco-05",
   ]);
-  const liveUserReviews = (existingDbReviews ?? []).filter(
-    (r) =>
-      !seedIds.has(r.id) &&
-      !r.id.startsWith("test-sim-rev-") &&
-      !r.id.startsWith("videcol-rev-") &&
-      !r.isTestData &&
-      r.status === "PUBLISHED",
-  );
+  const liveUserReviews = (existingDbReviews ?? [])
+    .filter(
+      (r) =>
+        !seedIds.has(r.id) &&
+        !r.id.startsWith("test-sim-rev-") &&
+        !r.id.startsWith("videcol-rev-") &&
+        !r.isTestData &&
+        r.status === "PUBLISHED",
+    )
+    .map((r) => ({
+      ...r,
+      customerEmail: "",
+      orderId: null,
+      orderItemId: null,
+      orderNumber: null,
+    }));
 
   return [...liveUserReviews, ...cleaned357];
 }

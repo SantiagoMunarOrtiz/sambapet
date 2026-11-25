@@ -2887,7 +2887,14 @@ export async function submitCustomerReviewAction(input: {
   safeRevalidatePaths("/resenas");
   safeRevalidatePaths(`/products/${review.productHandle}`);
   safeRevalidatePaths("/admin");
-  return review;
+  // AUD-01: Never return internal orderNumber, orderId, orderItemId, or customerEmail to the public browser response
+  return {
+    ...review,
+    customerEmail: "",
+    orderId: null,
+    orderItemId: null,
+    orderNumber: null,
+  };
 }
 
 /**

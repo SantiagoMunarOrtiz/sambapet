@@ -1231,11 +1231,7 @@ export function ReviewsSection({
                         </div>
 
                         <div className="mt-3 flex items-center justify-between text-[11px] text-mute">
-                          <span>
-                            {rev.verifiedPurchase && rev.orderNumber
-                              ? `Pedido verificado #${rev.orderNumber}`
-                              : "Comprador verificado"}
-                          </span>
+                          <span>Comprador verificado</span>
                           <button
                             type="button"
                             onClick={() => handleVoteHelpful(rev.id)}
