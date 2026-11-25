@@ -79,7 +79,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: motionScript }} />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationLd) }}
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(organizationLd).replace(/</g, "\\u003c"),
+          }}
         />
       </head>
       <body className="min-h-dvh w-full max-w-full overflow-x-hidden [&:has([data-admin-view])_#site-footer]:hidden">

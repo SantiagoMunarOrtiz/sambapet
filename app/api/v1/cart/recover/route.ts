@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import { restoreAbandonedCartByToken } from "@/lib/commerce/abandoned-carts";
+import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 
 const DEV_CART_COOKIE = "quavite_dev_cart";
 
@@ -10,6 +11,18 @@ const DEV_CART_COOKIE = "quavite_dev_cart";
  * or redirects to `/checkout`.
  */
 export async function GET(req: NextRequest) {
+  const clientIp = extractTrustedClientIp(req.headers);
+  const rateCheck = checkEndpointRateLimit(`cart-recover:${clientIp}`, 30, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Demasiados intentos de recuperación de carrito. Intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+      },
+      { status: 429 },
+    );
+  }
+
   const token = req.nextUrl.searchParams.get("token")?.trim() ?? "";
   const result = await restoreAbandonedCartByToken(token);
 

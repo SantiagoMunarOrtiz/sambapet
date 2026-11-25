@@ -78,7 +78,7 @@ const nextConfig: NextConfig = {
       },
       {
         key: "Content-Security-Policy",
-        value: `${isProd ? "frame-ancestors 'none'; " : ""}base-uri 'self'; object-src 'none'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
+        value: `${isProd ? "frame-ancestors 'none'; " : ""}default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' ${isProd ? "" : "'unsafe-eval' "}https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src 'self' https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
       },
     ];
 

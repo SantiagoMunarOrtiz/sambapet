@@ -79,7 +79,30 @@ export function getCustomerTokenSecret(): string {
     return configured;
   }
 
+  const envAnchor = (
+    process.env.DATABASE_URL ??
+    process.env.WOMPI_PRIVATE_KEY ??
+    ""
+  ).trim();
+  if (envAnchor) {
+    return crypto
+      .createHash("sha256")
+      .update(`videcol-prod-customer-token-v2:${envAnchor}`)
+      .digest("hex");
+  }
+
   return NON_PROD_FALLBACK_TRACKING_SECRET;
+}
+
+export function extractTrustedClientIp(headersLike: {
+  get(name: string): string | null;
+}): string {
+  return (
+    headersLike.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
+    headersLike.get("x-real-ip")?.trim() ||
+    headersLike.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "127.0.0.1"
+  );
 }
 
 const DEFAULT_DEV_EMAIL = "admin@quavite.co";
@@ -1419,7 +1442,36 @@ export function verifyTrackingToken(
 ): boolean {
   const expected = signTrackingToken(orderNumber, customerEmail);
   if (expected.length !== providedToken.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(providedToken));
+  return crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(providedToken, "utf8"));
+}
+
+export function constantTimeTokenEqual(a?: string | null, b?: string | null): boolean {
+  const cleanA = (a ?? "").trim();
+  const cleanB = (b ?? "").trim();
+  if (!cleanA || !cleanB || cleanA.length !== cleanB.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(cleanA, "utf8"), Buffer.from(cleanB, "utf8"));
+}
+
+/**
+ * FINDING-03 Remediation: Constant-time verification of a customer tracking token
+ * against both the persisted `order.trackingToken` and the recomputed HMAC-SHA256 digest,
+ * eliminating non-constant-time `===` short-circuit timing leaks.
+ */
+export function verifyOrderTrackingTokenMatch(input: {
+  orderNumber: string;
+  customerEmail: string;
+  storedTrackingToken?: string | null;
+  providedToken?: string | null;
+}): boolean {
+  const cleanProvided = (input.providedToken ?? "").trim();
+  if (!cleanProvided) return false;
+  const matchesStored = constantTimeTokenEqual(cleanProvided, input.storedTrackingToken);
+  const matchesComputed = verifyTrackingToken(
+    input.orderNumber,
+    input.customerEmail,
+    cleanProvided,
+  );
+  return matchesStored || matchesComputed;
 }
 
 export function signSessionToken(session: AdminSession): string {

@@ -2,11 +2,13 @@ import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   assertWarehouseScope,
+  checkEndpointRateLimit,
+  extractTrustedClientIp,
   hasPermission,
   resolveEffectiveRolePermissions,
   validateActiveStaffSession,
+  verifyOrderTrackingTokenMatch,
   verifySessionToken,
-  verifyTrackingToken,
 } from "@/lib/commerce/auth";
 import { commerceDb } from "@/lib/commerce/db";
 
@@ -33,6 +35,18 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
+  const clientIp = extractTrustedClientIp(req.headers);
+  const rateCheck = checkEndpointRateLimit(`shipment-label:${clientIp}`, 60, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Demasiadas solicitudes de rótulo logístico. Intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+      },
+      { status: 429 },
+    );
+  }
+
   const { id } = await context.params;
   const { shipment, order, staffAccounts, revokedList, customRoles } = commerceDb.read((db) => {
     const shp = db.shipments.find((s) => s.id === id);
@@ -96,10 +110,12 @@ export async function GET(
   const tokenAuthorized =
     Boolean(queryToken) &&
     Boolean(order) &&
-    (queryToken === order?.trackingToken ||
-      (order
-        ? verifyTrackingToken(order.orderNumber, order.customerEmail, queryToken)
-        : false));
+    verifyOrderTrackingTokenMatch({
+      orderNumber: order!.orderNumber,
+      customerEmail: order!.customerEmail,
+      storedTrackingToken: order!.trackingToken,
+      providedToken: queryToken,
+    });
 
   if (!adminAuthorized && !tokenAuthorized) {
     const status = session && !warehouseScopeAllowed ? 403 : 401;

@@ -23,6 +23,7 @@ import {
   signGuestReviewInvitationToken,
   signTrackingToken,
   verifyGuestReviewInvitationToken,
+  verifyOrderTrackingTokenMatch,
   verifyTotpCode,
   verifyTotpCodeWithReplayProtection,
   verifyTrackingToken,
@@ -1254,11 +1255,27 @@ export function validateSafeImageUrlOrDataUri(rawUrl?: string | null): string | 
     throw new Error("URL de imagen bloqueada por política de seguridad.");
   }
   if (trimmed.startsWith("data:")) {
-    if (!/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,[a-zA-Z0-9+/=\s]+$/i.test(trimmed)) {
+    const match = trimmed.match(
+      /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,([a-zA-Z0-9+/=\s]+)$/i,
+    );
+    if (!match) {
       throw new Error("Formato de imagen no permitido. Usa PNG, JPEG, WEBP, GIF o SVG.");
     }
     if (trimmed.length > 3_500_000) {
       throw new Error("El archivo de imagen excede el tamaño máximo permitido (2.5 MB).");
+    }
+    // FINDING-05: Inspect decoded SVG data URIs and block any embedded scripts, event handlers, or foreignObject
+    if (match[1]?.toLowerCase() === "svg+xml" && match[2]) {
+      const decodedSvg = Buffer.from(match[2], "base64").toString("utf8");
+      if (
+        /<\s*(script|foreignObject|iframe|object|embed)\b/i.test(decodedSvg) ||
+        /\son\w+\s*=/i.test(decodedSvg) ||
+        /(?:javascript|vbscript|data:text\/html)\s*:/i.test(decodedSvg)
+      ) {
+        throw new Error(
+          "Imagen SVG bloqueada por política de seguridad (FINDING-05): no se permiten scripts ni manejadores de eventos dentro de archivos SVG.",
+        );
+      }
     }
     return trimmed;
   }
@@ -4429,12 +4446,18 @@ export function lookupPublicOrderTracking(input: {
     // (passed either in `token` or in `verification`), or querying by a non-sequential
     // carrier tracking number (`shipmentByGuide.trackingNumber === q`) combined with the customer's full 10-digit phone or email.
     const tokenValid =
-      (providedToken.length > 0 &&
-        (providedToken === order.trackingToken ||
-          verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken))) ||
-      (verif.length > 0 &&
-        (verif === order.trackingToken ||
-          verifyTrackingToken(order.orderNumber, order.customerEmail, verif)));
+      verifyOrderTrackingTokenMatch({
+        orderNumber: order.orderNumber,
+        customerEmail: order.customerEmail,
+        storedTrackingToken: order.trackingToken,
+        providedToken,
+      }) ||
+      verifyOrderTrackingTokenMatch({
+        orderNumber: order.orderNumber,
+        customerEmail: order.customerEmail,
+        storedTrackingToken: order.trackingToken,
+        providedToken: verif,
+      });
 
     const isHighEntropyCarrierGuideLookup =
       Boolean(shipmentByGuide?.trackingNumber) &&
@@ -7310,25 +7333,28 @@ export async function importAuthenticCustomerReviews(input: {
         : undefined;
 
       const nowIso = item.createdAt || new Date().toISOString();
+      const safePhotoUrl = validateSafeImageUrlOrDataUri(item.photoUrl);
       const rev: CustomerReview = {
         id: `rev-${crypto.randomUUID().slice(0, 8)}`,
         productId: product.id,
         productHandle: product.handle,
         productTitle: product.title,
-        variantTitle: item.variantTitle?.trim() || product.variants[0]?.title || "Presentación Estándar",
+        variantTitle: escapeHtmlText(
+          item.variantTitle?.trim() || product.variants[0]?.title || "Presentación Estándar",
+        ),
         businessLine: product.businessLine ?? "WATER_FILTERS",
         category: product.category,
         rating: Math.min(5, Math.max(1, Math.round(item.rating))),
-        title: item.title.trim(),
-        comment: item.comment.trim(),
-        customerDisplayName: item.customerDisplayName.trim(),
+        title: escapeHtmlText(item.title.trim()),
+        comment: escapeHtmlText(item.comment.trim()),
+        customerDisplayName: escapeHtmlText(item.customerDisplayName.trim()),
         customerEmail: item.customerEmail?.trim().toLowerCase() || "cliente@videcol.co",
-        city: item.city?.trim() || "Colombia",
+        city: escapeHtmlText(item.city?.trim() || "Colombia"),
         orderId: qualifyingOrder?.id ?? null,
         orderNumber: qualifyingOrder?.orderNumber ?? (cleanOrdNum || null),
         verifiedPurchase: Boolean(qualifyingOrder),
         status: "PUBLISHED",
-        photoUrl: item.photoUrl?.trim() || null,
+        photoUrl: safePhotoUrl,
         photoCaption: null,
         helpfulCount: 0,
         createdAt: nowIso,
@@ -9131,10 +9157,12 @@ export function evaluateShippingLabelEligibility(input: {
   const tokenAuthorized =
     Boolean(cleanToken) &&
     Boolean(order) &&
-    (cleanToken === order?.trackingToken ||
-      (order
-        ? verifyTrackingToken(order.orderNumber, order.customerEmail, cleanToken)
-        : false));
+    verifyOrderTrackingTokenMatch({
+      orderNumber: order!.orderNumber,
+      customerEmail: order!.customerEmail,
+      storedTrackingToken: order!.trackingToken,
+      providedToken: cleanToken,
+    });
 
   if (!adminAuthorized && !tokenAuthorized) {
     const httpStatus = session && !warehouseScopeAllowed ? 403 : 401;

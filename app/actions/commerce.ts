@@ -1,5 +1,6 @@
 "use server";
 
+import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import {
@@ -18,6 +19,7 @@ import {
   checkEndpointRateLimit,
   checkLoginRateLimit,
   computeUserAgentHash,
+  extractTrustedClientIp,
   hasPermission,
   isAdminHostAllowed,
   isExecutiveAdminRole,
@@ -156,11 +158,7 @@ function safeRevalidatePaths(...paths: string[]) {
 async function getClientIpAndHost() {
   const h = await headers();
   // Prefer platform-verified IP headers (Vercel / reverse proxy) before falling back to x-forwarded-for
-  const ip =
-    h.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ??
-    h.get("x-real-ip")?.trim() ??
-    h.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "127.0.0.1";
+  const ip = extractTrustedClientIp(h);
   const forwardedHost = h.get("x-forwarded-host")?.split(",")[0]?.trim();
   const rawHost = h.get("host")?.trim();
   const host = forwardedHost || rawHost || "localhost:3000";
@@ -1193,7 +1191,7 @@ async function getOrCreateCartSessionCookieId(isHttps: boolean): Promise<string>
   if (existing && existing.startsWith("sess-")) {
     return existing;
   }
-  const created = `sess-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+  const created = `sess-${crypto.randomUUID()}`;
   try {
     store.set(CART_SESSION_COOKIE, created, {
       httpOnly: true,
@@ -1532,8 +1530,16 @@ export async function adminAdjustInventoryAction(input: {
   reason: string;
   relatedDocumentRef?: string | null;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
-  assertWarehouseScope(session, input.warehouseId);
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "inventory",
+    ["edit", "create"],
+    "inventory:write",
+    input.warehouseId,
+  );
 
   const res = await adjustInventoryStock({
     ...input,
@@ -1593,8 +1599,16 @@ export async function adminCreateProductAction(input: {
   mercadoLibreEnabled?: boolean;
 }) {
   try {
-    const session = assertPermission(await getAdminSessionAction(), "products:write");
-    assertWarehouseScope(session, input.initialWarehouseId);
+    const rawSession = await getAdminSessionAction();
+    const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+    const { session } = assertEffectiveModuleAction(
+      rawSession,
+      customRoles,
+      "products",
+      ["create", "edit"],
+      "products:write",
+      input.initialWarehouseId,
+    );
 
     const product = await createCatalogProduct({
       ...input,
@@ -1629,8 +1643,16 @@ export async function adminCreateTransferAction(input: {
   quantity: number;
   notes?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
-  assertWarehouseScope(session, input.sourceWarehouseId);
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "warehouses",
+    ["create", "edit"],
+    "warehouses:write",
+    input.sourceWarehouseId,
+  );
 
   const transfer = await createAndDispatchTransfer({
     ...input,
@@ -1649,14 +1671,22 @@ export async function adminReceiveTransferAction(input: {
   quantityGood: number;
   quantityDamaged?: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
-  const targetTransfer = commerceDb.read((db) =>
-    db.stockTransfers.find((t) => t.id === input.transferId),
-  );
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetTransfer } = commerceDb.read((db) => ({
+    customRoles: db.customRoles ?? [],
+    targetTransfer: db.stockTransfers.find((t) => t.id === input.transferId),
+  }));
   if (!targetTransfer) {
     throw new Error("Transferencia no encontrada.");
   }
-  assertWarehouseScope(session, targetTransfer.destinationWarehouseId);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "warehouses",
+    ["edit", "create"],
+    "warehouses:write",
+    targetTransfer.destinationWarehouseId,
+  );
 
   const transfer = await receiveStockTransfer({
     ...input,
@@ -1681,8 +1711,16 @@ export async function adminCreatePurchaseOrderAction(input: {
   expectedDeliveryDate: string;
   notes?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
-  assertWarehouseScope(session, input.warehouseId);
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "purchasing",
+    ["create", "edit"],
+    "purchasing:write",
+    input.warehouseId,
+  );
 
   const po = await createPurchaseOrder({
     ...input,
@@ -1701,14 +1739,22 @@ export async function adminReceivePurchaseOrderAction(input: {
   quantityGood: number;
   quantityDamaged?: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
-  const targetPo = commerceDb.read((db) =>
-    db.purchaseOrders.find((p) => p.id === input.purchaseOrderId),
-  );
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetPo } = commerceDb.read((db) => ({
+    customRoles: db.customRoles ?? [],
+    targetPo: db.purchaseOrders.find((p) => p.id === input.purchaseOrderId),
+  }));
   if (!targetPo) {
     throw new Error("Orden de compra no encontrada.");
   }
-  assertWarehouseScope(session, targetPo.warehouseId);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "purchasing",
+    ["edit", "create"],
+    "purchasing:write",
+    targetPo.warehouseId,
+  );
 
   const res = await receivePurchaseOrderStock({
     ...input,
@@ -1748,7 +1794,18 @@ export async function adminUpdateOrderStatusAction(input: {
     return res.order;
   }
 
-  assertPermission(session, "orders:write");
+  const { customRoles, targetWhId } = commerceDb.read((db) => ({
+    customRoles: db.customRoles ?? [],
+    targetWhId: db.orders.find((o) => o.id === input.orderId)?.allocations[0]?.warehouseId ?? null,
+  }));
+  assertEffectiveModuleAction(
+    session,
+    customRoles,
+    "orders",
+    ["edit", "void"],
+    "orders:write",
+    targetWhId,
+  );
   const ord = await cancelOrderAndReleaseStock({
     orderId: input.orderId,
     reason: input.reason ?? "Cancelado desde Panel Administrativo",
@@ -1774,17 +1831,26 @@ export async function adminCreateShipmentAction(input: {
   shippingCostCop?: number;
   internalNotes?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "shipping:write");
-  const targetWarehouseId = commerceDb.read((db) => {
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWarehouseId } = commerceDb.read((db) => {
     const ord = db.orders.find((o) => o.id === input.orderId);
-    return (
-      input.warehouseId ??
-      ord?.allocations[0]?.warehouseId ??
-      db.warehouses[0]?.id ??
-      "wh-bog-01"
-    );
+    return {
+      customRoles: db.customRoles ?? [],
+      targetWarehouseId:
+        input.warehouseId ??
+        ord?.allocations[0]?.warehouseId ??
+        db.warehouses[0]?.id ??
+        "wh-bog-01",
+    };
   });
-  assertWarehouseScope(session, targetWarehouseId);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "shipping",
+    ["create", "edit"],
+    "shipping:write",
+    targetWarehouseId,
+  );
 
   const shipment = await createShipmentForOrder({
     ...input,
@@ -1955,7 +2021,15 @@ export async function adminCreateDiscountAction(input: {
   minPurchaseAmountCop: number;
   minQuantity?: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "discounts:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "discounts",
+    ["create", "edit"],
+    "discounts:write",
+  );
 
   const created = await commerceDb.withTransaction((db, outbox) => {
     const cleanCode = input.code.trim().toUpperCase();
@@ -2040,7 +2114,15 @@ export async function adminUpdateProductAction(input: {
   mercadoLibreEnabled?: boolean;
 }) {
   try {
-    const session = assertPermission(await getAdminSessionAction(), "products:write");
+    const rawSession = await getAdminSessionAction();
+    const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+    const { session } = assertEffectiveModuleAction(
+      rawSession,
+      customRoles,
+      "products",
+      ["edit", "create"],
+      "products:write",
+    );
     const updated = await updateCatalogProductAndVariant({
       ...input,
       actorEmail: session.email,
@@ -2070,8 +2152,16 @@ export async function adminUpdateLowStockThresholdAction(input: {
   reorderPoint: number;
   reorderQuantity?: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "inventory:write");
-  assertWarehouseScope(session, input.warehouseId);
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "inventory",
+    ["edit"],
+    "inventory:write",
+    input.warehouseId,
+  );
   const updated = await updateInventoryLowStockThreshold({
     ...input,
     actorEmail: session.email,
@@ -2091,7 +2181,15 @@ export async function adminGetOrderTraceabilityAction(orderIdOrNumber: string) {
 
 export async function adminDeleteProductAction(productId: string) {
   try {
-    const session = assertPermission(await getAdminSessionAction(), "products:write");
+    const rawSession = await getAdminSessionAction();
+    const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+    const { session } = assertEffectiveModuleAction(
+      rawSession,
+      customRoles,
+      "products",
+      ["edit", "void"],
+      "products:write",
+    );
     const res = await deleteCatalogProduct({
       productId,
       actorEmail: session.email,
@@ -2123,7 +2221,15 @@ export async function adminCreateWarehouseAction(input: {
   department: string;
   priority: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "warehouses",
+    ["create", "edit"],
+    "warehouses:write",
+  );
   const wh = await createWarehouseRecord({
     ...input,
     actorEmail: session.email,
@@ -2134,7 +2240,16 @@ export async function adminCreateWarehouseAction(input: {
 }
 
 export async function adminDeleteWarehouseAction(warehouseId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "warehouses:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "warehouses",
+    ["void", "edit"],
+    "warehouses:write",
+    warehouseId,
+  );
   const res = await deleteWarehouseRecord({
     warehouseId,
     actorEmail: session.email,
@@ -2154,7 +2269,15 @@ export async function adminCreateSupplierAction(input: {
   country: string;
   leadTimeDays: number;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "purchasing",
+    ["create", "edit"],
+    "purchasing:write",
+  );
   const sup = await createSupplierRecord({
     ...input,
     actorEmail: session.email,
@@ -2165,7 +2288,15 @@ export async function adminCreateSupplierAction(input: {
 }
 
 export async function adminDeleteSupplierAction(supplierId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "purchasing:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "purchasing",
+    ["void", "edit"],
+    "purchasing:write",
+  );
   const res = await deleteSupplierRecord({
     supplierId,
     actorEmail: session.email,
@@ -2187,7 +2318,15 @@ export async function adminUpsertCustomerAction(input: {
   department: string;
   addressLine1: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "customers",
+    ["create", "edit"],
+    "customers:write",
+  );
   const cust = await createOrUpdateCustomerRecord({
     ...input,
     actorEmail: session.email,
@@ -2201,7 +2340,15 @@ export async function adminUpdateCustomerTierAction(input: {
   customerId: string;
   tier: "PRO" | "NORMAL" | "INTERESADO" | "AUTO";
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "customers",
+    ["edit"],
+    "customers:write",
+  );
   const cust = await updateCustomerTierRecord({
     customerId: input.customerId,
     tier: input.tier,
@@ -2213,7 +2360,15 @@ export async function adminUpdateCustomerTierAction(input: {
 }
 
 export async function adminDeleteCustomerAction(customerId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "customers",
+    ["edit", "void"],
+    "customers:write",
+  );
   const res = await deleteCustomerRecord({
     customerId,
     actorEmail: session.email,
@@ -2224,7 +2379,15 @@ export async function adminDeleteCustomerAction(customerId: string) {
 }
 
 export async function adminRestoreCustomerAction(customerId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "customers:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "customers",
+    ["edit"],
+    "customers:write",
+  );
   const cust = await restoreCustomerRecord({
     customerId,
     actorEmail: session.email,
@@ -2235,7 +2398,19 @@ export async function adminRestoreCustomerAction(customerId: string) {
 }
 
 export async function adminDeleteOrderAction(orderId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWhId } = commerceDb.read((db) => ({
+    customRoles: db.customRoles ?? [],
+    targetWhId: db.orders.find((o) => o.id === orderId)?.allocations[0]?.warehouseId ?? null,
+  }));
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "orders",
+    ["void", "edit"],
+    "orders:write",
+    targetWhId,
+  );
   const res = await deleteOrderRecord({
     orderId,
     actorEmail: session.email,
@@ -2246,7 +2421,15 @@ export async function adminDeleteOrderAction(orderId: string) {
 }
 
 export async function adminDeleteDiscountAction(discountId: string) {
-  const session = assertPermission(await getAdminSessionAction(), "discounts:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "discounts",
+    ["void", "edit"],
+    "discounts:write",
+  );
   const res = await deleteDiscountRecord({
     discountId,
     actorEmail: session.email,
@@ -2311,7 +2494,19 @@ export async function adminUpdateOrderFulfillmentAction(input: {
   carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
   notes?: string;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const rawSession = await getAdminSessionAction();
+  const { customRoles, targetWhId } = commerceDb.read((db) => ({
+    customRoles: db.customRoles ?? [],
+    targetWhId: db.orders.find((o) => o.id === input.orderId)?.allocations[0]?.warehouseId ?? null,
+  }));
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "orders",
+    ["edit"],
+    "orders:write",
+    targetWhId,
+  );
   const order = await updateOrderFulfillmentLifecycle({
     ...input,
     actorEmail: session.email,
@@ -2704,7 +2899,15 @@ export async function adminModerateReviewAction(input: {
   action: ReviewModerationStatus | "DELETE";
   adminResponse?: string | null;
 }) {
-  const session = assertPermission(await getAdminSessionAction(), "orders:write");
+  const rawSession = await getAdminSessionAction();
+  const customRoles = commerceDb.read((db) => db.customRoles ?? []);
+  const { session } = assertEffectiveModuleAction(
+    rawSession,
+    customRoles,
+    "reviews",
+    input.action === "DELETE" ? ["void", "edit"] : ["edit", "approve"],
+    "orders:write",
+  );
   const res = await moderateCustomerReview({
     reviewId: input.reviewId,
     action: input.action,
@@ -3030,6 +3233,11 @@ export async function trackStorefrontTelemetryAction(input: {
   utmCampaign?: string | null;
   deviceType?: "MOBILE" | "TABLET" | "DESKTOP";
 }) {
+  const { ip } = await getClientIpAndHost();
+  const rateCheck = checkEndpointRateLimit(`telemetry:${ip}`, 120, 60_000);
+  if (!rateCheck.allowed) {
+    return { ok: false, retryAfterSeconds: rateCheck.retryAfterSeconds };
+  }
   await recordStorefrontTelemetryEvent(input);
   return { ok: true };
 }

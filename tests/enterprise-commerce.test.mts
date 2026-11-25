@@ -25,10 +25,13 @@ import {
   checkEndpointRateLimit,
   checkLoginRateLimit,
   computeUserAgentHash,
+  constantTimeTokenEqual,
   decryptTotpSecretAtRest,
   encryptTotpSecretAtRest,
+  extractTrustedClientIp,
   generateMfaTotpSecret,
   generateTotpCode,
+  getCustomerTokenSecret,
   hashPasswordScrypt,
   hasPermission,
   recordLoginAttempt,
@@ -36,6 +39,7 @@ import {
   signTrackingToken,
   validateActiveStaffSession,
   verifyAdminLoginCredentials,
+  verifyOrderTrackingTokenMatch,
   verifyPasswordScrypt,
   verifySessionToken,
   verifyTotpCode,
@@ -6288,6 +6292,170 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         replenishPass2.dispatchedCount,
         0,
         "Cartridge replenishment reminder must never duplicate after being sent",
+      );
+    },
+  );
+
+  await t.test(
+    "33. 100% AppSec Hardening Verification (FINDING-01..07): Customer Token Anchor Derivation, Wompi Prod Secret Requirement, Constant-Time Tracking Token Match, SVG Script Injection Block, Imported Review HTML Escaping & Trusted Client IP Extraction",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      // 1. FINDING-01: getCustomerTokenSecret derives from DATABASE_URL anchor when TRACKING_TOKEN_SECRET is unset
+      const prevTrackSecret = process.env.TRACKING_TOKEN_SECRET;
+      const prevAdminSecret = process.env.ADMIN_SESSION_SECRET;
+      const prevJwtSecret = process.env.JWT_SECRET;
+      const prevDbUrl = process.env.DATABASE_URL;
+      try {
+        delete process.env.TRACKING_TOKEN_SECRET;
+        delete process.env.ADMIN_SESSION_SECRET;
+        delete process.env.JWT_SECRET;
+        process.env.DATABASE_URL = "postgresql://user:secret_anchor_123@ep-neon.aws.neon.tech/neondb";
+        const derivedSecretA = getCustomerTokenSecret();
+        process.env.DATABASE_URL = "postgresql://user:secret_anchor_456@ep-neon.aws.neon.tech/neondb";
+        const derivedSecretB = getCustomerTokenSecret();
+        assert.notEqual(
+          derivedSecretA,
+          derivedSecretB,
+          "FINDING-01: Customer token secret must derive from DATABASE_URL anchor rather than static process.cwd() when env secret is omitted",
+        );
+      } finally {
+        if (prevTrackSecret === undefined) delete process.env.TRACKING_TOKEN_SECRET;
+        else process.env.TRACKING_TOKEN_SECRET = prevTrackSecret;
+        if (prevAdminSecret === undefined) delete process.env.ADMIN_SESSION_SECRET;
+        else process.env.ADMIN_SESSION_SECRET = prevAdminSecret;
+        if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+        else process.env.JWT_SECRET = prevJwtSecret;
+        if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = prevDbUrl;
+      }
+
+      // 2. FINDING-01 & FINDING-04: verifyWompiWebhookSignature rejects production webhooks if WOMPI_EVENTS_SECRET is missing,
+      //    and enforces timestamp maxAgeSeconds window when specified
+      const prevWompiEnv = process.env.WOMPI_ENVIRONMENT;
+      const prevWompiEvt = process.env.WOMPI_EVENTS_SECRET;
+      try {
+        process.env.WOMPI_ENVIRONMENT = "production";
+        delete process.env.WOMPI_EVENTS_SECRET;
+        const missingProdSecretCheck = verifyWompiWebhookSignature({
+          rawBody: "{}",
+          parsedPayload: {},
+        });
+        assert.equal(
+          missingProdSecretCheck.valid,
+          false,
+          "FINDING-01: Production Wompi webhook must fail closed when WOMPI_EVENTS_SECRET is unset",
+        );
+      } finally {
+        if (prevWompiEnv === undefined) delete process.env.WOMPI_ENVIRONMENT;
+        else process.env.WOMPI_ENVIRONMENT = prevWompiEnv;
+        if (prevWompiEvt === undefined) delete process.env.WOMPI_EVENTS_SECRET;
+        else process.env.WOMPI_EVENTS_SECRET = prevWompiEvt;
+      }
+
+      const staleTimestampSec = Math.floor((Date.now() - 20 * 60 * 1000) / 1000);
+      const staleSignedEvt = buildSignedWompiEventPayload({
+        reference: "WMP-2026-STALETEST",
+        amountInCents: 30000000,
+        status: "APPROVED",
+        timestamp: staleTimestampSec,
+      });
+      const staleCheck = verifyWompiWebhookSignature({
+        rawBody: JSON.stringify(staleSignedEvt),
+        parsedPayload: staleSignedEvt as unknown as Record<string, unknown>,
+        headerChecksum: staleSignedEvt.signature.checksum,
+        maxAgeSeconds: 300,
+      });
+      assert.equal(
+        staleCheck.valid,
+        false,
+        "FINDING-04: Stale webhook older than maxAgeSeconds must be rejected",
+      );
+
+      // 3. FINDING-03: Constant-time tracking token match
+      const sampleOrderNum = "ORD-2026-000777";
+      const sampleEmail = "const.time@videcol.co";
+      const validTrackTok = signTrackingToken(sampleOrderNum, sampleEmail);
+      assert.equal(constantTimeTokenEqual(validTrackTok, validTrackTok), true);
+      assert.equal(constantTimeTokenEqual(validTrackTok, "forged-token-123"), false);
+      assert.equal(
+        verifyOrderTrackingTokenMatch({
+          orderNumber: sampleOrderNum,
+          customerEmail: sampleEmail,
+          storedTrackingToken: validTrackTok,
+          providedToken: validTrackTok,
+        }),
+        true,
+      );
+      assert.equal(
+        verifyOrderTrackingTokenMatch({
+          orderNumber: sampleOrderNum,
+          customerEmail: sampleEmail,
+          storedTrackingToken: validTrackTok,
+          providedToken: "000000000000000000000000",
+        }),
+        false,
+      );
+
+      // 4. FINDING-05: Block executable SVG data URIs while allowing clean SVG and raster data URIs,
+      //    and escape HTML in imported reviews
+      const maliciousSvgBase64 = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>`,
+        "utf8",
+      ).toString("base64");
+      assert.throws(
+        () => validateSafeImageUrlOrDataUri(`data:image/svg+xml;base64,${maliciousSvgBase64}`),
+        /FINDING-05/i,
+        "FINDING-05: SVG data URI containing <script> or onload= must be blocked",
+      );
+
+      const cleanSvgBase64 = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`,
+        "utf8",
+      ).toString("base64");
+      assert.ok(
+        validateSafeImageUrlOrDataUri(`data:image/svg+xml;base64,${cleanSvgBase64}`),
+        "Clean SVG without scripts or event handlers must remain allowed",
+      );
+
+      const importedReviews = await importAuthenticCustomerReviews({
+        reviews: [
+          {
+            productIdOrHandle: "quavite-chrome-pro",
+            rating: 5,
+            title: `<script>alert("xss")</script>Excelente Filtro`,
+            comment: `Agua pura <img src=x onerror=alert(1)>`,
+            customerDisplayName: `<b>Juan</b>`,
+            city: `Bogotá <script>`,
+          },
+        ],
+        actorEmail: CANONICAL_OWNER_EMAIL,
+        actorRole: "OWNER",
+      });
+      assert.equal(importedReviews.length, 1);
+      assert.equal(
+        importedReviews[0]!.title.includes("<script>"),
+        false,
+        "FINDING-05: Imported review title must be HTML-escaped",
+      );
+      assert.equal(
+        importedReviews[0]!.comment.includes("<img"),
+        false,
+        "FINDING-05: Imported review comment must be HTML-escaped",
+      );
+
+      // 5. FINDING-06: extractTrustedClientIp prioritizes x-vercel-forwarded-for over x-forwarded-for
+      const mockHeaders = new Map<string, string>([
+        ["x-vercel-forwarded-for", "190.24.10.55"],
+        ["x-forwarded-for", "1.2.3.4, 190.24.10.55"],
+      ]);
+      const trustedIp = extractTrustedClientIp({
+        get: (name: string) => mockHeaders.get(name.toLowerCase()) ?? null,
+      });
+      assert.equal(
+        trustedIp,
+        "190.24.10.55",
+        "FINDING-06: Trusted platform IP header must take precedence over spoofable X-Forwarded-For",
       );
     },
   );

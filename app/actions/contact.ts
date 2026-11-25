@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { checkEndpointRateLimit } from "@/lib/commerce/auth";
+import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 import { commerceDb } from "@/lib/commerce/db";
 import { sendB2BInquiryNotificationEmail } from "@/lib/commerce/email";
 
@@ -30,7 +30,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B2BActionResult> {
   const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const ip = extractTrustedClientIp(h);
   const rateCheck = checkEndpointRateLimit(`b2b-inquiry:${ip}`, 10, 60_000);
   if (!rateCheck.allowed) {
     return {

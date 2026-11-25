@@ -731,8 +731,22 @@ export function verifyWompiWebhookSignature(input: {
   parsedPayload: Record<string, unknown>;
   headerChecksum?: string | null;
   eventsSecret?: string;
+  maxAgeSeconds?: number;
 }): { valid: boolean; reason?: string } {
-  const secret = input.eventsSecret || getWompiEventsSecret();
+  const explicitEventsSecret = (
+    input.eventsSecret ??
+    process.env.WOMPI_EVENTS_SECRET ??
+    ""
+  ).trim();
+  const cfg = inspectWompiConfiguration();
+  if (cfg.environment === "PRODUCTION" && !explicitEventsSecret) {
+    return {
+      valid: false,
+      reason:
+        "Seguridad Wompi Producción (FINDING-01): Falta configurar WOMPI_EVENTS_SECRET en entorno de producción.",
+    };
+  }
+  const secret = explicitEventsSecret || getWompiEventsSecret();
   const payload = input.parsedPayload;
 
   // Case 1: Official Wompi Event payload with `data`, `signature.properties`, `timestamp`
@@ -743,6 +757,22 @@ export function verifyWompiWebhookSignature(input: {
     typeof payload.signature === "object" &&
     typeof payload.timestamp === "number"
   ) {
+    const maxAgeSec =
+      input.maxAgeSeconds ??
+      (process.env.WOMPI_WEBHOOK_MAX_AGE_SECONDS
+        ? Number(process.env.WOMPI_WEBHOOK_MAX_AGE_SECONDS)
+        : 0);
+    if (maxAgeSec > 0) {
+      const eventTimeMs =
+        payload.timestamp > 1e12 ? payload.timestamp : payload.timestamp * 1000;
+      const ageSeconds = Math.abs(Date.now() - eventTimeMs) / 1000;
+      if (ageSeconds > maxAgeSec) {
+        return {
+          valid: false,
+          reason: `Webhook Wompi rechazado por antigüedad de timestamp (${Math.round(ageSeconds)}s > ${maxAgeSec}s).`,
+        };
+      }
+    }
     const sigObj = payload.signature as { properties?: unknown; checksum?: unknown };
     const properties = Array.isArray(sigObj.properties)
       ? sigObj.properties.filter((p): p is string => typeof p === "string")

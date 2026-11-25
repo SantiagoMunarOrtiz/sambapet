@@ -76,7 +76,9 @@ async function CollectionContent({ params }: Props) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(breadcrumbLd).replace(/</g, "\\u003c"),
+        }}
       />
       <div className="container-x">
         <nav aria-label="Ruta de navegación" className="text-xs text-mute">

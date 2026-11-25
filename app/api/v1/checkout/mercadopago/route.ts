@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   checkEndpointRateLimit,
+  extractTrustedClientIp,
   isSafeDeepLinkOrHttpsUrl,
-  verifyTrackingToken,
+  verifyOrderTrackingTokenMatch,
 } from "@/lib/commerce/auth";
 import { quoteColombianShipping } from "@/lib/commerce/carriers";
 import { commerceDb } from "@/lib/commerce/db";
@@ -16,7 +17,7 @@ import { createPaymentGatewaySession } from "@/lib/commerce/payments";
 import { site } from "@/lib/utils/site";
 
 function getClientIp(req: NextRequest): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  return extractTrustedClientIp(req.headers);
 }
 
 function resolveBaseUrlFromRequest(req: NextRequest): string {
@@ -96,9 +97,12 @@ export async function POST(req: NextRequest) {
     if (order) {
       // Prevent IDOR: require valid cryptographic trackingToken when referencing an existing orderId
       const providedToken = (body.trackingToken ?? "").trim();
-      const tokenValid =
-        providedToken.length > 0 &&
-        verifyTrackingToken(order.orderNumber, order.customerEmail, providedToken);
+      const tokenValid = verifyOrderTrackingTokenMatch({
+        orderNumber: order.orderNumber,
+        customerEmail: order.customerEmail,
+        storedTrackingToken: order.trackingToken,
+        providedToken,
+      });
       if (!tokenValid) {
         return NextResponse.json(
           {

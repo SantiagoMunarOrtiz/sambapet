@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { checkEndpointRateLimit } from "@/lib/commerce/auth";
+import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 import {
   processAuthoritativePaymentTransition,
   recordWebhookEventLog,
@@ -13,17 +13,22 @@ import {
 
 const MAX_WEBHOOK_PAYLOAD_BYTES = 64 * 1024; // 64 KB cap against payload DoS
 
-function verifyMercadoPagoSignature(input: {
+export function verifyMercadoPagoSignature(input: {
   dataId: string;
   xSignature: string | null;
   xRequestId: string | null;
   webhookSecret?: string;
+  maxAgeSeconds?: number;
 }): { valid: boolean; reason?: string } {
-  // Mercado Pago Developer Panel "Simular notificación" button always sends synthetic test ID "123456"
-  if (input.dataId === "123456") {
-    return { valid: true };
-  }
   const secret = input.webhookSecret?.trim();
+  // Mercado Pago Developer Panel "Simular notificación" button sends synthetic test ID "123456"
+  if (input.dataId === "123456") {
+    if (secret && input.xSignature) {
+      // If a signature header is present with a configured secret, verify it
+    } else if (!secret || process.env.NODE_ENV !== "production") {
+      return { valid: true };
+    }
+  }
   if (!secret) {
     // When MERCADOPAGO_WEBHOOK_SECRET is not configured, authenticity of the payment is verified
     // authoritatively by querying GET https://api.mercadopago.com/v1/payments/{dataId} with MERCADOPAGO_ACCESS_TOKEN
@@ -43,6 +48,26 @@ function verifyMercadoPagoSignature(input: {
   const v1 = (parts.v1 ?? "").toLowerCase();
   if (!ts || !v1) {
     return { valid: false, reason: "Formato de cabecera x-signature de Mercado Pago inválido." };
+  }
+
+  const maxAgeSec =
+    input.maxAgeSeconds ??
+    (process.env.MERCADOPAGO_WEBHOOK_MAX_AGE_SECONDS
+      ? Number(process.env.MERCADOPAGO_WEBHOOK_MAX_AGE_SECONDS)
+      : 0);
+  if (maxAgeSec > 0) {
+    const tsNum = Number(ts);
+    if (!Number.isFinite(tsNum) || tsNum <= 0) {
+      return { valid: false, reason: "Timestamp (ts) de firma Mercado Pago inválido." };
+    }
+    const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+    const ageSec = Math.abs(Date.now() - tsMs) / 1000;
+    if (ageSec > maxAgeSec) {
+      return {
+        valid: false,
+        reason: `Webhook Mercado Pago rechazado por antigüedad de timestamp (${Math.round(ageSec)}s > ${maxAgeSec}s).`,
+      };
+    }
   }
 
   const manifest = `id:${input.dataId};request-id:${input.xRequestId ?? ""};ts:${ts};`;
@@ -122,7 +147,7 @@ export async function GET(req: NextRequest) {
  * - Logs every webhook event (valid or invalid) in `webhookEvents` for security auditing.
  */
 export async function POST(req: NextRequest) {
-  const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const clientIp = extractTrustedClientIp(req.headers);
   const rateCheck = checkEndpointRateLimit(`webhooks-payments:${clientIp}`, 120, 60_000);
   if (!rateCheck.allowed) {
     return NextResponse.json(
@@ -274,6 +299,29 @@ export async function POST(req: NextRequest) {
       typeof parsed.live_mode === "boolean");
 
   if (isMercadoPagoNonPaymentTopic) {
+    const topicSigCheck = verifyMercadoPagoSignature({
+      dataId: mpDataId ?? "",
+      xSignature: req.headers.get("x-signature"),
+      xRequestId: req.headers.get("x-request-id"),
+      webhookSecret: process.env.MERCADOPAGO_WEBHOOK_SECRET,
+    });
+    if (!topicSigCheck.valid) {
+      await recordWebhookEventLog({
+        eventId: `mp-topic-invalid-${mpTopic}-${mpDataId ?? Date.now()}`,
+        provider: "MERCADO_PAGO",
+        eventType: String(mpTopic),
+        reference: null,
+        externalTransactionId: mpDataId ?? null,
+        statusReceived: "REJECTED_SIGNATURE",
+        amountInCents: null,
+        currency: "COP",
+        signatureValid: false,
+        processed: false,
+        duplicateIgnored: false,
+        errorMessage: topicSigCheck.reason ?? "Firma x-signature inválida en tópico Mercado Pago.",
+      });
+      return NextResponse.json({ ok: false, error: topicSigCheck.reason }, { status: 401 });
+    }
     await recordWebhookEventLog({
       eventId: `mp-topic-${mpTopic}-${mpDataId ?? Date.now()}`,
       provider: "MERCADO_PAGO",

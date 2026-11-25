@@ -71,7 +71,9 @@ export default async function ProductsPage({
     <div className="bg-bone pt-[calc(var(--header-h)+1.25rem)] text-ink sm:pt-[calc(var(--header-h)+1.75rem)]">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(breadcrumbLd).replace(/</g, "\\u003c"),
+        }}
       />
       <div className="container-x pb-16 sm:pb-20">
         <nav aria-label="Ruta de navegación" className="text-xs text-mute">

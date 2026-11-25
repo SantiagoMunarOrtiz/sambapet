@@ -1,10 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { unsubscribeFromCartRecovery } from "@/lib/commerce/abandoned-carts";
+import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 
 /**
  * Unsubscribe endpoint for abandoned-cart recovery emails (`/api/v1/cart/unsubscribe?email=...&token=...`).
  */
 export async function GET(req: NextRequest) {
+  const clientIp = extractTrustedClientIp(req.headers);
+  const rateCheck = checkEndpointRateLimit(`cart-unsub:${clientIp}`, 30, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Demasiadas solicitudes de baja. Intenta de nuevo en ${rateCheck.retryAfterSeconds} segundos.`,
+      },
+      { status: 429 },
+    );
+  }
+
   const email = req.nextUrl.searchParams.get("email")?.trim() ?? "";
   const token = req.nextUrl.searchParams.get("token")?.trim() ?? "";
 
