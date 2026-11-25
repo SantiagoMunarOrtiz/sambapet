@@ -16,19 +16,12 @@ async function main() {
   }
 
   // Purge discontinued prod-fil-002, test products, split inventory rows, and demo/test records from relational PostgreSQL tables
+  // NEVER delete custom products created by the admin in /admin!
   const pool = getPostgresPool();
-  const officialProductIds = [
-    "prod-fil-001",
-    "prod-car-001",
-    "prod-eco-001",
-    "prod-eco-002",
-    "prod-eco-003",
-    "prod-eco-004",
-  ];
   await pool.query(`DELETE FROM customer_reviews WHERE product_id = 'prod-fil-002' OR product_handle = 'quavite-titanium-matte'`);
-  await pool.query(`DELETE FROM inventory_levels WHERE product_id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
-  await pool.query(`DELETE FROM product_variants WHERE product_id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
-  await pool.query(`DELETE FROM products WHERE id NOT IN ('prod-fil-001','prod-car-001','prod-eco-001','prod-eco-002','prod-eco-003','prod-eco-004')`);
+  await pool.query(`DELETE FROM inventory_levels WHERE product_id IN ('prod-fil-002','prod-pg-verify-001','prod-draft-test-999')`);
+  await pool.query(`DELETE FROM product_variants WHERE product_id IN ('prod-fil-002','prod-pg-verify-001','prod-draft-test-999')`);
+  await pool.query(`DELETE FROM products WHERE id IN ('prod-fil-002','prod-pg-verify-001','prod-draft-test-999')`);
   await pool.query(
     `DELETE FROM inventory_levels WHERE id IN ('inv-med-fil001','inv-cal-fil001','inv-med-car001','inv-cal-car001','inv-med-eco001','inv-med-eco002')`,
   );
@@ -45,8 +38,12 @@ async function main() {
       authorizedAt: new Date().toISOString(),
     };
 
-    const allowedProductSet = new Set(officialProductIds);
-    db.products = db.products.filter((p) => allowedProductSet.has(p.id));
+    const retiredTestProductIds = new Set([
+      "prod-fil-002",
+      "prod-pg-verify-001",
+      "prod-draft-test-999",
+    ]);
+    db.products = db.products.filter((p) => !retiredTestProductIds.has(p.id));
 
     // Remove all unconfirmed or demo orders, payments, reservations, movements, and demo customers
     db.orders = (db.orders ?? []).filter((o) => o.paymentStatus === "paid");

@@ -62,11 +62,11 @@ export function FinalCtaSection() {
               </div>
 
               <h2 id="final-cta-heading" data-cta-reveal className="display-m mt-3.5 text-bone sm:mt-5">
-                Filtro de agua para tu grifo: hoy $303.999 COP con bono VIDECOL5.
+                Olvídate de cargar botellones: agua pura y fresca directo de tu grifo.
               </h2>
 
               <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
-                Precio sin cupón $319.999 COP (ahorras $16.000 COP). Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir en casa.
+                Hasta 3.000 litros de agua purificada por cartucho Aragon con instalación en 3 minutos sin herramientas. Envío gratis a toda Colombia pagando en línea o despacho con pago contra entrega.
               </p>
 
               <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">

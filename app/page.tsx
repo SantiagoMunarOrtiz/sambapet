@@ -9,6 +9,9 @@ import { QualitySection } from "@/components/sections/QualitySection";
 import { ReviewsSection } from "@/components/sections/ReviewsSection";
 import { getCollections, getProducts } from "@/lib/shopify";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 /**
  * Homepage narrative flow — Quavite:
  * 01. OPENING 3D WATER FILTER SEQUENCE & HERO
@@ -23,7 +26,7 @@ import { getCollections, getProducts } from "@/lib/shopify";
  */
 export default async function HomePage() {
   const [products, collections] = await Promise.all([
-    getProducts({ first: 16 }),
+    getProducts({ first: 48 }),
     getCollections(),
   ]);
 

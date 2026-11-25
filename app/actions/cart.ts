@@ -65,7 +65,8 @@ async function writeDevLines(lines: DevLine[]): Promise<Cart> {
   return buildDevCart(lines);
 }
 
-function buildDevCart(lines: DevLine[]): Cart {
+async function buildDevCart(lines: DevLine[]): Promise<Cart> {
+  await commerceDb.ensureHydrated();
   return commerceDb.read((db) => {
     const cartLines: CartLine[] = [];
     for (const { m, q } of lines) {
@@ -124,6 +125,7 @@ export async function addToCartAction(merchandiseId: string, quantity = 1): Prom
   const qty = Math.max(1, Math.min(99, Math.floor(quantity)));
 
   if (!isShopifyConfigured) {
+    await commerceDb.ensureHydrated();
     const lines = await readDevLines();
     const existing = lines.find((l) => l.m === merchandiseId);
     const nextQty = existing ? Math.min(99, existing.q + qty) : qty;
@@ -167,6 +169,7 @@ export async function updateLineAction(lineId: string, quantity: number): Promis
   const qty = Math.min(99, Math.floor(quantity));
 
   if (!isShopifyConfigured) {
+    await commerceDb.ensureHydrated();
     const available = commerceDb.read((db) => getVariantAvailableStock(db, lineId));
     if (qty > available) {
       throw new Error(`Solo hay ${available} unidades disponibles en inventario.`);

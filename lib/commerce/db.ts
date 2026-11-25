@@ -586,7 +586,7 @@ export class TransactionalCommerceDB {
       process.env.VERCEL_ENV === "preview" ? "preview_sandbox" : "singleton";
     this.pgTenantId = options?.pgTenantId ?? defaultTenantId;
     this.syncRelationalTables =
-      options?.syncRelationalTables ?? false;
+      options?.syncRelationalTables ?? true;
   }
 
   getPgTenantId(): string {
@@ -1148,9 +1148,11 @@ export class TransactionalCommerceDB {
     }
 
     const seeded = createInitialSeedState();
-    this.state = seeded;
-    this.persist(seeded);
-    return this.state;
+    if (!this.usePostgres) {
+      this.state = seeded;
+      this.persist(seeded);
+    }
+    return this.state ?? seeded;
   }
 
   private persist(state: CommerceDatabaseState): void {

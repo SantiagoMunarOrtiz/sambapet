@@ -5,6 +5,9 @@ import { ReviewsSection } from "@/components/sections/ReviewsSection";
 import { getProducts } from "@/lib/shopify";
 import { absoluteUrl, site } from "@/lib/utils/site";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export const metadata: Metadata = {
   title: "Catálogo Oficial · Filtros de Agua y Productos Ecológicos Compostables",
   description:

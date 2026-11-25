@@ -176,82 +176,6 @@ export function ProductsSection({
           </div>
         </div>
 
-        {/* Banner Interactivo de Bono de Descuento (Solo visible para la línea de Filtros de Agua) */}
-        {selectedLine !== "ECOLOGICAL_PRODUCTS" && (
-        <div className="mt-6 rounded-2xl border-2 border-[#047857] bg-gradient-to-r from-[#ECFDF5] via-white to-[#ECFDF5] p-4 shadow-sm sm:p-5">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white">
-                  🎟️ Bono Exclusivo en Filtro de Agua
-                </span>
-                <span className="rounded-lg border border-dashed border-[#047857] bg-white px-2.5 py-0.5 font-mono text-xs font-black text-[#047857]">
-                  VIDECOL5
-                </span>
-              </div>
-              <p className="text-sm font-bold text-ink sm:text-base">
-                {couponApplied
-                  ? "✓ Bono VIDECOL5 activo en tu Filtro Purificador: queda en $303.999 COP (ahorras -$16.000 COP)"
-                  : "Aplica el bono VIDECOL5 aquí y lleva el Purificador Geyser Euro a $303.999 COP (Precio sin bono $319.999)"}
-              </p>
-              <p className="text-xs text-mute">
-                5% de descuento directo exclusivo para el Purificador de Grifo Individual (FIL-001-IND) + Envío GRATIS pagando en línea.
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={couponInput}
-                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Código: VIDECOL5"
-                  aria-label="Ingresa el código de bono de descuento"
-                  className="h-11 w-full rounded-xl border border-[#047857]/40 bg-white px-3.5 font-mono text-sm font-bold uppercase text-ink focus:border-[#047857] focus:outline-none sm:w-40"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleApplyHomepageCoupon()}
-                  className="btn h-11 shrink-0 bg-[#047857] px-4 text-xs font-extrabold text-white shadow-xs hover:bg-[#065F46]"
-                >
-                  {couponApplied ? (
-                    <>
-                      <CheckIcon size={14} />
-                      <span>Bono Aplicado</span>
-                    </>
-                  ) : (
-                    <span>Aplicar Bono -5%</span>
-                  )}
-                </button>
-              </div>
-              {couponApplied && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      window.sessionStorage.removeItem("videcol_active_coupon_v1");
-                      window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "" }));
-                    } catch {
-                      // Ignore storage error
-                    }
-                    setCouponApplied(false);
-                    setCouponFeedback(null);
-                  }}
-                  className="text-xs font-semibold text-mute underline hover:text-ink"
-                >
-                  Quitar bono
-                </button>
-              )}
-            </div>
-          </div>
-          {couponFeedback && (
-            <p className="mt-2.5 border-t border-[#047857]/15 pt-2 text-xs font-bold text-[#047857]">
-              {couponFeedback}
-            </p>
-          )}
-        </div>
-        )}
-
         {/* Selector Deslizable de Línea de Negocio (Optimizado para Mobile, Tablet y Desktop) */}
         <div className="mt-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center">
           <div
@@ -310,7 +234,7 @@ export function ProductsSection({
           data-prod-grid
           className="mt-7 grid grid-cols-1 items-stretch gap-5 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:mt-10 lg:grid-cols-3 lg:gap-8"
         >
-          {filteredProducts.slice(0, 9).map((product) => (
+          {filteredProducts.slice(0, 24).map((product) => (
             <div key={product.id} data-prod-card className="flex h-full w-full">
               <ProductCard product={product} priority={false} />
             </div>

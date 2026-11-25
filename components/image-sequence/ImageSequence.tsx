@@ -457,7 +457,7 @@ export function ImageSequence() {
           className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4vh,3.5rem))] text-center will-change-[opacity,transform]"
         >
           <p data-hero-line className="eyebrow text-sand">
-            Purificación de Grifo Geyser Euro · Bono VIDECOL5: $303.999 COP (Antes $319.999)
+            Purificación de Grifo Geyser Euro · Tecnología Multietapa Aragon en Colombia
           </p>
           <h1 id="hero-title" className="display-xl mt-2.5 max-w-[14ch] text-bone sm:mt-4">
             <span className="block overflow-hidden pb-1">
@@ -472,50 +472,30 @@ export function ImageSequence() {
             </span>
           </h1>
           <p data-hero-line className="lede mt-3 max-w-[34rem] text-bone/85 sm:mt-4">
-            Filtro de agua para tu grifo, con cartucho reemplazable. Comprueba la compatibilidad de tu llave y mira qué incluye el kit.
+            Olvídate de comprar y cargar botellones pesados. Disfruta hasta 3.000 litros de agua pura, cristalina y libre de cloro directamente en la llave de tu cocina.
           </p>
           <ul
             data-hero-line
             className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
           >
             <li>✓ 3.000 L por cartucho (Ref. 61005 · hasta 0,5 L/min)</li>
-            <li>✓ Instala en 3 min</li>
-            <li>✓ Envío gratis pagando en línea · En contraentrega pagas el envío hoy y los productos al recibir</li>
+            <li>✓ Instala en 3 min sin herramientas</li>
+            <li>✓ Envío gratis pagando en línea · Despacho a toda Colombia</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
             <Link
               id="hero-cta-products"
               href="/products/quavite-chrome-pro"
-              onClick={() => {
-                try {
-                  window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
-                  window.dispatchEvent(
-                    new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
-                  );
-                } catch {
-                  // Ignore storage error
-                }
-              }}
               className="btn btn-light arrow-link w-full md:w-auto"
             >
-              Ver Filtro con Bono VIDECOL5 ($303.999) <ArrowRight />
+              Conocer el Purificador de Grifo <ArrowRight />
             </Link>
             <Link
               id="hero-cta-process"
               href="/#products"
-              onClick={() => {
-                try {
-                  window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
-                  window.dispatchEvent(
-                    new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }),
-                  );
-                } catch {
-                  // Ignore storage error
-                }
-              }}
               className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
             >
-              🎟️ Aplicar Bono VIDECOL5 en Tienda
+              Explorar Catálogo VIDECOL
             </Link>
           </div>
         </div>
