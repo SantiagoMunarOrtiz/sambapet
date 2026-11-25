@@ -391,15 +391,15 @@ function TrackingPageContent() {
               <div>
                 <strong className="text-ink">¿Necesitas ayuda con tu entrega o garantía?</strong>
                 <p className="mt-0.5 text-mute">
-                  Nuestro equipo de Ingeniería y Logística Quavite Colombia atiende tus solicitudes en tiempo real.
+                  Nuestro equipo de Ingeniería y Logística VIDECOL Colombia atiende tus solicitudes en tiempo real.
                 </p>
               </div>
               <div className="flex gap-2.5">
                 <Link href="/#contact" className="btn btn-ghost min-h-9 px-4 text-xs">
                   Soporte al Cliente
                 </Link>
-                <Link href="/products" className="btn btn-primary min-h-9 px-4 text-xs">
-                  Explorar Catálogo
+                <Link href="/products/quavite-chrome-pro" className="btn btn-primary min-h-9 px-4 text-xs">
+                  Ver filtro Geyser Euro
                 </Link>
               </div>
             </div>
@@ -415,7 +415,7 @@ export default function RastrearPage() {
     <Suspense
       fallback={
         <div className="container-x py-32 text-center text-sm text-mute">
-          Cargando sistema de rastreo Quavite...
+          Cargando sistema de rastreo VIDECOL...
         </div>
       }
     >

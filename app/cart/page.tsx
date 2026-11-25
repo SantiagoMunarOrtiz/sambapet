@@ -3,7 +3,7 @@ import { CartPageClient } from "@/components/cart/CartPageClient";
 
 export const metadata: Metadata = {
   title: "Carrito de Compras",
-  description: "Revisa tu carrito de Quavite y continúa al pago seguro en Shopify.",
+  description: "Revisa tu carrito de VIDECOL y continúa al pago seguro en Colombia.",
   alternates: { canonical: "/cart" },
 };
 

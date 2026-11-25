@@ -95,38 +95,68 @@ export function Header() {
 
           {/* Navegación principal visible desde Escritorio (lg >= 1024px) */}
           <nav aria-label="Principal" className="mx-auto hidden lg:block">
-            <ul className="flex items-center gap-4 whitespace-nowrap text-[0.82rem] xl:gap-7 xl:text-[0.88rem]">
-              {site.nav.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className={cn(
-                      "link-underline py-1 transition-colors",
-                      solid
-                        ? pathname === item.href
-                          ? "font-semibold text-[#047857]"
-                          : "text-ink/80 hover:text-[#047857]"
-                        : "text-bone/85 hover:text-bone",
+            <ul className="flex items-center gap-5 whitespace-nowrap text-[0.82rem] xl:gap-7 xl:text-[0.88rem]">
+              {site.nav.map((item) => {
+                const isWaterNav = item.href.includes("WATER_FILTERS");
+                return (
+                  <li key={item.href} className="group relative flex items-center gap-2">
+                    <Link
+                      href={item.href}
+                      className={cn(
+                        "link-underline py-1 font-medium transition-colors",
+                        solid
+                          ? pathname === item.href
+                            ? "font-semibold text-[#047857]"
+                            : "text-ink/85 hover:text-[#047857]"
+                          : "text-bone/90 hover:text-bone",
+                      )}
+                    >
+                      {item.label}
+                    </Link>
+                    {isWaterNav && (
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href="/products/quavite-chrome-pro"
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors",
+                            solid
+                              ? "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:bg-[#047857] hover:text-white"
+                              : "border-white/25 bg-white/10 text-bone hover:bg-white hover:text-ink",
+                          )}
+                        >
+                          Comprar filtro
+                        </Link>
+                        <Link
+                          href="/products/cartucho-aragon-multietapa"
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors",
+                            solid
+                              ? "border-[#047857]/30 bg-white text-[#047857] hover:bg-[#047857] hover:text-white"
+                              : "border-white/25 bg-char/60 text-emerald-300 hover:bg-white hover:text-ink",
+                          )}
+                        >
+                          Comprar cartucho de repuesto
+                        </Link>
+                      </div>
                     )}
-                  >
-                    {item.label}
-                  </Link>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           </nav>
 
           <div className="ml-auto flex items-center gap-1 lg:ml-0">
             <Link
-              href="/search"
+              href="/rastrear"
               onClick={() => setMenuOpen(false)}
               className={cn(
-                "grid size-10 place-items-center rounded-full transition-colors",
-                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+                "inline-flex h-8 items-center rounded-full border px-2.5 text-[11px] font-bold transition-colors sm:h-9 sm:px-3 sm:text-xs",
+                solid
+                  ? "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:bg-[#047857] hover:text-white"
+                  : "border-white/25 bg-white/10 text-bone hover:bg-white hover:text-ink",
               )}
-              aria-label="Buscar productos"
             >
-              <SearchIcon />
+              Rastrear mi pedido
             </Link>
             <Link
               href="/account"
@@ -135,9 +165,21 @@ export function Header() {
                 "hidden size-10 place-items-center rounded-full transition-colors sm:grid",
                 solid ? "hover:bg-ink/5" : "hover:bg-white/10",
               )}
-              aria-label="Cuenta de cliente"
+              aria-label="Mi cuenta"
+              title="Mi cuenta"
             >
               <UserIcon />
+            </Link>
+            <Link
+              href="/search"
+              onClick={() => setMenuOpen(false)}
+              className={cn(
+                "grid size-9 place-items-center rounded-full transition-colors sm:size-10",
+                solid ? "hover:bg-ink/5" : "hover:bg-white/10",
+              )}
+              aria-label="Buscar productos"
+            >
+              <SearchIcon />
             </Link>
             <button
               id="header-cart"
@@ -147,7 +189,7 @@ export function Header() {
                 open();
               }}
               className={cn(
-                "relative grid size-10 place-items-center rounded-full transition-colors",
+                "relative grid size-9 place-items-center rounded-full transition-colors sm:size-10",
                 solid ? "hover:bg-ink/5" : "hover:bg-white/10",
               )}
               aria-label={`Abrir carrito, ${cart.totalQuantity} artículos`}
@@ -165,10 +207,10 @@ export function Header() {
               </span>
             </button>
             <Link
-              href="/products"
-              className="btn btn-primary ml-2 hidden min-h-10 px-4 text-[0.82rem] xl:inline-flex xl:px-5"
+              href="/products/quavite-chrome-pro"
+              className="btn btn-primary ml-1.5 hidden min-h-10 px-4 text-[0.8rem] 2xl:inline-flex"
             >
-              Ver catálogo
+              Ver filtro Geyser Euro
             </Link>
             <button
               onClick={() => setMenuOpen((v) => !v)}
@@ -200,28 +242,51 @@ export function Header() {
           className="container-x flex h-full flex-col justify-between overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))] pt-5"
         >
           <ul className="divide-y divide-line border-y border-line">
-            {site.nav.map((item, i) => (
-              <li
-                key={item.href}
-                style={{ transitionDelay: menuOpen ? `${60 + i * 40}ms` : "0ms" }}
-                className={cn(
-                  "transition-[opacity,transform] duration-500 ease-[var(--ease-out-expo)]",
-                  menuOpen ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
-                )}
-              >
-                <Link
-                  href={item.href}
-                  onClick={() => setMenuOpen(false)}
-                  className="flex items-center justify-between py-3.5"
+            {site.nav.map((item, i) => {
+              const isWaterNav = item.href.includes("WATER_FILTERS");
+              return (
+                <li
+                  key={item.href}
+                  style={{ transitionDelay: menuOpen ? `${60 + i * 40}ms` : "0ms" }}
+                  className={cn(
+                    "py-3.5 transition-[opacity,transform] duration-500 ease-[var(--ease-out-expo)]",
+                    menuOpen ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
+                  )}
                 >
-                  <div className="flex items-baseline gap-3">
-                    <span className="font-mono text-xs text-sage-deep">0{i + 1}</span>
-                    <span className="display-m text-ink">{item.label}</span>
-                  </div>
-                  <ArrowRight size={18} className="text-mute" />
-                </Link>
-              </li>
-            ))}
+                  <Link
+                    href={item.href}
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center justify-between"
+                  >
+                    <div className="flex items-baseline gap-3">
+                      <span className="font-mono text-xs text-sage-deep">0{i + 1}</span>
+                      <span className="display-m text-ink">{item.label}</span>
+                    </div>
+                    <ArrowRight size={18} className="text-mute" />
+                  </Link>
+                  {isWaterNav && (
+                    <div className="mt-3 grid grid-cols-1 gap-2 pl-7 sm:grid-cols-2">
+                      <Link
+                        href="/products/quavite-chrome-pro"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center justify-between rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-extrabold text-[#047857]"
+                      >
+                        <span>💧 Comprar filtro Geyser Euro</span>
+                        <ArrowRight size={13} />
+                      </Link>
+                      <Link
+                        href="/products/cartucho-aragon-multietapa"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center justify-between rounded-xl border border-[#047857]/30 bg-white px-3.5 py-2.5 text-xs font-extrabold text-[#047857]"
+                      >
+                        <span>🔄 Comprar cartucho de repuesto</span>
+                        <ArrowRight size={13} />
+                      </Link>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
 
           <div className="mt-6 space-y-3">
@@ -233,26 +298,26 @@ export function Header() {
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <Link
-                href="/products"
+                href="/products/quavite-chrome-pro"
                 onClick={() => setMenuOpen(false)}
-                className="btn w-full bg-[#047857] text-white hover:bg-[#065f46]"
+                className="btn w-full bg-[#047857] text-xs font-bold text-white hover:bg-[#065f46]"
               >
-                Catálogo
+                Ver filtro Geyser Euro
               </Link>
               <Link
-                href="/distribuidores"
+                href="/rastrear"
                 onClick={() => setMenuOpen(false)}
-                className="btn btn-ghost w-full"
+                className="btn btn-ghost w-full text-xs font-bold"
               >
-                Ser Distribuidores
+                Rastrear mi pedido
               </Link>
             </div>
             <div className="flex items-center justify-between pt-2 text-xs text-mute">
-              <Link href="/account" onClick={() => setMenuOpen(false)} className="hover:text-ink">
-                Mi Cuenta
+              <Link href="/account" onClick={() => setMenuOpen(false)} className="font-semibold text-ink hover:text-[#047857]">
+                Mi cuenta
               </Link>
-              <Link href="/search" onClick={() => setMenuOpen(false)} className="hover:text-ink">
-                Buscar en el catálogo
+              <Link href="/rastrear" onClick={() => setMenuOpen(false)} className="font-semibold text-[#047857] hover:text-ink">
+                Rastrear mi pedido
               </Link>
               <Link
                 href="/cart"

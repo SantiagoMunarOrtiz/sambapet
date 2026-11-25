@@ -581,8 +581,8 @@ export function ManufacturingSection() {
               </div>
 
               <div className="mt-5 flex flex-col gap-2.5 sm:mt-7 md:flex-row md:flex-wrap md:gap-3">
-                <Link href="/products" className="btn btn-primary arrow-link w-full md:w-auto">
-                  Elegir Mi Purificador <ArrowRight />
+                <Link href="/products/quavite-chrome-pro" className="btn btn-primary arrow-link w-full md:w-auto">
+                  Ver filtro Geyser Euro <ArrowRight />
                 </Link>
                 <Link href="/#contact" className="btn btn-ghost w-full md:w-auto">
                   Proyectos B2B / HORECA

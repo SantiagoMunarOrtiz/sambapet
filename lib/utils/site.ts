@@ -66,12 +66,10 @@ export const site = {
     },
   ],
   nav: [
-    { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
+    { label: "Filtros de agua y cartuchos", href: "/products?linea=WATER_FILTERS" },
     { label: "Desechables ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
-    { label: "Catálogo", href: "/products" },
-    { label: "Rastrear Pedido", href: "/rastrear" },
-    { label: "Reseñas", href: "/resenas" },
-    { label: "Ser Distribuidores", href: "/distribuidores" },
+    { label: "Estudios de Laboratorio", href: "/#estudios-laboratorio" },
+    { label: "Quiero ser distribuidor", href: "/distribuidores" },
   ],
 } as const;
 

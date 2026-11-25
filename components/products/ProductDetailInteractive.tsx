@@ -320,12 +320,12 @@ export function ProductDetailInteractive({
                     {ratingSummary.verifiedCount === 1
                       ? "compra verificada"
                       : "compras verificadas"}
-                    )
+                    ) · <span className="underline">Ver opiniones</span>
                   </span>
                 </>
               ) : (
-                <span className="font-medium text-mute">
-                  Este producto aún no tiene reseñas de compradores verificados.
+                <span className="font-semibold text-[#047857] underline">
+                  ★ Ver opiniones del producto
                 </span>
               )}
             </a>

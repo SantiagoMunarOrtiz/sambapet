@@ -13,21 +13,21 @@ const columns = [
   {
     title: "Líneas de Negocio",
     links: [
-      { label: "Filtros de agua", href: "/products?linea=WATER_FILTERS" },
+      { label: "Filtros de agua y cartuchos", href: "/products?linea=WATER_FILTERS" },
+      { label: "Comprar filtro Geyser Euro", href: "/products/quavite-chrome-pro" },
+      { label: "Comprar cartucho de repuesto", href: "/products/cartucho-aragon-multietapa" },
       { label: "Desechables ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
-      { label: "Bolsas compostables", href: "/products?linea=ECOLOGICAL_PRODUCTS&categoria=Bolsas%20y%20Empaques" },
-      { label: "Catálogo completo", href: "/products" },
-      { label: "Ser Distribuidores", href: "/distribuidores" },
+      { label: "Quiero ser distribuidor", href: "/distribuidores" },
     ],
   },
   {
-    title: "Atención y Pedidos",
+    title: "Catálogo, Opiniones y Pedidos",
     links: [
-      { label: "Rastrear Pedido", href: "/rastrear" },
-      { label: "Reseñas de clientes", href: "/resenas" },
-      { label: "Buscar Productos", href: "/search" },
-      { label: "Carrito de Compras", href: "/cart" },
-      { label: "Finalizar Compra", href: "/checkout" },
+      { label: "Ver todo el catálogo", href: "/products" },
+      { label: "Todas las reseñas", href: "/resenas" },
+      { label: "Rastrear mi pedido", href: "/rastrear" },
+      { label: "Mi cuenta", href: "/account" },
+      { label: "Finalizar compra", href: "/checkout" },
     ],
   },
   {
