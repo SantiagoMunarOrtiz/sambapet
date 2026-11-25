@@ -202,6 +202,8 @@ export function ProductCard({
       >
         <Link
           href={`/products/${product.handle}`}
+          prefetch={true}
+          onMouseEnter={() => router.prefetch(`/products/${product.handle}`)}
           aria-label={`Ver detalles de ${product.title}`}
           className="relative block h-full w-full p-2 sm:p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
         >
@@ -359,6 +361,8 @@ export function ProductCard({
           >
             <Link
               href={`/products/${product.handle}`}
+              prefetch={true}
+              onMouseEnter={() => router.prefetch(`/products/${product.handle}`)}
               className="transition-colors hover:text-[#047857] focus-visible:outline-2 focus-visible:outline-[#047857]"
             >
               {product.title}

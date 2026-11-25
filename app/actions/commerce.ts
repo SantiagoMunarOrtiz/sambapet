@@ -2745,7 +2745,7 @@ export async function getPublishedReviewsAction(filters?: {
   rating?: number;
   verifiedOnly?: boolean;
 }) {
-  await commerceDb.ensureHydrated(true);
+  await commerceDb.ensureHydrated();
   return commerceDb.read((db) => {
     const mergedStorefrontReviews = generateStorefrontReviews357(db.reviews).map((r) => {
       const matchedProd = (db.products ?? []).find(

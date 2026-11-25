@@ -42,18 +42,41 @@ export interface ProductDetailInteractiveProps {
  *   stack with a sticky mobile purchase bar on Mobile (<768px).
  */
 export function ProductDetailInteractive({
-  product,
+  product: initialProduct,
   lineProducts = [],
   businessLineLabel,
   isEcological,
-  cardBg,
-  ratingSummary,
+  cardBg: initialCardBg,
+  ratingSummary: initialRatingSummary,
   crossSellProduct,
   children,
 }: ProductDetailInteractiveProps) {
   const router = useRouter();
   const { addItem } = useCart();
   const switcherRailRef = useRef<HTMLDivElement>(null);
+
+  const [optimisticSwitch, setOptimisticSwitch] = useState<{
+    fromHandle: string;
+    target: Product;
+  } | null>(null);
+  const product =
+    optimisticSwitch && optimisticSwitch.fromHandle === initialProduct.handle
+      ? optimisticSwitch.target
+      : initialProduct;
+  const cardBg =
+    product.cardConfig?.backgroundColor ||
+    initialCardBg ||
+    (isEcological ? "#ECFDF5" : "#F4F8FB");
+  const ratingSummary =
+    product.handle === initialProduct.handle && initialRatingSummary.count > 0
+      ? initialRatingSummary
+      : {
+          rating: product.reviewSummary?.rating ?? initialRatingSummary.rating,
+          count: product.reviewSummary?.count ?? initialRatingSummary.count,
+          verifiedCount:
+            product.reviewSummary?.verifiedCount ?? initialRatingSummary.verifiedCount,
+          badge: initialRatingSummary.badge,
+        };
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>(
     product.variants.find((v) => v.availableForSale)?.id ??
@@ -64,6 +87,14 @@ export function ProductDetailInteractive({
   const [adding, setAdding] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [added, setAdded] = useState(false);
+
+  useEffect(() => {
+    for (const item of lineProducts) {
+      if (item.handle !== product.handle) {
+        router.prefetch(`/products/${item.handle}`);
+      }
+    }
+  }, [lineProducts, product.handle, router]);
 
   const scrollSwitcherRail = (dir: -1 | 1) => {
     const rail = switcherRailRef.current;
@@ -217,6 +248,27 @@ export function ProductDetailInteractive({
                 <Link
                   key={item.id}
                   href={`/products/${item.handle}`}
+                  prefetch={true}
+                  onClick={(e) => {
+                    if (item.handle !== product.handle) {
+                      e.preventDefault();
+                      setOptimisticSwitch({
+                        fromHandle: initialProduct.handle,
+                        target: item,
+                      });
+                      setSelectedVariantId(
+                        item.variants.find((v) => v.availableForSale)?.id ??
+                          item.variants[0]?.id ??
+                          "",
+                      );
+                      setQuantity(1);
+                      try {
+                        window.history.pushState(null, "", `/products/${item.handle}`);
+                      } catch {
+                        // Ignore history error
+                      }
+                    }
+                  }}
                   aria-current={isCurrentProduct ? "page" : undefined}
                   className={cn(
                     "flex w-[225px] shrink-0 snap-start items-center gap-2.5 rounded-xl border p-2 transition-all sm:w-[250px] md:w-[260px]",

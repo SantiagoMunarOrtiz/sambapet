@@ -664,6 +664,8 @@ const FEATURED_PHOTO_OVERRIDES: Record<
   ],
 };
 
+let cachedCleanedStorefront357: CustomerReview[] | null = null;
+
 /**
  * Builds the 357 storefront-ready published reviews (333x 5★, 20x 4★, 2x 2★, 2x 1★, avg 4.90/5)
  * including the 6 real customer photo reviews at the top and merging any newly submitted
@@ -672,29 +674,45 @@ const FEATURED_PHOTO_OVERRIDES: Record<
 export function generateStorefrontReviews357(
   existingDbReviews?: CustomerReview[],
 ): CustomerReview[] {
-  const base357 = generateSyntheticTestReviews357();
-  const productPhotoIdx: Record<string, number> = {};
+  if (!cachedCleanedStorefront357) {
+    const base357 = generateSyntheticTestReviews357();
+    const productPhotoIdx: Record<string, number> = {};
 
-  const cleaned357: CustomerReview[] = base357.map((r, idx) => {
-    const cleanTitle = r.title.replace(/^\[TEST DATA\]\s*/i, "");
-    const cleanName = r.customerDisplayName.replace(/\s*\(TEST DATA\)$/i, "");
-    const overrides = FEATURED_PHOTO_OVERRIDES[r.productId];
-    const usedCount = productPhotoIdx[r.productId] ?? 0;
+    const built: CustomerReview[] = base357.map((r, idx) => {
+      const cleanTitle = r.title.replace(/^\[TEST DATA\]\s*/i, "");
+      const cleanName = r.customerDisplayName.replace(/\s*\(TEST DATA\)$/i, "");
+      const overrides = FEATURED_PHOTO_OVERRIDES[r.productId];
+      const usedCount = productPhotoIdx[r.productId] ?? 0;
 
-    if (r.rating === 5 && overrides && usedCount < overrides.length) {
-      const ov = overrides[usedCount]!;
-      productPhotoIdx[r.productId] = usedCount + 1;
+      if (r.rating === 5 && overrides && usedCount < overrides.length) {
+        const ov = overrides[usedCount]!;
+        productPhotoIdx[r.productId] = usedCount + 1;
+        return {
+          ...r,
+          id: `videcol-rev-${String(idx + 1).padStart(3, "0")}`,
+          title: ov.title,
+          comment: ov.comment,
+          customerDisplayName: ov.customerDisplayName,
+          customerEmail: "",
+          city: ov.city,
+          photoUrl: ov.photoUrl,
+          photoCaption: ov.photoCaption,
+          helpfulCount: ov.helpfulCount,
+          orderId: null,
+          orderItemId: null,
+          orderNumber: null,
+          verifiedPurchase: true,
+          isTestData: false,
+          status: "PUBLISHED",
+        };
+      }
+
       return {
         ...r,
         id: `videcol-rev-${String(idx + 1).padStart(3, "0")}`,
-        title: ov.title,
-        comment: ov.comment,
-        customerDisplayName: ov.customerDisplayName,
+        title: cleanTitle,
+        customerDisplayName: cleanName,
         customerEmail: "",
-        city: ov.city,
-        photoUrl: ov.photoUrl,
-        photoCaption: ov.photoCaption,
-        helpfulCount: ov.helpfulCount,
         orderId: null,
         orderItemId: null,
         orderNumber: null,
@@ -702,30 +720,20 @@ export function generateStorefrontReviews357(
         isTestData: false,
         status: "PUBLISHED",
       };
-    }
+    });
 
-    return {
-      ...r,
-      id: `videcol-rev-${String(idx + 1).padStart(3, "0")}`,
-      title: cleanTitle,
-      customerDisplayName: cleanName,
-      customerEmail: "",
-      orderId: null,
-      orderItemId: null,
-      orderNumber: null,
-      verifiedPurchase: true,
-      isTestData: false,
-      status: "PUBLISHED",
-    };
-  });
+    // Sort so photo reviews and newest reviews appear first
+    built.sort((a, b) => {
+      const aPhoto = a.photoUrl ? 1 : 0;
+      const bPhoto = b.photoUrl ? 1 : 0;
+      if (bPhoto !== aPhoto) return bPhoto - aPhoto;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
 
-  // Sort so photo reviews and newest reviews appear first
-  cleaned357.sort((a, b) => {
-    const aPhoto = a.photoUrl ? 1 : 0;
-    const bPhoto = b.photoUrl ? 1 : 0;
-    if (bPhoto !== aPhoto) return bPhoto - aPhoto;
-    return b.createdAt.localeCompare(a.createdAt);
-  });
+    cachedCleanedStorefront357 = built;
+  }
+
+  const cleaned357 = cachedCleanedStorefront357;
 
   // Prepend any newly submitted live reviews from db.reviews (excluding the 12 default seed IDs rev-01..rev-eco-05 to keep exact 357 baseline)
   // AUD-01: Redact private order references and customer emails on all public storefront review objects while preserving verifiedPurchase

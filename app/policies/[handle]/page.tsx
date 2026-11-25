@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 const POLICIES: Record<
   string,
@@ -142,12 +141,10 @@ async function PolicyContent({ params }: Props) {
   );
 }
 
-export default function PolicyPage(props: Props) {
+export default async function PolicyPage(props: Props) {
   return (
     <div className="bg-bone pb-20 pt-[calc(var(--header-h)+2.5rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+3.5rem)] md:pb-32">
-      <Suspense fallback={<div className="container-x py-16 text-sm text-mute">Cargando política…</div>}>
-        <PolicyContent {...props} />
-      </Suspense>
+      <PolicyContent {...props} />
     </div>
   );
 }

@@ -534,6 +534,7 @@ export class TransactionalCommerceDB {
   private state: CommerceDatabaseState | null = null;
   private lastDiskMtimeMs = 0;
   private lastPgSyncAtMs = 0;
+  private hydratingPromise: Promise<CommerceDatabaseState> | null = null;
   private historicalReviewsSynced = false;
   private lockPromise: Promise<void> = Promise.resolve();
   private readonly dataDir: string;
@@ -1175,39 +1176,47 @@ export class TransactionalCommerceDB {
 
   /**
    * Fast in-process async hydration from Neon PostgreSQL using the shared pg.Pool
-   * (avoids spawning a child Node process via execFileSync on serverless cold starts).
+   * with in-flight promise deduplication so parallel SSR calls share a single query.
    */
   async ensureHydrated(forceReload = false): Promise<CommerceDatabaseState> {
     if (!this.usePostgres) {
       return this.load(forceReload);
     }
+    const ageMs = Date.now() - this.lastPgSyncAtMs;
     const cacheFresh =
       this.state !== null &&
-      !forceReload &&
-      Date.now() - this.lastPgSyncAtMs < 1500;
+      (forceReload ? ageMs < 600 : ageMs < 8000);
     if (cacheFresh && this.state) {
       return this.state;
     }
-    try {
-      const pool = getPostgresPool();
-      const res = await pool.query(
-        `SELECT version, state_json FROM commerce_state_store WHERE id = $1 LIMIT 1`,
-        [this.pgTenantId],
-      );
-      if (res.rows.length > 0 && res.rows[0]?.state_json) {
-        const normalized = normalizeHydratedState(
-          res.rows[0].state_json as CommerceDatabaseState,
-        );
-        this.historicalReviewsSynced = true;
-        this.state = normalized;
-        this.lastPgSyncAtMs = Date.now();
-        this.persist(normalized);
-        return this.state;
-      }
-    } catch {
-      // Fallback to existing state or load()
+    if (this.hydratingPromise) {
+      return this.hydratingPromise;
     }
-    return this.load(forceReload);
+    this.hydratingPromise = (async () => {
+      try {
+        const pool = getPostgresPool();
+        const res = await pool.query(
+          `SELECT version, state_json FROM commerce_state_store WHERE id = $1 LIMIT 1`,
+          [this.pgTenantId],
+        );
+        if (res.rows.length > 0 && res.rows[0]?.state_json) {
+          const normalized = normalizeHydratedState(
+            res.rows[0].state_json as CommerceDatabaseState,
+          );
+          this.historicalReviewsSynced = true;
+          this.state = normalized;
+          this.lastPgSyncAtMs = Date.now();
+          this.persist(normalized);
+          return this.state;
+        }
+      } catch {
+        // Fallback to existing state or load()
+      } finally {
+        this.hydratingPromise = null;
+      }
+      return this.load(forceReload);
+    })();
+    return this.hydratingPromise;
   }
 
   /**

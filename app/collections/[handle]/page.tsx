@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
 import { ReviewsSection } from "@/components/sections/ReviewsSection";
 import { getCollections, getCollectionWithProducts } from "@/lib/shopify";
@@ -181,12 +180,10 @@ async function CollectionContent({ params }: Props) {
   );
 }
 
-export default function CollectionPage(props: Props) {
+export default async function CollectionPage(props: Props) {
   return (
     <div className="bg-bone pb-20 pt-[calc(var(--header-h)+2.5rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+3.5rem)] md:pb-32">
-      <Suspense fallback={<div className="container-x py-16 text-sm text-mute">Cargando colección…</div>}>
-        <CollectionContent {...props} />
-      </Suspense>
+      <CollectionContent {...props} />
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 import { getPublishedReviewsAction } from "@/app/actions/commerce";
 import { ProductCard } from "@/components/products/ProductCard";
 import { ProductDetailInteractive } from "@/components/products/ProductDetailInteractive";
@@ -46,11 +45,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 async function ProductDetailContent({ params }: Props) {
   const { handle } = await params;
-  const [product, allProducts, productReviewsData] = await Promise.all([
-    getProduct(handle),
+  const [allProducts, productReviewsData] = await Promise.all([
     getProducts({ first: 40 }),
     getPublishedReviewsAction({ productHandle: handle, verifiedOnly: true }),
   ]);
+  const product =
+    allProducts.find((p) => p.handle === handle) ?? (await getProduct(handle));
 
   if (!product) notFound();
 
@@ -513,18 +513,10 @@ async function ProductDetailContent({ params }: Props) {
   );
 }
 
-export default function ProductDetailPage(props: Props) {
+export default async function ProductDetailPage(props: Props) {
   return (
     <div className="bg-bone pb-28 pt-[calc(var(--header-h)+1.75rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+2.5rem)] md:pb-32 md:pt-[calc(var(--header-h)+3rem)]">
-      <Suspense
-        fallback={
-          <div className="container-x py-16 text-sm text-mute">
-            Cargando producto…
-          </div>
-        }
-      >
-        <ProductDetailContent {...props} />
-      </Suspense>
+      <ProductDetailContent {...props} />
     </div>
   );
 }
