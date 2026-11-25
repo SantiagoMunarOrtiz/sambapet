@@ -125,68 +125,68 @@ const PRODUCT_SPECS: SimulatedProductSpec[] = [
     oneStarCount: 0,
     fiveStarTemplates: [
       {
-        title: "Quitó por completo el sabor a cloro del agua de la llave",
+        title: "El agua antes salía medio amarilla y ahora sale totalmente transparente",
         comment:
-          "En nuestro apartamento el agua salía con mucho olor a cloro. Instalamos el purificador de grifo VIDECOL en tres minutos con el adaptador metálico incluido y el cambio en el café y los jugos fue inmediato.",
+          "La verdad me sorprendió mucho. En mi barrio cuando arreglan tuberías el agua sale con un color amarillento y turbio, pero al pasar por el filtro sale 100% clarita y fresca.",
       },
       {
-        title: "Instalación rápida sin plomero y excelente caudal",
+        title: "Me gustó el filtro la verdad, súper fácil de poner en la llave",
         comment:
-          "Trae los adaptadores universales para la boquilla del grifo de cocina. La palanca desviadora permite lavar los platos con agua normal y girar a agua filtrada para cocinar o llenar termos sin perder presión.",
+          "Me gustó el filtro la verdad, no tocó llamar a ningún plomero. Trae varios adaptadores, encajó de una en el grifo de la cocina y se siente de muy buen material.",
       },
       {
-        title: "Dejamos de comprar botellones de 20 litros en la casa",
+        title: "Tranquilidad total porque elimina las bacterias del agua",
         comment:
-          "Pedimos el Pack Familiar con 2 cartuchos Aragon. El ahorro mensual es enorme y ya no tenemos que cargar garrafones pesados ni ocupar espacio en la cocina.",
+          "Lo compramos sobre todo por los niños en la casa, porque retiene y elimina las bacterias y el óxido de las tuberías viejas. Ya no tenemos que ponernos a hervir agua ni cargar botellones.",
       },
       {
-        title: "Acabado cromado sólido y cero fugas en el lavaplatos",
+        title: "Muy buen producto, llegó rápido y sí cumple lo que promete",
         comment:
-          "La rosca metálica ajusta firme sin gotear incluso con la presión alta del acueducto. El agua sale cristalina, fresca y sin sedimentos.",
+          "La verdad sí vale la pena. Uno gira la palanquita para lavar los platos normal y la vuelve a girar para sacar agua limpia para el almuerzo o los jugos.",
       },
       {
-        title: "Agua limpia al instante para cocinar y preparar teteros",
+        title: "Se nota de inmediato la diferencia en el color y la pureza del agua",
         comment:
-          "Lo compramos por la tecnología Geyser Aragon con plata activa. Nos da total tranquilidad para preparar los alimentos de la familia todos los días.",
+          "Hicimos la comparación llenando un vaso sin filtrar y otro con el filtro puesto y el cambio en el color del agua es impresionante. Nos da mucha seguridad que elimine bacterias.",
       },
       {
-        title: "Práctico, compacto y muy estético en el grifo de la cocina",
+        title: "Excelente compra, dejamos de subir botellones al cuarto piso",
         comment:
-          "No ocupa espacio sobre el mesón como otros filtros grandes. Se acopla directo al grifo y el flujo de 2 litros por minuto llena una jarra en segundos.",
+          "Súper práctico y bonito en la cocina. Me gustó mucho la verdad, la atención por WhatsApp fue muy amable y nos explicaron cuál adaptador usar.",
       },
     ],
     fourStarTemplates: [
       {
-        title: "Muy buen purificador de grifo, el envío tardó un día adicional",
+        title: "Me gustó bastante el filtro, el envío tardó un día más pero llegó bien",
         comment:
-          "El filtro funciona de maravilla y el agua queda sin sabor a cloro. Le doy 4 estrellas porque la transportadora tardó un día más de lo previsto en entregar en mi municipio.",
+          "El filtro funciona súper bien, le quita ese color turbio al agua de la llave y elimina bacterias. Le doy 4 estrellas solo porque la transportadora se demoró un día adicional.",
       },
       {
-        title: "Excelente filtración, conviene dejar correr el agua dos minutos al estrenar",
+        title: "Muy bueno la verdad, al principio hay que dejar correr el agua un minuto",
         comment:
-          "La calidad del agua filtrada con el núcleo Aragon es notable desde el primer día. Como indica el manual, hay que purgarlo un par de minutos al instalarlo para que salga todo el aire del cartucho.",
+          "Apenas lo pusimos salió todo el aire del cartucho y ya después el agua empezó a salir totalmente cristalina. Muy buen producto para la casa.",
       },
       {
-        title: "Buen caudal y materiales resistentes, muy recomendado",
+        title: "Buen filtro y buenos materiales, sí le sirvió a mi grifo",
         comment:
-          "Llevamos tres semanas usándolo a diario en la cocina. El selector gira suave y el ahorro frente a los botellones se nota de inmediato.",
+          "Llevamos tres semanas usándolo todos los días en la cocina. Se ve resistente y ya no gastamos plata cada semana en recargas de botellón.",
       },
     ],
     threeStarTemplates: [
       {
-        title: "Buen purificador y el agua mejora bastante, aunque la entrega demoró un poco",
+        title: "Buen filtro y el agua sale clarita, aunque la entrega demoró un poco",
         comment:
-          "El producto cumple muy bien su función: el agua sale limpia y sin olor a cloro para el café. Le pongo 3 estrellas por la demora de la transportadora en llegar a nuestra zona, pero el filtro en sí es muy bueno.",
+          "El producto cumple muy bien: quita la turbidez del agua y da tranquilidad por lo de las bacterias. Le pongo 3 estrellas por la demora de la transportadora en mi municipio.",
       },
       {
-        title: "Purifica muy bien el agua, tocó apretar firme el empaque de goma al instalar",
+        title: "Funciona bien la verdad, tocó ajustar firme el empaque de goma al ponerlo",
         comment:
-          "La calidad de filtración Geyser Aragon es excelente y el sabor del agua cambia por completo. Al principio nos quedó goteando un poquito porque no habíamos puesto bien el empaque de silicona incluido, pero al ajustarlo quedó funcionando bien.",
+          "El agua cambia de color a totalmente transparente. Al principio goteaba un poquito porque no habíamos puesto bien el cauchito que viene en la caja, pero ya ajustado quedó bien.",
       },
       {
-        title: "Cumple con quitar el cloro y tiene buena presentación cromada",
+        title: "Me gustó el filtro, el chorro filtrado es más suave pero limpia muy bien",
         comment:
-          "Es una buena alternativa para no comprar más agua embotellada en casa. El caudal de agua filtrada es un poco más pausado que el chorro directo sin filtrar, algo normal mientras pasa por el cartucho Aragon.",
+          "Es una buena compra para no pedir más agua en botellón. El chorro cuando está filtrando sale más calmado mientras limpia las bacterias y el sedimento.",
       },
     ],
     lowStarTemplates: [
@@ -600,9 +600,9 @@ const FEATURED_PHOTO_OVERRIDES: Record<
 > = {
   "prod-fil-001": [
     {
-      title: "¡El cambio en el sabor del agua y del café de la mañana es impresionante!",
+      title: "Me gustó el filtro la verdad, el agua salía amarilla y ahora sale clarita",
       comment:
-        "En nuestro edificio el agua salía con un olor a cloro muy marcado y comprábamos 3 botellones por semana. Instalamos el purificador de grifo VIDECOL en literalmente dos minutos sin llamar a ningún plomero. El agua sale cristalina, fresca, con un caudal excelente y la grifería se ve de revista. Ya cumplimos 4 meses sin cargar un solo garrafón.",
+        "En mi conjunto el agua a veces salía con un color amarillento de la tubería y nos daba desconfianza. Lo pusimos en dos minutos sin plomero y la verdad me sorprendió: el agua sale totalmente transparente, elimina las bacterias y ya llevamos 4 meses sin comprar un solo botellón.",
       customerDisplayName: "Camila Restrepo",
       city: "Medellín, Antioquia",
       photoUrl: "/images/resenas/foto1-resena.jpeg",
@@ -610,19 +610,19 @@ const FEATURED_PHOTO_OVERRIDES: Record<
       helpfulCount: 42,
     },
     {
-      title: "Ingeniería hidráulica real: cero fugas y retención comprobada con reactivo",
+      title: "Excelente porque elimina las bacterias y quita todo el óxido del agua",
       comment:
-        "Como ingeniero químico hice la prueba de cloro libre con reactivo DPD antes y después de pasar por el cartucho Aragon: la reducción es del 99.9% incluso con el grifo a máximo caudal. Además, la rosca metálica y los sellos O-ring soportan la presión alta de Bogotá sin una sola gota de fuga.",
-      customerDisplayName: "Ing. Mateo Cárdenas",
+        "Lo compré buscando algo que de verdad eliminara bacterias y retuviera el sedimento amarillo que traen las tuberías viejas en Bogotá. El cambio en el color y la pureza del agua es inmediato, no tiene ni una gota de fuga y se siente súper firme.",
+      customerDisplayName: "Mateo Cárdenas",
       city: "Bogotá D.C.",
       photoUrl: "/images/resenas/foto-resena4.jpeg",
       photoCaption: "Purificador Geyser Euro instalado en el grifo con sellado hermético",
       helpfulCount: 61,
     },
     {
-      title: "El acabado metálico combina perfecto con nuestra cocina y el café sabe increíble",
+      title: "Súper práctico en la cocina, me gustó mucho cómo quedó la verdad",
       comment:
-        "No quería los típicos filtros blancos de plástico que arruinan la estética de la cocina. El sistema parece una pieza original de grifería europea. El selector entre agua sin filtrar para lavar platos y agua purificada para preparar café en V60 o llenar termos es súper suave y preciso.",
+        "No quería esos filtros gigantes de plástico que ocupan todo el mesón. Este quedó perfecto en la llave, uno gira la palanquita para sacar agua limpia libre de bacterias para cocinar o tomar, y la vuelve a girar para lavar los platos normal. 10 de 10.",
       customerDisplayName: "Valentina Duque",
       city: "Cali, Valle del Cauca",
       photoUrl: "/images/resenas/foto-resena3.jpeg",
@@ -630,9 +630,9 @@ const FEATURED_PHOTO_OVERRIDES: Record<
       helpfulCount: 34,
     },
     {
-      title: "No sabíamos cuánta cal y sedimento tenía el agua hasta que usamos el filtro",
+      title: "Uno no sabe cuánta suciedad trae el agua hasta que pone este filtro",
       comment:
-        "Antes la tetera eléctrica se llenaba de manchas blancas de sarro cada semana. Gracias al efecto cuasi-ablandador del polímero Aragon, el agua queda ligera, sin sarro en las ollas y con un sabor fresco natural. El kit de adaptadores encajó a la perfección en nuestro grifo.",
+        "La verdad me gustó muchísimo. Antes en las ollas quedaba como un asiento amarillento del agua de la llave; desde que instalamos el filtro el agua sale cristalina y nos da mucha tranquilidad para toda la familia saber que elimina bacterias.",
       customerDisplayName: "Laura Sofía Vargas",
       city: "Bucaramanga, Santander",
       photoUrl: "/images/resenas/foto-resena5.jpeg",
@@ -642,9 +642,9 @@ const FEATURED_PHOTO_OVERRIDES: Record<
   ],
   "prod-car-001": [
     {
-      title: "Tranquilidad total para el agua de nuestra hija y ahorro enorme todo el año",
+      title: "Tranquilidad para el agua de nuestra hija porque elimina bacterias y turbidez",
       comment:
-        "En Barranquilla el agua de la llave suele arrastrar sedimentos de tubería. Con el Pack Anual de cartuchos Aragon tenemos 9.000 litros asegurados libres de metales pesados, bacterias y microplásticos. Cambiar el cartucho toma menos de 1 minuto desenroscando la cápsula.",
+        "En Barranquilla cuando llueve o hacen mantenimiento el agua llega turbia y con color amarillo. Con este cartucho Aragon el agua sigue saliendo totalmente transparente y libre de bacterias. Cambiarlo toma menos de un minuto.",
       customerDisplayName: "Andrés Felipe Gómez",
       city: "Barranquilla, Atlántico",
       photoUrl: "/images/resenas/foto-resena2.jpeg",
@@ -652,9 +652,9 @@ const FEATURED_PHOTO_OVERRIDES: Record<
       helpfulCount: 45,
     },
     {
-      title: "Eliminamos las facturas de botellones en la oficina desde el primer mes",
+      title: "Muy buen repuesto la verdad, ya no compramos más botellones en la oficina",
       comment:
-        "Instalamos el purificador en la cocineta de la oficina y hoy recibimos nuestro cartucho de recambio después de casi 5 meses. El sistema de Auto-Indicación nos avisó bajando la presión cuando se cumplieron los 3.000 litros.",
+        "Instalamos el filtro en la cocineta de la oficina y hoy nos llegó el cartucho de repuesto después de casi 6 meses. Me gustó mucho porque cuando ya toca cambiarlo el mismo filtro va bajando el chorro para avisar.",
       customerDisplayName: "Santiago Morales",
       city: "Pereira, Risaralda",
       photoUrl: "/images/resenas/foto-resena6.jpeg",

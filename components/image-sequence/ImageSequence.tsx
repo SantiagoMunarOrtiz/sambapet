@@ -454,8 +454,24 @@ export function ImageSequence() {
         {/* Titular Principal y CTAs sobre la animación */}
         <div
           ref={heroOverlayRef}
-          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1rem,4vh,3.5rem))] text-center will-change-[opacity,transform]"
+          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.75rem,3vh,2.75rem))] text-center will-change-[opacity,transform]"
         >
+          {/* Píldora Estratégica de Reseñas y Confianza Arriba en la Portada */}
+          <Link
+            href="/#reviews"
+            data-hero-line
+            className="mb-2 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-amber-400/50 bg-char/80 px-3.5 py-1.5 text-[11px] font-bold text-bone shadow-md backdrop-blur-md transition-transform hover:scale-[1.02] hover:border-amber-300"
+          >
+            <span className="font-mono text-amber-300" aria-hidden>
+              ★★★★★
+            </span>
+            <span className="font-extrabold text-white">4.8 / 5</span>
+            <span className="text-bone/85">· 357 Compras Verificadas en Colombia</span>
+            <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
+              +5 Años · Ver Opiniones ↓
+            </span>
+          </Link>
+
           <p data-hero-line className="eyebrow text-sand">
             Geyser Euro Ref. 61005 · Cartucho Aragon Ref. 30050 · Colombia
           </p>

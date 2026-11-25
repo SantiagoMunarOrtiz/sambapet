@@ -29,10 +29,10 @@ export default async function HomePage() {
   return (
     <>
       <ImageSequence />
-      <ManufacturingSection />
-      <BrandFilmSection />
       <ProductsSection products={products} collections={collections} />
       <ReviewsSection />
+      <BrandFilmSection />
+      <ManufacturingSection />
       <QualitySection />
       <FinalCtaSection />
     </>

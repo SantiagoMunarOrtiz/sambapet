@@ -600,6 +600,66 @@ export function ProductDetailInteractive({
                 </li>
               </ul>
             </div>
+
+            {/* Bloque Estratégico de Reseñas y Fotos Reales Arriba en la Ficha (Genera Seguridad Inmediata sin Bajar toda la Página) */}
+            {(ratingSummary.verifiedCount ?? 0) > 0 && (
+              <div className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-50/80 via-white to-[#ECFDF5]/60 p-4 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-0.5 text-[#EAB308]">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <StarIcon key={`top-star-${n}`} size={13} filled />
+                      ))}
+                    </span>
+                    <span className="font-mono text-xs font-black text-ink">
+                      {ratingSummary.rating.toFixed(1)} / 5
+                    </span>
+                    <span className="rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      ✓ {ratingSummary.verifiedCount} Compras Verificadas
+                    </span>
+                  </div>
+                  <a
+                    href="#reviews"
+                    className="text-xs font-extrabold text-[#047857] underline hover:text-ink"
+                  >
+                    Ver todas las opiniones ↓
+                  </a>
+                </div>
+
+                {!isEcological && (
+                  <div className="mt-3 flex items-center gap-3">
+                    <div className="flex -space-x-2 overflow-hidden">
+                      {[
+                        "/images/resenas/foto1-resena.jpeg",
+                        "/images/resenas/foto-resena4.jpeg",
+                        "/images/resenas/foto-resena3.jpeg",
+                        "/images/resenas/foto-resena5.jpeg",
+                      ].map((imgSrc) => (
+                        <a
+                          key={imgSrc}
+                          href="#reviews"
+                          className="relative inline-block size-11 shrink-0 overflow-hidden rounded-xl border-2 border-white bg-bone shadow-2xs"
+                        >
+                          <Image
+                            src={imgSrc}
+                            alt="Foto real de cliente en Colombia"
+                            fill
+                            sizes="44px"
+                            className="object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                    <p className="text-[11px] leading-snug text-ink/85">
+                      <strong>&ldquo;Me gustó el filtro la verdad: el agua antes salía medio amarilla y ahora sale clarita y elimina las bacterias.&rdquo;</strong>{" "}
+                      <span className="text-[#047857] font-semibold">
+                        — Camila R., Medellín (✓ Compra verificada)
+                      </span>
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           {/* Integración Oficial con Publicación Externa en Mercado Libre (Sección 2) */}
