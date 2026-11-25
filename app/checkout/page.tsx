@@ -267,9 +267,13 @@ export default function CheckoutPage() {
           const codeToUse = cleanCode || "VIDECOL5";
           setDiscountInput((prev) => prev || codeToUse);
           setAppliedDiscountCode((prev) => prev || codeToUse);
-        } else if (cleanCode && cleanCode !== "VIDECOL5") {
-          setDiscountInput((prev) => prev || cleanCode);
-          setAppliedDiscountCode((prev) => prev || cleanCode);
+        } else {
+          setDiscountInput((prev) => (prev === "VIDECOL5" ? "" : prev));
+          setAppliedDiscountCode((prev) => (prev === "VIDECOL5" ? "" : prev));
+          if (cleanCode && cleanCode !== "VIDECOL5") {
+            setDiscountInput((prev) => prev || cleanCode);
+            setAppliedDiscountCode((prev) => prev || cleanCode);
+          }
         }
       } catch {
         // Ignore storage error
@@ -1476,14 +1480,14 @@ export default function CheckoutPage() {
             <button
               type="submit"
               disabled={isPending}
-              className="btn mt-5 w-full bg-[#047857] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#065f46] disabled:opacity-50"
+              className="btn mt-5 h-auto min-h-12 w-full whitespace-normal bg-[#047857] px-4 py-3 text-center text-xs font-bold leading-snug text-white shadow-md hover:bg-[#065f46] disabled:opacity-50 sm:text-sm"
             >
               {isPending
                 ? "Procesando tu pedido de forma segura…"
                 : isFullPrepaidOnline
                   ? `Pagar Ahora con Envío Gratis · $${amountDueNowCop.toLocaleString("es-CO")} COP`
                   : isCodShippingPrepaid
-                    ? `Pagar Envío Ahora ($${amountDueNowCop.toLocaleString("es-CO")} COP) y Productos al Recibir`
+                    ? `Pagar Envío Ahora · $${amountDueNowCop.toLocaleString("es-CO")} COP`
                     : `Confirmar Pedido Contra Entrega · $${totalCop.toLocaleString("es-CO")} COP`}
             </button>
 
