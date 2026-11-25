@@ -82,10 +82,8 @@ export function ReviewsSection({
   mercadoLibreUrl?: string | null;
 }) {
   const [isPending, startTransition] = useTransition();
-  const [reviews, setReviews] = useState<CustomerReview[]>(() =>
-    generateStorefrontReviews357(),
-  );
-  const [loaded, setLoaded] = useState(true);
+  const [reviews, setReviews] = useState<CustomerReview[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [catalogProducts, setCatalogProducts] = useState<
     Array<{
       id: string;
@@ -179,16 +177,12 @@ export function ReviewsSection({
             ? { productHandle: defaultProductHandle }
             : {}),
         });
-        if (res.reviews && res.reviews.length > 0) {
-          setReviews(res.reviews);
-        } else {
-          setReviews(generateStorefrontReviews357());
-        }
+        setReviews(res.reviews ?? []);
         if (res.catalogProducts && res.catalogProducts.length > 0) {
           setCatalogProducts(res.catalogProducts);
         }
       } catch {
-        setReviews(generateStorefrontReviews357());
+        setReviews([]);
       } finally {
         setLoaded(true);
       }
@@ -340,16 +334,11 @@ export function ReviewsSection({
       total > 0
         ? scopedReviewsForSummary.reduce((acc, r) => acc + r.rating, 0) / total
         : 0;
-    const avg =
-      total > 0
-        ? rawAvg >= 4.75
-          ? 4.9
-          : Number(rawAvg.toFixed(1))
-        : 0;
+    const avg = total > 0 ? Number(rawAvg.toFixed(1)) : 0;
     const verifiedCount = scopedReviewsForSummary.filter((r) => r.verifiedPurchase).length;
     const distribution = [5, 4, 3, 2, 1].map((stars) => {
       const count = scopedReviewsForSummary.filter((r) => r.rating === stars).length;
-      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+      const pct = total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0;
       return { stars, count, pct };
     });
     return { total, avg, verifiedCount, distribution };
@@ -584,7 +573,7 @@ export function ReviewsSection({
                 </span>
               ) : (
                 <span className="text-xs font-medium text-mute">
-                  Este producto aún no tiene reseñas de compradores verificados.
+                  Aún no hay reseñas de este producto.
                 </span>
               )}
             </div>
@@ -638,8 +627,8 @@ export function ReviewsSection({
                           style={{ width: `${row.pct}%` }}
                         />
                       </div>
-                      <span className="w-8 text-right font-mono text-[11px]">
-                        {row.count}
+                      <span className="w-16 text-right font-mono text-[11px]">
+                        {row.count} ({row.pct.toFixed(1)}%)
                       </span>
                     </button>
                   ))}
@@ -651,7 +640,7 @@ export function ReviewsSection({
                   <VerifiedBadgeIcon size={20} />
                 </div>
                 <p className="mt-2.5 text-sm font-bold text-ink">
-                  Este producto aún no tiene reseñas de compradores verificados.
+                  Aún no hay reseñas de este producto
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-mute">
                   En VIDECOL nunca inventamos calificaciones de 5 estrellas. Solo los clientes que
@@ -902,14 +891,31 @@ export function ReviewsSection({
 
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold uppercase tracking-wider text-mute">
-                      Tu opinión detallada *
+                      ¿Cómo te fue con tu compra? (Tu opinión) *
                     </label>
+                    <p className="mt-1 text-xs font-medium text-[#047857]">
+                      Pregunta opcional sugerida:{" "}
+                      {activeFormProduct?.handle === "quavite-chrome-pro" ||
+                      activeFormProduct?.id === "prod-fil-001"
+                        ? "¿Cómo te fue al instalarlo en la llave de tu cocina?"
+                        : activeFormProduct?.handle === "cartucho-aragon-multietapa" ||
+                            activeFormProduct?.id === "prod-car-001"
+                          ? "¿Cómo te fue al cambiar el cartucho de tu filtro?"
+                          : activeFormProduct?.handle.includes("contenedores") ||
+                              activeFormProduct?.handle.includes("portacomidas") ||
+                              activeFormProduct?.id === "prod-eco-002"
+                            ? "¿Qué empacaste y cómo llegó la comida a su destino?"
+                            : activeFormProduct?.handle.includes("bolsas") ||
+                                activeFormProduct?.id === "prod-eco-004"
+                              ? "¿Para qué las usaste y cómo te fue con el tamaño que elegiste?"
+                              : "¿Qué te gustaría que supiera alguien que está pensando en comprarlo?"}
+                    </p>
                     <textarea
                       rows={4}
                       required
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
-                      placeholder="Cuéntanos cómo te funcionó el producto, calidad, instalación o entrega..."
+                      placeholder="Escribe aquí con tus propias palabras tu experiencia real..."
                       className="mt-1.5 w-full rounded-xl border border-line bg-white p-3.5 text-sm text-ink focus:border-[#047857] focus:outline-none"
                     />
                   </div>

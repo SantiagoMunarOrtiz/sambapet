@@ -140,6 +140,10 @@ export default function CheckoutPage() {
   const [legacyCodDraftDetected, setLegacyCodDraftDetected] = useState(false);
   // Consentimiento comercial opcional, desmarcado por defecto (Ley 1581 de 2012 y Ley 2300 de 2023)
   const [marketingConsent, setMarketingConsent] = useState(false);
+  // Recordatorio configurable de reposición de cartucho Aragon (90, 180 o 365 días)
+  const [cartridgeReplenishmentReminderDays, setCartridgeReplenishmentReminderDays] = useState<
+    90 | 180 | 365 | null
+  >(180);
   const idempotencyNonceRef = useRef<string>("");
 
   // Inline field errors
@@ -504,6 +508,7 @@ export default function CheckoutPage() {
           codPaymentMode: resolvedCodMode,
           paymentMethodLabel: resolvedMethodLabel,
           checkoutIdempotencyKey,
+          cartridgeReplenishmentReminderDays,
           marketingConsent,
         });
 
@@ -1311,10 +1316,43 @@ export default function CheckoutPage() {
                 )}
               </div>
 
-              <div className="mt-4 space-y-2 rounded-xl border border-line bg-bone/40 p-3.5 text-xs text-mute">
+              <div className="mt-4 space-y-2.5 rounded-xl border border-line bg-bone/40 p-3.5 text-xs text-mute">
                 <p className="text-[11px] font-medium text-ink">
                   ✓ Recibirás en tu correo los avisos operativos del estado de tu pedido y guía de transporte.
                 </p>
+
+                {/* Selector de Recordatorio de Reposición de Cartucho Aragon (90 / 180 / 365 días) */}
+                <div className="rounded-xl border border-emerald-800/15 bg-white p-3">
+                  <label
+                    htmlFor="co-replenishment"
+                    className="block text-xs font-bold text-ink"
+                  >
+                    🔄 ¿Cuándo quieres que te recordemos cambiar tu cartucho Aragon (Ref. 30050)?
+                  </label>
+                  <select
+                    id="co-replenishment"
+                    value={cartridgeReplenishmentReminderDays ?? "NONE"}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCartridgeReplenishmentReminderDays(
+                        val === "90"
+                          ? 90
+                          : val === "180"
+                            ? 180
+                            : val === "365"
+                              ? 365
+                              : null,
+                      );
+                    }}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-line bg-bone/30 px-3 text-xs font-semibold text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                  >
+                    <option value="180">En 6 meses (180 días · recomendado para hogar promedio)</option>
+                    <option value="90">En 3 meses (90 días · uso familiar intensivo)</option>
+                    <option value="365">En 12 meses (365 días · si compraste Pack x3 o Familiar)</option>
+                    <option value="NONE">No deseo recordatorio de reposición</option>
+                  </select>
+                </div>
+
                 <div className="flex items-start gap-2.5 pt-1">
                   <input
                     id="marketing-consent"

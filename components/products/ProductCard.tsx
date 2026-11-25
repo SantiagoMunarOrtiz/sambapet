@@ -437,27 +437,35 @@ export function ProductCard({
 
         {/* 3. Footer Anclado al Fondo (mt-auto): Oferta Antes/Después en COP + Bono VIDECOL5 + Envío + Botones 50/50 */}
         <div className="mt-auto border-t border-line pt-3.5">
-          {/* Fila de Estrellas + Ver Opiniones junto al Precio */}
+          {/* Fila de Estrellas + Ver Opiniones junto al Precio (Si tiene 0 opiniones, omite promedio y estrellas) */}
           <div className="mb-2 flex items-center justify-between gap-2">
             <Link
               href={`/products/${product.handle}#reviews`}
               className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#047857] hover:underline"
             >
-              <span className="flex items-center gap-0.5 text-[#EAB308]">
-                <StarIcon size={12} />
-                <span className="font-mono text-ink">
-                  {(ratingSummary.verifiedCount ?? 0) > 0
-                    ? ratingSummary.rating.toFixed(1)
-                    : "4.8"}
+              {(ratingSummary.verifiedCount ?? 0) > 0 ? (
+                <>
+                  <span className="flex items-center gap-0.5 text-[#EAB308]">
+                    <StarIcon size={12} />
+                    <span className="font-mono text-ink">
+                      {ratingSummary.rating.toFixed(1)}
+                    </span>
+                  </span>
+                  <span className="underline">
+                    Ver opiniones ({ratingSummary.verifiedCount})
+                  </span>
+                </>
+              ) : (
+                <span className="text-mute underline hover:text-[#047857]">
+                  Aún no hay reseñas · Ver opiniones
                 </span>
-              </span>
-              <span className="underline">Ver opiniones</span>
+              )}
             </Link>
-            <span className="text-[10px] font-semibold text-mute">
-              {(ratingSummary.verifiedCount ?? 0) > 0
-                ? `${ratingSummary.verifiedCount} verificadas`
-                : "Opiniones del producto"}
-            </span>
+            {(ratingSummary.verifiedCount ?? 0) > 0 && (
+              <span className="text-[10px] font-semibold text-mute">
+                ✓ Verificadas
+              </span>
+            )}
           </div>
 
           <div className="flex items-end justify-between gap-2">

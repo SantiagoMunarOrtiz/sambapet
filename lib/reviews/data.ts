@@ -173,30 +173,28 @@ export const PRODUCT_METADATA_BADGES: Record<
 
 export function getProductRatingSummary(
   handle: string,
-  liveSummary?: { rating: number; count: number; verifiedCount: number },
+  liveSummary?: { rating: number; count: number; verifiedCount: number } | null,
 ): ProductRatingSummary {
   const meta = PRODUCT_METADATA_BADGES[handle] ?? {
     badge: "Catálogo Oficial VIDECOL",
     salesNote: "Despacho nacional en Colombia",
-    defaultCount: 42,
-    defaultRating: 4.8,
+    defaultCount: 0,
+    defaultRating: 0,
   };
-  const hasLiveVerified = (liveSummary?.verifiedCount ?? 0) > 0;
-  const count = hasLiveVerified
-    ? (liveSummary?.count ?? meta.defaultCount)
-    : meta.defaultCount;
-  const rating = hasLiveVerified
-    ? (liveSummary?.rating ?? meta.defaultRating)
-    : meta.defaultRating;
-  const verifiedCount = hasLiveVerified
-    ? (liveSummary?.verifiedCount ?? meta.defaultCount)
-    : meta.defaultCount;
+
+  const count = liveSummary !== undefined && liveSummary !== null ? (liveSummary.count ?? 0) : 0;
+  const verifiedCount =
+    liveSummary !== undefined && liveSummary !== null ? (liveSummary.verifiedCount ?? 0) : 0;
+  const rating =
+    count > 0 && liveSummary
+      ? Number((liveSummary.rating ?? 0).toFixed(1))
+      : 0;
 
   return {
     rating,
     count,
     verifiedCount,
-    recommendPercent: count > 0 ? Math.min(100, Math.round((rating / 5) * 100)) : 98,
+    recommendPercent: count > 0 ? Math.min(100, Math.round((rating / 5) * 100)) : 0,
     badge: meta.badge,
     salesNote: meta.salesNote,
   };

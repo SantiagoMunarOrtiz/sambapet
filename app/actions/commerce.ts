@@ -1000,6 +1000,7 @@ export async function submitCheckoutOrderAction(input: {
   codPaymentMode?: CodPaymentMode;
   transferChannel?: TransferChannelCode | null;
   checkoutIdempotencyKey?: string | null;
+  cartridgeReplenishmentReminderDays?: 90 | 180 | 365 | null;
   paymentMethodLabel: string;
   marketingConsent?: boolean;
 }) {
@@ -1103,6 +1104,7 @@ export async function submitCheckoutOrderAction(input: {
     codPaymentMode: input.codPaymentMode,
     transferChannel: input.transferChannel,
     checkoutIdempotencyKey: input.checkoutIdempotencyKey,
+    cartridgeReplenishmentReminderDays: input.cartridgeReplenishmentReminderDays,
     enforceActiveModalitiesOnly: true,
     paymentMethodLabel: input.paymentMethodLabel,
     autoConfirmPayment: false,
@@ -2548,13 +2550,25 @@ export async function getPublishedReviewsAction(filters?: {
   rating?: number;
   verifiedOnly?: boolean;
 }) {
-  await commerceDb.ensureHydrated();
+  await commerceDb.ensureHydrated(true);
   return commerceDb.read((db) => {
-    const mergedStorefrontReviews = generateStorefrontReviews357(db.reviews);
+    // Synchronize review productHandle with stable productId so slug/title edits in /admin never desynchronize header vs review list
+    const syncedReviews = (db.reviews ?? []).map((r) => {
+      const matchedProd = (db.products ?? []).find(
+        (p) => p.id === r.productId || p.handle === r.productHandle,
+      );
+      if (!matchedProd) return r;
+      return {
+        ...r,
+        productId: matchedProd.id,
+        productHandle: matchedProd.handle,
+        productTitle: matchedProd.title,
+      };
+    });
     const summaryData = getPublishedReviewsAndSummary(
       {
         ...db,
-        reviews: mergedStorefrontReviews,
+        reviews: syncedReviews,
       },
       filters,
     );

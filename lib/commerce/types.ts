@@ -848,6 +848,12 @@ export interface Order {
   attributionMedium?: string | null;
   attributionCampaign?: string | null;
   attributionDevice?: "MOBILE" | "TABLET" | "DESKTOP" | null;
+  /** Customer-chosen cartridge replenishment reminder cadence in days (90, 180, or 365) */
+  cartridgeReplenishmentReminderDays?: 90 | 180 | 365 | null;
+  /** Scheduled ISO timestamp for the cartridge replenishment reminder */
+  cartridgeReplenishmentScheduledFor?: string | null;
+  /** ISO timestamp when the cartridge replenishment reminder was dispatched */
+  cartridgeReplenishmentSentAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

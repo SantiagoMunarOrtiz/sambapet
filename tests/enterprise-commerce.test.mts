@@ -83,6 +83,7 @@ import {
   deleteStaffAccount,
   deleteSupplierRecord,
   deleteWarehouseRecord,
+  evaluateAndSendCartridgeReplenishmentReminders,
   evaluateDiscountCode,
   evaluateShippingLabelEligibility,
   expireStaleReservations,
@@ -5990,6 +5991,304 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "Must suspend Stage 2 cart reminder while customer has a transfer pending verification",
       );
       assert.ok((suspendedPass.suspendedByPendingOrderCount ?? 0) >= 1);
+    },
+  );
+
+  await t.test(
+    "32. Mobile E2E Sales Audit (auditoria-ventas-mobile.md): Android Slow-4G Journey -> Cart Abandonment -> Email Recovery -> Double Gateway Approval Webhook Idempotency -> Cartridge Replenishment Automation & PII-Free Mobile Funnel",
+    async () => {
+      await commerceDb.resetToSeed();
+
+      const t0Ms = Date.parse("2026-11-24T14:00:00.000Z"); // Tuesday 09:00 Bogotá (inside Ley 2300 window)
+
+      // 1. Mobile visitor (Android slow 4G) browses product, adds to cart, and starts checkout (PII-free telemetry)
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "android-4g-sess-001",
+        eventType: "PRODUCT_VIEW",
+        productId: "prod-fil-001",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+        deviceType: "MOBILE",
+      });
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "android-4g-sess-001",
+        eventType: "ADD_TO_CART",
+        productId: "prod-fil-001",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+        deviceType: "MOBILE",
+      });
+      await recordStorefrontTelemetryEvent({
+        sessionHash: "android-4g-sess-001",
+        eventType: "BEGIN_CHECKOUT",
+        productId: "prod-fil-001",
+        productHandle: "quavite-chrome-pro",
+        productTitle: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+        deviceType: "MOBILE",
+      });
+
+      // Verify telemetry events contain ZERO PII (no email, phone, name, or address fields)
+      const telemetryEvents = commerceDb.read((db) => db.telemetryEvents ?? []);
+      assert.equal(telemetryEvents.length, 3);
+      for (const ev of telemetryEvents) {
+        const serialized = JSON.stringify(ev);
+        assert.equal(serialized.includes("@"), false, "Telemetry must never contain emails");
+        assert.equal(serialized.includes("315"), false, "Telemetry must never contain phone numbers");
+      }
+
+      // 2. Customer enters email with opt-in consent on mobile checkout, then loses signal / abandons cart
+      const androidCart = await upsertPersistentCartSession({
+        sessionId: "android-4g-sess-001",
+        customerEmail: "cliente.android4g@videcol.co",
+        customerName: "Andrés Celular",
+        customerPhone: "+57 3155894782",
+        marketingConsent: true,
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        lastActivityAt: new Date(t0Ms).toISOString(),
+      });
+      assert.equal(androidCart.status, "ACTIVE");
+
+      // 3. After +2 hours (11:05 Bogotá), Stage 1 recovery email is sent
+      const t2hMs = t0Ms + 2 * 60 * 60 * 1000 + 5 * 60 * 1000;
+      const stage1Pass = await evaluateAndProcessAbandonedCarts({
+        nowMs: t2hMs,
+        enforceColombiaLegalWindow: true,
+        pilotTwoStage2h48h: true,
+      });
+      assert.equal(stage1Pass.emailsSentCount, 1, "Stage 1 recovery email must be sent at +2h");
+
+      // 4. Customer opens email on Android and clicks recovery link -> restores cart with current prices & stock
+      const restored = await restoreAbandonedCartByToken(androidCart.recoveryToken);
+      assert.equal(restored.ok, true, "Recovery token must restore the abandoned cart");
+      if (restored.ok) {
+        assert.equal(restored.cart.items.length, 1);
+        assert.equal(restored.cart.items[0]!.variantId, "var-fil-001-ind");
+        assert.equal(restored.cart.items[0]!.unitPriceCop, 319_999);
+      }
+
+      // 5. Customer submits order with VIDECOL5 (-5% = -$16.000 -> $303.999 COP) and selects 180-day cartridge reminder
+      const initialFilterStock = commerceDb.read((db) =>
+        getVariantAvailableStock(db, "var-fil-001-ind"),
+      );
+      assert.equal(initialFilterStock, 150);
+
+      const mobileOrder = await createCheckoutOrder({
+        nowMs: t2hMs + 60_000,
+        checkoutIdempotencyKey: "android-4g-idem-key-001",
+        customer: {
+          firstName: "Andrés",
+          lastName: "Celular",
+          email: "cliente.android4g@videcol.co",
+          phone: "+57 3155894782",
+          documentType: "CC",
+          documentNumber: "1020555666",
+          addressLine1: "Carrera 7 # 72-41",
+          city: "Bogotá D.C.",
+          department: "Cundinamarca",
+        },
+        items: [{ variantId: "var-fil-001-ind", quantity: 1 }],
+        discountCode: "VIDECOL5",
+        carrierCode: "COORDINADORA",
+        shippingCostCop: 0,
+        paymentProvider: "WOMPI",
+        codPaymentMode: "FULL_PREPAID",
+        paymentMethodLabel: "Pago 100% Online Wompi (Envío Gratis)",
+        cartridgeReplenishmentReminderDays: 180,
+        enforceActiveModalitiesOnly: true,
+      });
+
+      assert.equal(mobileOrder.total, 303_999);
+      assert.equal(mobileOrder.cartridgeReplenishmentReminderDays, 180);
+      assert.ok(mobileOrder.cartridgeReplenishmentScheduledFor);
+
+      // 6. Payment gateway communicates APPROVAL TWICE (duplicate webhook delivery)
+      const firstWebhookRes = await processAuthoritativePaymentTransition({
+        reference: mobileOrder.paymentTransactionRef,
+        orderId: mobileOrder.id,
+        rawStatus: "APPROVED",
+        amountInCents: 303_999 * 100,
+        currency: "COP",
+        externalTransactionId: "wompi-tx-android-4g-001",
+        paymentMethodType: "NEQUI",
+        provider: "WOMPI",
+        actor: "Wompi Webhook #1",
+        idempotencyKey: "wompi-evt-android-4g-dup-1",
+      });
+      assert.equal(firstWebhookRes.duplicateIgnored, false);
+      assert.equal(firstWebhookRes.paymentLifecycleStatus, "APPROVED");
+
+      const secondWebhookRes = await processAuthoritativePaymentTransition({
+        reference: mobileOrder.paymentTransactionRef,
+        orderId: mobileOrder.id,
+        rawStatus: "APPROVED",
+        amountInCents: 303_999 * 100,
+        currency: "COP",
+        externalTransactionId: "wompi-tx-android-4g-001",
+        paymentMethodType: "NEQUI",
+        provider: "WOMPI",
+        actor: "Wompi Webhook #2 (Retry)",
+        idempotencyKey: "wompi-evt-android-4g-dup-2",
+      });
+      assert.equal(
+        secondWebhookRes.duplicateIgnored,
+        true,
+        "Second approval webhook must be idempotently ignored",
+      );
+
+      // Verify: 1 single order, 1 single inventory deduction (150 -> 149), 1 single confirmation notification
+      const postPaymentState = commerceDb.read((db) => {
+        const ord = db.orders.find((o) => o.id === mobileOrder.id)!;
+        const bogLvl = db.inventoryLevels.find(
+          (l) => l.variantId === "var-fil-001-ind" && l.warehouseId === "wh-bog-01",
+        )!;
+        const orderMovements = db.inventoryMovements.filter(
+          (m) => m.relatedDocumentId === ord.id && m.category === "SALE_COMMIT",
+        );
+        const orderConfirmNotifs = db.notifications.filter(
+          (n) =>
+            n.recipient === "cliente.android4g@videcol.co" &&
+            n.eventTrigger === "order.payment_updated",
+        );
+        const cartRecord = db.abandonedCarts.find((c) => c.id === androidCart.id)!;
+        return { ord, bogLvl, orderMovements, orderConfirmNotifs, cartRecord };
+      });
+
+      assert.equal(postPaymentState.ord.paymentStatus, "paid");
+      assert.equal(postPaymentState.ord.paidAmountCop, 303_999);
+      assert.equal(postPaymentState.bogLvl.available, 149);
+      assert.equal(postPaymentState.bogLvl.committed, 1);
+      assert.equal(postPaymentState.bogLvl.reserved, 0);
+      assert.equal(
+        postPaymentState.orderMovements.length,
+        1,
+        "Exactly 1 ORDER_COMMIT inventory movement must exist despite 2 approval webhooks",
+      );
+      assert.equal(
+        postPaymentState.orderConfirmNotifs.length,
+        1,
+        "Exactly 1 payment confirmation notification must be queued",
+      );
+      assert.equal(
+        postPaymentState.cartRecord.status,
+        "CONVERTED",
+        "Abandoned cart must be marked CONVERTED upon payment approval",
+      );
+
+      // 7. Next abandonment reminder (+48h Stage 2) MUST remain cancelled!
+      const t50hMs = t0Ms + 50 * 60 * 60 * 1000; // Thursday 11:00 Bogotá
+      const stage2AfterPaidPass = await evaluateAndProcessAbandonedCarts({
+        nowMs: t50hMs,
+        enforceColombiaLegalWindow: true,
+        pilotTwoStage2h48h: true,
+      });
+      assert.equal(
+        stage2AfterPaidPass.emailsSentCount,
+        0,
+        "Stage 2 abandonment reminder must be cancelled after order is paid",
+      );
+
+      // 8. After delivery, customer writes their review from mobile; duplicate submission is blocked,
+      //    exact text & rating are preserved, average updates, and a new SKU starts at 0 reviews.
+      await updateOrderFulfillmentLifecycle({
+        orderId: mobileOrder.id,
+        fulfillmentLifecycleStatus: "DELIVERED",
+        actorEmail: CANONICAL_OWNER_EMAIL,
+      });
+
+      const mobileReview = await submitAuthenticCustomerReview({
+        productIdOrHandle: "quavite-chrome-pro",
+        variantTitle: "Unidad Individual (Filtro + 1 Cartucho)",
+        rating: 4,
+        title: "Lo instalé en la llave de mi cocina en 3 minutos",
+        comment: "El adaptador M22 encajó a la primera y el agua para el tinto ya no sabe a cloro.",
+        customerDisplayName: "Andrés Celular",
+        customerEmail: "cliente.android4g@videcol.co",
+        city: "Bogotá D.C.",
+        orderNumber: mobileOrder.orderNumber,
+      });
+      assert.equal(mobileReview.verifiedPurchase, true);
+      assert.equal(mobileReview.rating, 4);
+      assert.equal(
+        mobileReview.comment,
+        "El adaptador M22 encajó a la primera y el agua para el tinto ya no sabe a cloro.",
+      );
+
+      // Double tap / second submission of the same order + product is rejected
+      await assert.rejects(
+        () =>
+          submitAuthenticCustomerReview({
+            productIdOrHandle: "quavite-chrome-pro",
+            rating: 5,
+            title: "Intento duplicado por doble toque",
+            comment: "Segundo envío del mismo formulario desde el celular.",
+            customerDisplayName: "Andrés Celular",
+            customerEmail: "cliente.android4g@videcol.co",
+            city: "Bogotá D.C.",
+            orderNumber: mobileOrder.orderNumber,
+          }),
+        /duplicadas|ya registraste/i,
+      );
+
+      // Unpurchased product on the same order cannot be reviewed
+      await assert.rejects(
+        () =>
+          submitAuthenticCustomerReview({
+            productIdOrHandle: "vasos-ecologicos-compostables-bagazo-12oz",
+            rating: 5,
+            title: "Artículo ajeno al pedido",
+            comment: "No compré vasos en este pedido.",
+            customerDisplayName: "Andrés Celular",
+            customerEmail: "cliente.android4g@videcol.co",
+            city: "Bogotá D.C.",
+            orderNumber: mobileOrder.orderNumber,
+          }),
+        /no incluye este producto/i,
+      );
+
+      // Verify a new SKU (e.g. Portacomidas J1) starts at 0 reviews (no 4.8 / 42 default inflation)
+      const newSkuJ1 = await createCatalogProduct({
+        title: "Portacomidas en Bagazo de Caña J1",
+        handle: "portacomidas-en-bagazo-de-cana-j1",
+        sku: "ECO-J1-NEW",
+        businessLine: "ECOLOGICAL_PRODUCTS",
+        category: "Contenedores y Vajilla",
+        description: "Portacomidas biodegradable en bagazo de caña J1.",
+        sellingPrice: 24_999,
+        purchaseCost: 11_000,
+        initialWarehouseId: "wh-bog-01",
+        initialStock: 50,
+      });
+      const j1Summary = commerceDb.read((db) => {
+        const mapped = mapEnterpriseProductToStorefrontProduct(db, newSkuJ1);
+        const revSummary = getPublishedReviewsAndSummary(db, {
+          productHandle: newSkuJ1.handle,
+          verifiedOnly: true,
+        });
+        return { mapped, revSummary };
+      });
+      assert.equal(j1Summary.mapped.reviewSummary?.count, 0, "New SKU must start with 0 reviews");
+      assert.equal(j1Summary.mapped.reviewSummary?.verifiedCount, 0);
+      assert.equal(j1Summary.mapped.reviewSummary?.rating, 0, "New SKU must have 0 rating, never 4.8");
+      assert.equal(j1Summary.revSummary.totalCount, 0);
+
+      // 9. Cartridge replenishment reminder at +180 days dispatches once and cancels if customer already reordered
+      const t181dMs = t2hMs + 181 * 24 * 60 * 60 * 1000;
+      const replenishPass1 = await evaluateAndSendCartridgeReplenishmentReminders({
+        nowMs: t181dMs,
+      });
+      assert.equal(
+        replenishPass1.dispatchedCount,
+        1,
+        "180-day cartridge replenishment reminder must dispatch when due",
+      );
+      const replenishPass2 = await evaluateAndSendCartridgeReplenishmentReminders({
+        nowMs: t181dMs + 60_000,
+      });
+      assert.equal(
+        replenishPass2.dispatchedCount,
+        0,
+        "Cartridge replenishment reminder must never duplicate after being sent",
+      );
     },
   );
 

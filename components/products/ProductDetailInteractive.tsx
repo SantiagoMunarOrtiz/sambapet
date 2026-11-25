@@ -318,14 +318,17 @@ export function ProductDetailInteractive({
                   <span className="text-[#047857] font-semibold">
                     ✓ ({ratingSummary.verifiedCount}{" "}
                     {ratingSummary.verifiedCount === 1
-                      ? "compra verificada"
-                      : "compras verificadas"}
+                      ? "opinión verificada"
+                      : "opiniones verificadas"}
                     ) · <span className="underline">Ver opiniones</span>
                   </span>
                 </>
               ) : (
-                <span className="font-semibold text-[#047857] underline">
-                  ★ Ver opiniones del producto
+                <span className="font-medium text-mute">
+                  Aún no hay reseñas de este producto ·{" "}
+                  <span className="font-semibold text-[#047857] underline">
+                    Ver opiniones
+                  </span>
                 </span>
               )}
             </a>

@@ -357,22 +357,13 @@ export function mapEnterpriseProductToStorefrontProduct(
   const maxPrice = prices.length ? Math.max(...prices) : 0;
   const primaryAvailableStock = mappedVariants[0]?.availableQuantity ?? 0;
 
-  const publishedProductReviews = (db.reviews ?? []).filter(
-    (r) =>
-      !r.isTestData &&
-      r.status === "PUBLISHED" &&
-      (r.productId === ep.id || r.productHandle === ep.handle),
-  );
-  const reviewCount = publishedProductReviews.length;
-  const reviewRating =
-    reviewCount > 0
-      ? Number(
-          (
-            publishedProductReviews.reduce((acc, r) => acc + r.rating, 0) / reviewCount
-          ).toFixed(1),
-        )
-      : 0;
-  const verifiedReviewCount = publishedProductReviews.filter((r) => r.verifiedPurchase).length;
+  const productReviewSummary = getPublishedReviewsAndSummary(db, {
+    productId: ep.id,
+    productHandle: ep.handle,
+  });
+  const reviewCount = productReviewSummary.totalCount;
+  const reviewRating = productReviewSummary.averageRating;
+  const verifiedReviewCount = productReviewSummary.verifiedCount;
 
   const isEcological = (ep.businessLine ?? "WATER_FILTERS") === "ECOLOGICAL_PRODUCTS";
   const hasVerifiedSupplier = Boolean(
@@ -1872,6 +1863,7 @@ export async function createCheckoutOrder(input: {
   codPaymentMode?: CodPaymentMode;
   transferChannel?: TransferChannelCode | null;
   checkoutIdempotencyKey?: string | null;
+  cartridgeReplenishmentReminderDays?: 90 | 180 | 365 | null;
   enforceActiveModalitiesOnly?: boolean;
   nowMs?: number;
   autoConfirmPayment?: boolean;
@@ -2386,6 +2378,19 @@ export async function createCheckoutOrder(input: {
           }
         : null;
 
+    const validReplenishmentDays =
+      input.cartridgeReplenishmentReminderDays === 90 ||
+      input.cartridgeReplenishmentReminderDays === 180 ||
+      input.cartridgeReplenishmentReminderDays === 365
+        ? input.cartridgeReplenishmentReminderDays
+        : null;
+    const cartridgeReplenishmentScheduledFor = validReplenishmentDays
+      ? new Date(effectiveNowMs + validReplenishmentDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+    if (validReplenishmentDays && !orderTags.includes(`Reposición Cartucho ${validReplenishmentDays}d`)) {
+      orderTags.push(`Reposición Cartucho ${validReplenishmentDays}d`);
+    }
+
     const order: Order = {
       id: orderId,
       orderNumber,
@@ -2394,6 +2399,9 @@ export async function createCheckoutOrder(input: {
       reservationExpiresAt: reservationExpiresAtIso,
       transferChannel: resolvedTransferChannel,
       transferReconciliation,
+      cartridgeReplenishmentReminderDays: validReplenishmentDays,
+      cartridgeReplenishmentScheduledFor,
+      cartridgeReplenishmentSentAt: null,
       source: isWholesale ? "WHOLESALE" : "ONLINE",
       customerId: customer.id,
       customerName: `${customer.firstName} ${customer.lastName}`,
@@ -7372,28 +7380,67 @@ export async function restoreHistoricalCustomerReviews(input: {
 export function getPublishedReviewsAndSummary(
   db: CommerceDatabaseState,
   filters?: {
+    productId?: string;
     productHandle?: string;
     businessLine?: "ALL" | BusinessLine;
     category?: string;
     verifiedOnly?: boolean;
   },
 ) {
+  // Resolve stable product record by ID or handle so renames/slug changes never desynchronize header vs review list
+  const targetProduct =
+    (filters?.productId ||
+      (filters?.productHandle &&
+        filters.productHandle !== "all" &&
+        filters.productHandle !== "ALL"))
+      ? (db.products ?? []).find(
+          (p) =>
+            (filters?.productId && p.id === filters.productId) ||
+            (filters?.productHandle && p.handle === filters.productHandle),
+        ) ?? null
+      : null;
+
   // Never include synthetic test data (`isTestData === true`) in production review summaries
-  const allPublished = (db.reviews ?? []).filter(
-    (r) => !r.isTestData && r.status === "PUBLISHED",
-  );
+  const allPublished = (db.reviews ?? []).filter((r) => {
+    if (r.isTestData || r.status !== "PUBLISHED") return false;
+    // Prevent variant/presentation mismatch when a product was repurposed (e.g. Bolsas para mascotas 23x30cm vs 30x40cm household roll x100)
+    const ownerProd = (db.products ?? []).find(
+      (p) => p.id === r.productId || p.handle === r.productHandle,
+    );
+    if (ownerProd) {
+      const prodText = `${ownerProd.title} ${ownerProd.variants.map((v) => v.title).join(" ")}`.toLowerCase();
+      const revText = `${r.variantTitle ?? ""} ${r.title ?? ""} ${r.comment ?? ""}`.toLowerCase();
+      const isPetBagProduct =
+        prodText.includes("mascota") || prodText.includes("23x30") || prodText.includes("23 × 30");
+      const isHousehold30x40Review =
+        revText.includes("30x40") ||
+        revText.includes("30 × 40") ||
+        revText.includes("mercado") ||
+        revText.includes("orgánicos");
+      if (isPetBagProduct && isHousehold30x40Review && !r.orderId) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   const filtered = allPublished.filter((r) => {
     if (filters?.verifiedOnly && !r.verifiedPurchase) {
       return false;
     }
     if (
-      filters?.productHandle &&
-      filters.productHandle !== "all" &&
-      filters.productHandle !== "ALL" &&
-      r.productHandle !== filters.productHandle
+      (filters?.productId && filters.productId !== "all" && filters.productId !== "ALL") ||
+      (filters?.productHandle &&
+        filters.productHandle !== "all" &&
+        filters.productHandle !== "ALL")
     ) {
-      return false;
+      const matchesTarget = targetProduct
+        ? r.productId === targetProduct.id || r.productHandle === targetProduct.handle
+        : (filters?.productId && r.productId === filters.productId) ||
+          (filters?.productHandle && r.productHandle === filters.productHandle);
+      if (!matchesTarget) {
+        return false;
+      }
     }
     if (
       filters?.businessLine &&
@@ -7423,7 +7470,7 @@ export function getPublishedReviewsAndSummary(
 
   const starDistribution = [5, 4, 3, 2, 1].map((stars) => {
     const count = filtered.filter((r) => r.rating === stars).length;
-    const pct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
+    const pct = totalCount > 0 ? Number(((count / totalCount) * 100).toFixed(1)) : 0;
     return { stars, count, pct };
   });
 
@@ -7577,6 +7624,109 @@ export async function evaluateAndSendPostPurchaseReviewInvitations(options?: {
         Number(((verifiedCount / VERIFIED_REVIEWS_BUSINESS_TARGET) * 100).toFixed(1)),
       ),
       invitations: dispatched,
+    };
+  });
+}
+
+/**
+ * Evaluates and dispatches customer-chosen Cartridge Aragon (Ref. 30050) replenishment reminders
+ * (90, 180, or 365 days after purchase/delivery).
+ * - Trigger: `order.cartridgeReplenishmentReminderDays` is set and `nowMs >= Date.parse(order.cartridgeReplenishmentScheduledFor)`.
+ * - Send condition: Order is paid (`paymentStatus === "paid"`) and not cancelled/refunded, and customer is not unsubscribed.
+ * - Cancellation condition: If the customer already placed a newer paid order for a replacement cartridge (`CAR-001-UNI` / `CAR-002-PACK3`),
+ *   cancels the pending reminder without sending spam.
+ */
+export async function evaluateAndSendCartridgeReplenishmentReminders(options?: {
+  nowMs?: number;
+  actorEmail?: string;
+}) {
+  const nowMs = options?.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  return commerceDb.withTransaction((db, outbox) => {
+    const dispatched: Array<{
+      orderId: string;
+      orderNumber: string;
+      customerEmail: string;
+      reminderDays: number;
+    }> = [];
+    const cancelledByRecentPurchase: string[] = [];
+
+    for (const ord of db.orders) {
+      if (
+        !ord.cartridgeReplenishmentReminderDays ||
+        !ord.cartridgeReplenishmentScheduledFor ||
+        ord.cartridgeReplenishmentSentAt
+      ) {
+        continue;
+      }
+      if (ord.status === "cancelled" || ord.paymentStatus !== "paid") {
+        continue;
+      }
+      const scheduledMs = Date.parse(ord.cartridgeReplenishmentScheduledFor);
+      if (Number.isNaN(scheduledMs) || nowMs < scheduledMs) {
+        continue;
+      }
+      const emailLower = ord.customerEmail.trim().toLowerCase();
+      if ((db.unsubscribedEmails ?? []).includes(emailLower)) {
+        continue;
+      }
+
+      // Check if customer already bought a replacement cartridge after this order was created
+      const orderCreatedMs = Date.parse(ord.createdAt);
+      const alreadyReorderedCartridge = db.orders.some(
+        (newer) =>
+          newer.id !== ord.id &&
+          newer.customerEmail.trim().toLowerCase() === emailLower &&
+          newer.paymentStatus === "paid" &&
+          Date.parse(newer.createdAt) > orderCreatedMs &&
+          newer.items.some(
+            (it) =>
+              it.sku === "CAR-001-UNI" ||
+              it.sku === "CAR-002-PACK3" ||
+              it.sku === "KIT-001-FAM",
+          ),
+      );
+      if (alreadyReorderedCartridge) {
+        ord.cartridgeReplenishmentSentAt = `CANCELLED_BY_REORDER:${nowIso}`;
+        cancelledByRecentPurchase.push(ord.orderNumber);
+        continue;
+      }
+
+      ord.cartridgeReplenishmentSentAt = nowIso;
+      dispatched.push({
+        orderId: ord.id,
+        orderNumber: ord.orderNumber,
+        customerEmail: ord.customerEmail,
+        reminderDays: ord.cartridgeReplenishmentReminderDays,
+      });
+
+      outbox.notify({
+        idempotencyKey: `cartridge-replenish-${ord.id}-${ord.cartridgeReplenishmentReminderDays}d`,
+        channel: "EMAIL",
+        recipient: ord.customerEmail,
+        eventTrigger: "shipment.delivered",
+        title: `¿Ya pasaron ${ord.cartridgeReplenishmentReminderDays} días con tu Geyser Euro? Es momento de revisar tu cartucho Aragon 30050`,
+        body: `Hola ${ord.customerName}, programaste un recordatorio a los ${ord.cartridgeReplenishmentReminderDays} días de tu pedido ${ord.orderNumber}. Conserva tu filtro Geyser Euro 61005 y reemplaza solo el cartucho Aragon Ref. 30050 en https://www.videcol.com/products/cartucho-aragon-multietapa`,
+      });
+    }
+
+    if (dispatched.length > 0 || cancelledByRecentPurchase.length > 0) {
+      outbox.audit({
+        actorEmail: options?.actorEmail ?? "automation@videcol.co",
+        actorRole: "ADMIN",
+        action: "CARTRIDGE_REPLENISHMENT_REMINDERS_PROCESSED",
+        entityType: "CartridgeReplenishmentAutomation",
+        entityId: `batch-${dispatched.length}`,
+        summary: `Recordatorios de reposición de cartucho Aragon (Ref. 30050): ${dispatched.length} enviados, ${cancelledByRecentPurchase.length} cancelados por recompra previa.`,
+      });
+    }
+
+    return {
+      dispatchedCount: dispatched.length,
+      cancelledByRecentPurchaseCount: cancelledByRecentPurchase.length,
+      dispatched,
+      cancelledByRecentPurchase,
     };
   });
 }
