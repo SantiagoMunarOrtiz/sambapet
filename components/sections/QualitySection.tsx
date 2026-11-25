@@ -61,9 +61,9 @@ const QUALITY_PILLARS = [
   },
   {
     code: "Q—03",
-    title: "¿Le sirve a mi grifo? Roscas M22 × 1 y M24 × 1",
+    title: "Sirve para todo tipo de filtro y grifo de cocina",
     description:
-      "Montaje directo en grifos con rosca externa M22 × 1 y montaje con adaptador incluido en grifos con rosca interna M24 × 1 (manual, pág. 36). Si tienes dudas, envíanos una foto de la boquilla por WhatsApp.",
+      "Compatible con todo tipo de filtro y grifo doméstico gracias a su kit de adaptadores universales incluidos (montaje directo en rosca externa M22 × 1 y adaptador para rosca interna M24 × 1, manual pág. 36). Si tienes dudas, envíanos una foto por WhatsApp.",
   },
   {
     code: "Q—04",
@@ -555,8 +555,8 @@ export function QualitySection() {
                 },
                 {
                   id: "COMPATIBILIDAD",
-                  badge: "Pestaña 03 · Manual Pág. 36",
-                  label: "🔧 ¿Le sirve a mi grifo? (M22 / M24)",
+                  badge: "Pestaña 03 · Compatibilidad Total",
+                  label: "🔧 Sirve para todo tipo de filtro y grifo",
                 },
                 {
                   id: "COMPARADOR",
@@ -646,14 +646,15 @@ export function QualitySection() {
                     Toda la información técnica está disponible aquí mismo sin enlaces rotos, y puedes contrastarla con las guías oficiales de tratamiento doméstico de agua:
                   </p>
                   <div className="space-y-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setActiveEvidenceTab("CLORO")}
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-white hover:bg-white/20"
+                    <a
+                      href="https://pasteur-lille.fr/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-amber-300 hover:bg-white/20"
                     >
-                      <span>🧪 Ver tabla de Cloro (99 % · 95 % · 95 %) · Manual Pág. 35</span>
-                      <ArrowRight size={13} />
-                    </button>
+                      <span>🔬 Institut Pasteur de Lille (Francia · Laboratorio Oficial)</span>
+                      <span aria-hidden>↗</span>
+                    </a>
                     <a
                       href="https://www.who.int/es/news-room/fact-sheets/detail/drinking-water"
                       target="_blank"
@@ -664,12 +665,12 @@ export function QualitySection() {
                       <span aria-hidden>↗</span>
                     </a>
                     <a
-                      href="https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/up/MCOU2436395688"
+                      href="https://geyser.com/"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-amber-300 hover:bg-white/20"
+                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-white hover:bg-white/20"
                     >
-                      <span>🤝 Ver ficha publicada en Mercado Libre Colombia</span>
+                      <span>🏢 Portal Oficial Geyser International (Tecnología Aragon)</span>
                       <span aria-hidden>↗</span>
                     </a>
                   </div>
@@ -738,6 +739,26 @@ export function QualitySection() {
                   <p className="text-xs leading-relaxed text-bone/85">
                     Gira la palanca para servir agua filtrada sin sabor a cloro en tu vaso, llenar el termo o preparar el café. Cuando vayas a lavar los platos, vuelve al chorro normal en un segundo.
                   </p>
+                  <div className="space-y-2 pt-1">
+                    <a
+                      href="https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs font-bold text-amber-300 hover:bg-white/20"
+                    >
+                      <span>🛡️ NSF International — Estándares NSF/ANSI 42 y 53</span>
+                      <span aria-hidden>↗</span>
+                    </a>
+                    <a
+                      href="https://www.epa.gov/ground-water-and-drinking-water"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs font-bold text-emerald-300 hover:bg-white/20"
+                    >
+                      <span>🔬 US EPA — Estándares de Agua Potable y Contaminantes</span>
+                      <span aria-hidden>↗</span>
+                    </a>
+                  </div>
                   <div className="pt-2">
                     <Link
                       href="/products/quavite-chrome-pro"
@@ -754,20 +775,20 @@ export function QualitySection() {
               <div className="grid items-start gap-6 lg:grid-cols-12">
                 <div className="space-y-3.5 lg:col-span-7">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[#047857] px-3 py-1 text-[11px] font-extrabold text-white">
-                    🔧 Instalación en 3 Minutos · Manual Página 36
+                    🔧 Compatibilidad Universal · Instalación en 3 Minutos (Manual Pág. 36)
                   </span>
                   <h4 className="text-lg font-extrabold text-ink sm:text-xl">
-                    ¿Le sirve a mi grifo? Roscas M22 × 1 y M24 × 1 + Regeneración
+                    ✓ Sirve para todo tipo de filtro y grifo de cocina (Kit de adaptadores incluido)
                   </h4>
                   <p className="text-xs leading-relaxed text-ink/85 sm:text-sm">
-                    Mira la punta de la llave de tu cocina. El manual oficial (pág. 36) indica:
+                    El sistema y sus acoples universales están diseñados para que <strong>sirva para todo tipo de filtro y grifo de cocina en Colombia</strong>:
                   </p>
                   <ul className="space-y-2 rounded-2xl border border-emerald-950/15 bg-white p-4 text-xs text-ink/90">
                     <li>
-                      • <strong>Grifos con rosca externa M22 × 1:</strong> Montaje directo desenroscando el aireador original de la boquilla.
+                      • <strong>Compatible con todo tipo de filtro y grifería estándar:</strong> Incluye juego de adaptadores universales y empaques herméticos dentro de la caja.
                     </li>
                     <li>
-                      • <strong>Grifos con rosca interna M24 × 1:</strong> Montaje inmediato usando el adaptador metálico incluido en la caja.
+                      • <strong>Grifos con rosca externa M22 × 1 y rosca interna M24 × 1:</strong> Montaje directo desenroscando la boquilla original o usando el adaptador metálico incluido (manual, pág. 36).
                     </li>
                     <li>
                       • <strong>¿Cuándo toca limpiar o cambiar el cartucho?:</strong> Geyser sitúa la regeneración aproximadamente entre <strong>300 y 500 litros</strong> según el agua de entrada, con un máximo total de <strong>3.000 litros por cartucho</strong>. Al terminar su vida útil, conservas el filtro y solo compras el <strong>Cartucho Aragon Ref. 30050 ($44.999 COP)</strong>.

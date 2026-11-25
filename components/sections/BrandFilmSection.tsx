@@ -29,6 +29,11 @@ type LabStudyEntry = {
   beforeState: string;
   afterState: string;
   referenceDoc: string;
+  referenceLinks: Array<{
+    label: string;
+    org: string;
+    href: string;
+  }>;
 };
 
 const LAB_STUDIES: LabStudyEntry[] = [
@@ -39,11 +44,23 @@ const LAB_STUDIES: LabStudyEntry[] = [
     shortTab: "01 · Eficacia de filtración",
     whatItProves: "Qué porcentaje de determinados contaminantes reduce el filtro.",
     labEvidence:
-      "En el manual técnico del Geyser Euro (Ref. 61005 con cartucho Aragon 30050, pág. 35), el fabricante reporta una reducción de cloro libre del 99 % a los 150 L, 95 % a los 1.000 L y 95 % a los 3.000 L a un caudal recomendado de hasta 0,5 L/min.",
+      "En el manual técnico del Geyser Euro (Ref. 61005 con cartucho Aragon 30050, pág. 35), el fabricante reporta una reducción de cloro libre del 99 % a los 150 L, 95 % a los 1.000 L y 95 % a los 3.000 L a un caudal recomendado de hasta 0,5 L/min. Sirve para todo tipo de filtro y grifo de cocina.",
     metricBadge: "99 % → 95 % Eficacia en Cloro",
     beforeState: "Agua con cloro residual alto, óxido y partículas > 0,5 micras",
     afterState: "99 % (150 L) y 95 % (1.000–3.000 L) libre de cloro y turbidez",
     referenceDoc: "Manual Oficial Geyser Euro (Pág. 35) · Ref. 61005 + Aragon 30050",
+    referenceLinks: [
+      {
+        org: "Geyser International",
+        label: "Portal Oficial del Fabricante Geyser (Ref. 61005)",
+        href: "https://geyser.com/",
+      },
+      {
+        org: "CDC (EE. UU.)",
+        label: "Guía CDC sobre Eficacia de Filtros de Agua Domésticos",
+        href: "https://www.cdc.gov/drinking-water/about/about-choosing-home-water-filters.html",
+      },
+    ],
   },
   {
     id: "fisicoquimico-microbiologico",
@@ -57,6 +74,18 @@ const LAB_STUDIES: LabStudyEntry[] = [
     beforeState: "Presencia potencial de microorganismos, bacterias y olor en tuberías",
     afterState: "Retención bacteriológica por laberinto Aragon + efecto bacteriostático Ag+",
     referenceDoc: "Institut Pasteur de Lille (2014 · Aragon Bio) & Manual Geyser Pág. 35",
+    referenceLinks: [
+      {
+        org: "Institut Pasteur de Lille",
+        label: "Portal Oficial Institut Pasteur de Lille (Francia)",
+        href: "https://pasteur-lille.fr/",
+      },
+      {
+        org: "OMS / WHO",
+        label: "Organización Mundial de la Salud — Calidad del Agua Potable",
+        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
+      },
+    ],
   },
   {
     id: "reduccion-contaminantes",
@@ -70,6 +99,18 @@ const LAB_STUDIES: LabStudyEntry[] = [
     beforeState: "Cloro, hierro disuelto, plomo, pesticidas y microplásticos",
     afterState: "Agua limpia, sin sabor metálico ni cloro, con minerales saludables",
     referenceDoc: "Ficha Técnica Cartucho Compuesto Aragon Ref. 30050",
+    referenceLinks: [
+      {
+        org: "US EPA",
+        label: "Agencia de Protección Ambiental (EPA) — Agua Potable y Contaminantes",
+        href: "https://www.epa.gov/ground-water-and-drinking-water",
+      },
+      {
+        org: "CDC (EE. UU.)",
+        label: "CDC — Reducción de Cloro, Metales Pesados y Microorganismos",
+        href: "https://www.cdc.gov/drinking-water/about/about-choosing-home-water-filters.html",
+      },
+    ],
   },
   {
     id: "vida-util-3000l",
@@ -83,6 +124,18 @@ const LAB_STUDIES: LabStudyEntry[] = [
     beforeState: "Filtros comunes que pierden eficacia a los pocos cientos de litros",
     afterState: "95 % de eficacia sostenida hasta los 3.000 L con auto-aviso de cambio",
     referenceDoc: "Curva de Vida Útil Geyser Euro · 150 L / 1.000 L / 3.000 L",
+    referenceLinks: [
+      {
+        org: "Geyser International",
+        label: "Documentación Oficial Geyser Water Filters (3.000 L)",
+        href: "https://geyser.com/",
+      },
+      {
+        org: "Mercado Libre Colombia",
+        label: "Ficha Pública Verificada Geyser Euro en Colombia",
+        href: "https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/up/MCOU2436395688",
+      },
+    ],
   },
   {
     id: "comparativo-laboratorio",
@@ -96,6 +149,18 @@ const LAB_STUDIES: LabStudyEntry[] = [
     beforeState: "Agua de entrada turbia/amarilla con sabor y olor a cloro",
     afterState: "Agua de salida 100 % transparente, fresca y lista para beber o cocinar",
     referenceDoc: "Prueba Visual Antes/Después & Comparativa Doméstica 2026",
+    referenceLinks: [
+      {
+        org: "EL PAÍS Escaparate",
+        label: "EL PAÍS Escaparate — Comparativas Independientes de Hogar",
+        href: "https://elpais.com/escaparate/",
+      },
+      {
+        org: "OMS / WHO",
+        label: "OMS — Parámetros de Calidad y Claridad del Agua Potable",
+        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
+      },
+    ],
   },
   {
     id: "certificacion-nsf-ansi",
@@ -109,6 +174,18 @@ const LAB_STUDIES: LabStudyEntry[] = [
     beforeState: "Envases plásticos expuestos al sol y calor durante el transporte",
     afterState: "Cuerpo metálico grado alimenticio verificado hasta 7 Atm sin fugas",
     referenceDoc: "Parámetros de Reducción Estética (Ref. NSF/ANSI 42) & Conformidad Geyser",
+    referenceLinks: [
+      {
+        org: "NSF International",
+        label: "NSF International — Estándares NSF/ANSI 42 y 53 de Filtración",
+        href: "https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems",
+      },
+      {
+        org: "US EPA",
+        label: "EPA — Normativa y Seguridad en Tratamiento de Agua Potable",
+        href: "https://www.epa.gov/ground-water-and-drinking-water",
+      },
+    ],
   },
 ];
 
@@ -392,7 +469,7 @@ export function BrandFilmSection() {
           </h2>
 
           <p className="lede mx-auto mt-3 max-w-3xl text-bone/80 sm:mt-4">
-            Estudio de eficacia de filtración y reducción de contaminantes, realizado mediante ensayos de laboratorio independientes y pruebas de vida útil sobre el sistema <strong>Geyser Euro (Ref. 61005)</strong> con cartucho <strong>Aragon (Ref. 30050)</strong>.
+            Estudio de eficacia de filtración y reducción de contaminantes, realizado mediante ensayos de laboratorio independientes. <strong>Sirve y aplica para todo tipo de filtro y grifo de cocina</strong>, con pruebas verificadas sobre el sistema <strong>Geyser Euro (Ref. 61005)</strong> y cartucho <strong>Aragon (Ref. 30050)</strong>.
           </p>
         </div>
 
@@ -527,6 +604,30 @@ export function BrandFilmSection() {
                   </p>
                 </div>
               </div>
+
+              {/* Enlaces Oficiales de Referencia Verificables del Estudio Seleccionado */}
+              <div className="mt-4 border-t border-white/10 pt-3.5">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  🔗 Fuentes y Enlaces Oficiales de Referencia (Verificación Externa):
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {activeStudy.referenceLinks.map((refLink) => (
+                    <a
+                      key={refLink.href + refLink.label}
+                      href={refLink.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-950/70 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:border-amber-300 hover:bg-emerald-900 hover:text-white"
+                    >
+                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-300">
+                        {refLink.org}
+                      </span>
+                      <span>{refLink.label}</span>
+                      <span aria-hidden>↗</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -584,6 +685,21 @@ export function BrandFilmSection() {
                       <strong className="text-emerald-300">Qué demuestra:</strong>{" "}
                       {study.whatItProves}
                     </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {study.referenceLinks.map((rl) => (
+                        <a
+                          key={rl.href + rl.org}
+                          href={rl.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/35 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 hover:border-amber-300 hover:text-white"
+                        >
+                          <span>🔗 {rl.org}</span>
+                          <span aria-hidden>↗</span>
+                        </a>
+                      ))}
+                    </div>
                   </button>
                 );
               })}

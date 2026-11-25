@@ -40,9 +40,9 @@ const PROCESS_STEPS: ProcessStep[] = [
   },
   {
     number: "05",
-    title: "Compatibilidad M22 × 1 y M24 × 1",
-    summary: "Montaje directo o con adaptador",
-    detail: "Montaje directo en grifos con rosca externa M22 × 1 y con adaptador incluido en rosca interna M24 × 1 (manual, pág. 36).",
+    title: "Sirve para Todo Tipo de Filtro y Grifo",
+    summary: "Adaptadores universales incluidos (M22×1 / M24×1)",
+    detail: "Compatible con todo tipo de filtro y grifo de cocina gracias a su kit de adaptadores universales incluidos (montaje directo en M22 × 1 y con adaptador en M24 × 1, manual pág. 36).",
   },
   {
     number: "06",

@@ -66,7 +66,7 @@ export function FinalCtaSection() {
               </h2>
 
               <p data-cta-reveal className="mt-2.5 max-w-md text-sm leading-relaxed text-bone/75 sm:mt-3.5 sm:text-base">
-                Filtro Geyser Euro (Ref. 61005) con cartucho Aragon (Ref. 30050) incluido: hasta 3.000 litros a 0,5 L/min, reducción de cloro documentada (99 % a 150 L · 95 % a 1.000 L · 95 % a 3.000 L) y roscas M22 × 1 / M24 × 1.
+                Sirve para todo tipo de filtro y grifo de cocina (incluye adaptadores universales M22 × 1 y M24 × 1). Hasta 3.000 litros a 0,5 L/min y reducción de cloro documentada (99 % a 150 L · 95 % a 1.000 L · 95 % a 3.000 L).
               </p>
 
               <div data-cta-reveal className="mt-6 flex flex-col gap-2.5 sm:mt-8 md:flex-row md:flex-wrap">

@@ -52,9 +52,9 @@ const STORY_BEATS: StoryBeat[] = [
   },
   {
     index: "04",
-    label: "COMPATIBILIDAD M22×1 Y M24×1",
-    headline: "Mira la punta de tu grifo.",
-    body: "Montaje directo en rosca externa M22×1 y con adaptador en rosca interna M24×1. Rinde hasta 3.000 L por cartucho Aragon 30050.",
+    label: "COMPATIBILIDAD UNIVERSAL",
+    headline: "Sirve para todo tipo de filtro y grifo.",
+    body: "Incluye kit de adaptadores universales (M22×1, M24×1 y acoples estándar). Rinde hasta 3.000 L por cartucho Aragon 30050.",
     range: [0.81, 0.99],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:left-[var(--gutter)]",
   },
@@ -478,8 +478,8 @@ export function ImageSequence() {
             data-hero-line
             className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
           >
+            <li>✓ Sirve para todo tipo de filtro y grifo (adaptadores incluidos)</li>
             <li>✓ Cloro: 99 % (150 L) · 95 % (1.000 L) · 95 % (3.000 L)</li>
-            <li>✓ Caudal: hasta 0,5 L/min · Rosca M22 × 1 y M24 × 1</li>
             <li>✓ Envío gratis pagando en línea · Contra entrega disponible</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">

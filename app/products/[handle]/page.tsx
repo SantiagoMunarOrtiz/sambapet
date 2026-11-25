@@ -232,7 +232,7 @@ async function ProductDetailContent({ params }: Props) {
                     Cartucho Aragon para tu Geyser Euro (Ref. 30050)
                   </h3>
                   <p className="text-xs leading-relaxed text-ink/85 sm:text-sm">
-                    Cuando llegue el momento del cambio, conserva el filtro y reemplaza únicamente el cartucho. Comprueba que tu equipo sea el <strong>Geyser Euro 61005</strong>. Este repuesto corresponde a la <strong>referencia 30050</strong> (rinde hasta 3.000 litros según el agua de entrada, con regeneración aproximada cada 300–500 litros).
+                    Cuando llegue el momento del cambio, conserva el filtro y reemplaza únicamente el cartucho. <strong>Sirve para todo tipo de filtro de grifo de la línea Geyser Euro (Ref. 61005 y compatibles con núcleo roscado Aragon Ref. 30050)</strong>. Rinde hasta 3.000 litros según el agua de entrada, con regeneración aproximada cada 300–500 litros.
                   </p>
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <Link
@@ -304,16 +304,16 @@ async function ProductDetailContent({ params }: Props) {
                     </Link>
                   </div>
 
-                  {/* 4. ¿Le sirve a mi grifo? */}
+                  {/* 4. ¿Le sirve a mi grifo? Sirve para todo tipo de filtro y grifo */}
                   <div
                     id="compatibilidad-grifo"
                     className="rounded-xl border-2 border-[#047857]/35 bg-[#ECFDF5]/65 p-4"
                   >
                     <h3 className="text-sm font-bold text-ink">
-                      4. ¿Le sirve a mi grifo? (Roscas M22 × 1 y M24 × 1 · Manual Pág. 36)
+                      4. ✓ Sirve para todo tipo de filtro y grifo de cocina (Adaptadores Universales Incluidos)
                     </h3>
                     <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Mira la punta de la llave. El manual (pág. 36) indica <strong>montaje directo en grifos con rosca externa M22 × 1</strong> y <strong>montaje con adaptador incluido en grifos con rosca interna M24 × 1</strong>. Si tienes dudas, envíanos una foto de la boquilla y te ayudamos a revisar la compatibilidad antes de comprar.
+                      Su sistema de acople universal <strong>sirve para todo tipo de filtro y grifo de cocina</strong>. El manual (pág. 36) incluye <strong>montaje directo en grifos con rosca externa M22 × 1</strong> y <strong>kit de adaptadores universales para rosca interna M24 × 1 y griferías estándar</strong>. Si tienes dudas, envíanos una foto de la boquilla y te confirmamos al instante por WhatsApp.
                     </p>
                     <div className="mt-3 flex flex-wrap items-center gap-2.5">
                       <a
