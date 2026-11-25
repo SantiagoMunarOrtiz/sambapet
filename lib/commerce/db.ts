@@ -18,7 +18,7 @@ import {
   RESTORED_PUBLISHED_REVIEWS,
   type CommerceDatabaseState,
 } from "./seed";
-import productionSnapshotJson from "./production-snapshot.json";
+import productionSnapshotJson from "./production-snapshot.json" with { type: "json" };
 import type { AuditLogEntry, RealtimeEventName, SystemNotification, UserRole } from "./types";
 import crypto from "node:crypto";
 

@@ -919,7 +919,7 @@ export async function getAdminDashboardSnapshotAction() {
   await commerceDb.ensureHydrated(true);
   const session = assertPermission(await getAdminSessionAction(), "products:read");
   await expireStaleReservations().catch(() => undefined);
-  void syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
+  await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
 
   return buildAdminDashboardSnapshotForSession(session);
 }

@@ -3379,8 +3379,24 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
     return undefined;
   });
 
+  // Fast path: if order is already synced with this exact Mercado Pago payment ID and approved/partially_paid, skip write
+  if (
+    targetOrder &&
+    mpRes.status === "APPROVED" &&
+    targetOrder.externalProviderRef === (mpRes.externalId ?? input.mpPaymentId) &&
+    (targetOrder.paymentStatus === "paid" ||
+      (targetOrder.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+        targetOrder.paymentStatus === "partially_paid"))
+  ) {
+    return {
+      ok: true as const,
+      order: targetOrder,
+      paymentLifecycleStatus: targetOrder.paymentLifecycleStatus ?? ("APPROVED" as const),
+    };
+  }
+
   // Cross-instance recovery when Neon PostgreSQL free tier is over quota and the Mercado Pago
-  // return/webhook lands on a different serverless instance: reconstruct from verified MP metadata
+  // return/webhook/admin sync lands on a different serverless instance: reconstruct from verified MP metadata
   if (!targetOrder && mpRes.metadata && typeof mpRes.metadata === "object") {
     const meta = mpRes.metadata;
     const metaOrderId = typeof meta.order_id === "string" ? meta.order_id : extRef;
@@ -3400,14 +3416,14 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
         if (existing) return existing;
         const custEmail =
           typeof meta.customer_email === "string"
-            ? meta.customer_email
+            ? meta.customer_email.trim().toLowerCase()
             : "cliente@videcol.co";
         const custName =
-          typeof meta.customer_name === "string" ? meta.customer_name : "Cliente VIDECOL";
+          typeof meta.customer_name === "string" ? meta.customer_name.trim() : "Cliente VIDECOL";
         const custPhone =
-          typeof meta.customer_phone === "string" ? meta.customer_phone : "+57 3000000000";
+          typeof meta.customer_phone === "string" ? meta.customer_phone.trim() : "+57 3000000000";
         const custDoc =
-          typeof meta.customer_document === "string" ? meta.customer_document : "CC 00000000";
+          typeof meta.customer_document === "string" ? meta.customer_document.trim() : "CC 00000000";
         const trackTok =
           typeof meta.tracking_token === "string" && meta.tracking_token
             ? meta.tracking_token
@@ -3417,105 +3433,255 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
             ? meta.payment_transaction_ref
             : `MP-2026-${metaOrderId.slice(-6).toUpperCase()}`;
         const nowIso = new Date().toISOString();
+        const orderCreatedIso =
+          mpRes.dateCreated && !Number.isNaN(Date.parse(mpRes.dateCreated))
+            ? new Date(mpRes.dateCreated).toISOString()
+            : nowIso;
+
+        const isCodShippingPrepaid = meta.cod_payment_mode === "COD_SHIPPING_PREPAID";
+        const shippingCostCop =
+          typeof meta.shipping_cost_cop === "number"
+            ? meta.shipping_cost_cop
+            : isCodShippingPrepaid
+              ? (mpRes.amountCop ?? 12500)
+              : 0;
+        const discountCop = typeof meta.discount_cop === "number" ? meta.discount_cop : 0;
+        const subtotalCop =
+          typeof meta.subtotal_cop === "number"
+            ? meta.subtotal_cop
+            : isCodShippingPrepaid
+              ? Math.max(0, metaTotalCop - shippingCostCop + discountCop)
+              : metaTotalCop + discountCop;
+        const amountDueNowCop =
+          typeof meta.amount_due_now_cop === "number"
+            ? meta.amount_due_now_cop
+            : isCodShippingPrepaid
+              ? shippingCostCop
+              : metaTotalCop;
+        const remainingBalanceCop =
+          typeof meta.remaining_balance_cop === "number"
+            ? meta.remaining_balance_cop
+            : isCodShippingPrepaid
+              ? Math.max(0, metaTotalCop - amountDueNowCop)
+              : 0;
+        const carrierCode =
+          typeof meta.carrier_code === "string" &&
+          (meta.carrier_code === "COORDINADORA" ||
+            meta.carrier_code === "ENVIA" ||
+            meta.carrier_code === "SERVIENTREGA" ||
+            meta.carrier_code === "INTERRAPIDISIMO")
+            ? meta.carrier_code
+            : "COORDINADORA";
+
+        const primarySku =
+          typeof meta.primary_sku === "string" ? meta.primary_sku : "TEST-MP-1500";
+        const matchedProduct = db.products.find((p) =>
+          p.variants.some((v) => v.sku.toUpperCase() === primarySku.toUpperCase()),
+        );
+        const matchedVariant = matchedProduct?.variants.find(
+          (v) => v.sku.toUpperCase() === primarySku.toUpperCase(),
+        );
+        const primaryQuantity =
+          typeof meta.primary_quantity === "number" && meta.primary_quantity > 0
+            ? meta.primary_quantity
+            : 1;
+        const lineSubtotalCop = Math.max(0, subtotalCop - discountCop);
+        const unitPriceCop =
+          typeof meta.primary_unit_price_cop === "number" && meta.primary_unit_price_cop > 0
+            ? meta.primary_unit_price_cop
+            : Math.round(lineSubtotalCop / primaryQuantity);
+
+        const cityStr = typeof meta.city === "string" ? meta.city : "Bogotá D.C.";
+        const deptStr = typeof meta.department === "string" ? meta.department : "Cundinamarca";
+        const addrLine1 =
+          typeof meta.address_line1 === "string" ? meta.address_line1 : "Colombia";
+
+        // Ensure customer exists in db.customers so they appear in 5. Clientes in /admin
+        let customer = db.customers.find((c) => c.email.toLowerCase() === custEmail);
+        const addressObj: CustomerAddress = {
+          id: `addr-mp-${metaOrderId.slice(-6)}`,
+          label: "Dirección de Entrega",
+          recipient: custName,
+          phone: custPhone,
+          addressLine1: addrLine1,
+          city: cityStr,
+          department: deptStr,
+          country: "Colombia",
+          isDefault: true,
+        };
+        if (!customer) {
+          const [firstNamePart, ...lastNameParts] = custName.split(" ");
+          const [docTypePart, ...docNumParts] = custDoc.split(" ");
+          const newCustomer: CommerceDatabaseState["customers"][number] = {
+            id: `cust-mp-${metaOrderId.slice(-6)}`,
+            firstName: firstNamePart || "Cliente",
+            lastName: lastNameParts.join(" ") || "VIDECOL",
+            email: custEmail,
+            phone: custPhone,
+            documentType:
+              docTypePart === "NIT" || docTypePart === "CE" || docTypePart === "Pasaporte"
+                ? docTypePart
+                : "CC",
+            documentNumber: docNumParts.join(" ") || custDoc,
+            companyName: null,
+            isWholesale: false,
+            marketingConsent: false,
+            whatsappConsent: true,
+            tags: ["Mercado Pago", "Cliente Verificado"],
+            segments: [deptStr],
+            internalNotes: null,
+            totalOrders: 1,
+            totalSpentCop: metaTotalCop,
+            addresses: [addressObj],
+            createdAt: orderCreatedIso,
+            updatedAt: orderCreatedIso,
+          };
+          db.customers.unshift(newCustomer);
+          customer = newCustomer;
+        }
+        const resolvedCustomerId = customer.id;
+
+        const codControl: OrderCodControlInfo = {
+          codPaymentMode: isCodShippingPrepaid ? "COD_SHIPPING_PREPAID" : "FULL_PREPAID",
+          preferredCarrierCode: carrierCode,
+          confirmationStatus: "AWAITING_CONFIRMATION",
+          confirmationChannel: "WHATSAPP_MANUAL",
+          confirmedAt: null,
+          confirmedBy: null,
+          shippingPrepaymentRequired: isCodShippingPrepaid,
+          shippingPrepaidAmountCop: 0,
+          shippingPrepaidAt: null,
+          shippingPrepaidTransactionRef: null,
+          amountDueNowCop,
+          paidAmountCop: 0,
+          remainingBalanceOnDeliveryCop: remainingBalanceCop,
+          codDeliveryStatus: "AWAITING_SHIPPING_PAYMENT",
+          carrierSettlementStatus: isCodShippingPrepaid ? "COLLECTION_PENDING" : "NOT_APPLICABLE",
+          carrierSettlementRef: null,
+          carrierSettledAt: null,
+          outboundCarrierCostCop: shippingCostCop > 0 ? shippingCostCop : 12900,
+          returnCarrierCostCop: 0,
+          codCollectionFeeCop: isCodShippingPrepaid ? Math.round(remainingBalanceCop * 0.03) : 0,
+          customerDeliveryHistory: {
+            classification: "KNOWN_GOOD",
+            previousDeliveredCount: 0,
+            previousRefusedCount: 0,
+            unresolvedIssuesCount: 0,
+            carrierPortalProbabilityScore: null,
+            reviewedByAdmin: false,
+            reviewedByEmail: null,
+            reviewedAt: null,
+            reviewNotes: null,
+          },
+          returnRestockApproved: false,
+          returnInspectedAt: null,
+          advancePaymentRefundPolicyNote: null,
+        };
+
         const reconstructed: Order = {
           id: metaOrderId,
           orderNumber: metaOrderNum,
           trackingToken: trackTok,
           source: "ONLINE",
-          customerId: `cust-mp-${metaOrderId.slice(-6)}`,
+          customerId: resolvedCustomerId,
           customerName: custName,
           customerEmail: custEmail,
           customerPhone: custPhone,
           customerDocument: custDoc,
-          shippingAddress: {
-            id: `addr-mp-${metaOrderId.slice(-6)}`,
-            label: "Dirección de Entrega",
-            recipient: custName,
-            phone: custPhone,
-            addressLine1:
-              typeof meta.address_line1 === "string" ? meta.address_line1 : "Colombia",
-            city: typeof meta.city === "string" ? meta.city : "Bogotá D.C.",
-            department:
-              typeof meta.department === "string" ? meta.department : "Cundinamarca",
-            country: "Colombia",
-            isDefault: true,
-          },
+          shippingAddress: addressObj,
           status: "pending_payment",
           paymentStatus: "pending",
           paymentLifecycleStatus: "PENDING",
           fulfillmentStatus: "unfulfilled",
           fulfillmentLifecycleStatus: "UNFULFILLED",
           currencyCode: "COP",
-          subtotal: metaTotalCop,
-          discountTotal: 0,
+          subtotal: subtotalCop,
+          discountTotal: discountCop,
           discountCode: null,
-          taxTotal: Math.round(metaTotalCop - metaTotalCop / 1.19),
-          shippingCost: 0,
-          internalCarrierCostCop: 12900,
+          taxTotal: Math.round(lineSubtotalCop - lineSubtotalCop / 1.19),
+          shippingCost: shippingCostCop,
+          internalCarrierCostCop: shippingCostCop > 0 ? shippingCostCop : 12900,
           total: metaTotalCop,
-          amountDueNowCop: metaTotalCop,
+          amountDueNowCop,
           paidAmountCop: 0,
           refundedAmountCop: 0,
-          remainingBalanceOnDeliveryCop: 0,
+          remainingBalanceOnDeliveryCop: remainingBalanceCop,
+          codControl,
           paymentProvider: "MERCADO_PAGO",
-          paymentMethodLabel: "Mercado Pago Checkout Pro",
+          paymentMethodLabel: isCodShippingPrepaid
+            ? "Contra Entrega Coordinadora · Anticipo de Envío con Mercado Pago"
+            : "Pago 100% Online Mercado Pago (Envío Gratis)",
           paymentTransactionRef: payRef,
           externalProviderRef: null,
           invoiceReference: null,
           notes: null,
-          internalNotes: "Reconstruido desde metadatos verificados de Mercado Pago API",
-          tags: ["Envío Gratis"],
+          internalNotes: isCodShippingPrepaid
+            ? `Transportadora: ${carrierCode} · ANTICIPO ENVÍO PAGADO CON MERCADO PAGO: $${amountDueNowCop.toLocaleString("es-CO")} COP · SALDO PRODUCTOS AL RECIBIR: $${remainingBalanceCop.toLocaleString("es-CO")} COP`
+            : "Sincronizado directamente desde API Oficial Mercado Pago · ENVÍO GRATIS",
+          tags: isCodShippingPrepaid
+            ? ["Pago Contra Entrega", "Anticipo Envío Online + Productos al Recibir"]
+            : ["Envío Gratis"],
           items: [
             {
               id: `oi-mp-${metaOrderId.slice(-6)}`,
-              productId: "prod-test-1500",
-              variantId: "var-test-1500",
-              sku: typeof meta.primary_sku === "string" ? meta.primary_sku : "TEST-MP-1500",
+              productId: matchedProduct?.id ?? "prod-test-1500",
+              variantId: matchedVariant?.id ?? "var-test-1500",
+              sku: matchedVariant?.sku ?? primarySku,
               productTitle:
                 typeof meta.primary_title === "string"
                   ? meta.primary_title
-                  : "Kit Individual Ecológico VIDECOL",
+                  : (matchedProduct?.title ?? "Kit Individual Ecológico VIDECOL"),
               variantTitle:
                 typeof meta.primary_variant_title === "string"
                   ? meta.primary_variant_title
-                  : "Unidad Individual",
-              businessLineSnapshot: "ECOLOGICAL_PRODUCTS",
-              categorySnapshot: "Cubiertos y Pitillos",
-              presentationSnapshot: "Unidad Individual",
-              stockUnitLabelSnapshot: "unidad",
-              unitsPerPackSnapshot: 1,
-              imageUrl: "/images/products/eco-cubiertos-compostables.svg",
-              quantity:
-                typeof meta.primary_quantity === "number" ? meta.primary_quantity : 1,
+                  : (matchedVariant?.title ?? "Unidad Individual"),
+              businessLineSnapshot:
+                matchedProduct?.businessLine ?? "ECOLOGICAL_PRODUCTS",
+              categorySnapshot: matchedProduct?.category ?? "Cubiertos y Pitillos",
+              presentationSnapshot:
+                typeof meta.primary_variant_title === "string"
+                  ? meta.primary_variant_title
+                  : (matchedVariant?.title ?? "Unidad Individual"),
+              stockUnitLabelSnapshot: matchedVariant?.stockUnitLabel ?? "unidad",
+              unitsPerPackSnapshot: matchedVariant?.unitsPerPack ?? 1,
+              imageUrl:
+                matchedVariant?.imageUrl ??
+                matchedProduct?.images[0]?.url ??
+                "/images/products/eco-cubiertos-compostables.svg",
+              quantity: primaryQuantity,
               fulfilledQuantity: 0,
               returnedQuantity: 0,
-              unitCostSnapshot: 500,
+              unitCostSnapshot: matchedVariant?.purchaseCost ?? 500,
               costIncompleteSnapshot: false,
-              unitPriceSnapshot: metaTotalCop,
-              discountSnapshot: 0,
-              allocatedShippingCop: 0,
+              unitPriceSnapshot: unitPriceCop,
+              discountSnapshot: discountCop,
+              allocatedShippingCop: shippingCostCop,
               allocatedPaymentFeeCop: 0,
               refundedAmountCop: 0,
-              taxRateSnapshot: 19,
-              lineTotal: metaTotalCop,
+              taxRateSnapshot: matchedProduct?.taxRatePercent ?? 19,
+              lineTotal: lineSubtotalCop,
               isBundle: false,
             },
           ],
           allocations: [],
           timeline: [
             {
-              id: `ev-mp-${Date.now().toString(36)}`,
+              id: `ev-mp-${metaOrderId.slice(-6)}`,
               type: "ORDER_CREATED",
-              title: "Pedido registrado con Mercado Pago",
-              description: `Pedido ${metaOrderNum} por $${metaTotalCop.toLocaleString("es-CO")} COP.`,
+              title: isCodShippingPrepaid
+                ? "Pedido Contra Entrega con Anticipo de Envío creado"
+                : "Pedido registrado con Mercado Pago",
+              description: isCodShippingPrepaid
+                ? `Pedido ${metaOrderNum}: Anticipo de envío: $${amountDueNowCop.toLocaleString("es-CO")} COP. Saldo productos a recaudar en entrega: $${remainingBalanceCop.toLocaleString("es-CO")} COP.`
+                : `Pedido ${metaOrderNum} por $${metaTotalCop.toLocaleString("es-CO")} COP.`,
               actor: "Checkout VIDECOL",
-              createdAt: nowIso,
+              createdAt: orderCreatedIso,
             },
           ],
           shipmentIds: [],
           returnIds: [],
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          createdAt: orderCreatedIso,
+          updatedAt: orderCreatedIso,
         };
         db.orders.unshift(reconstructed);
         return reconstructed;
@@ -3558,13 +3724,97 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
   };
 }
 
+let lastMpGlobalSearchAtMs = 0;
+
 /**
- * Queries Mercado Pago's `/v1/payments/search?external_reference={orderId}` for any
- * pending MERCADO_PAGO order and synchronizes approved/rejected payments automatically.
+ * Queries Mercado Pago's live `/v1/payments/search` API to discover and synchronize:
+ * 1) Any recent approved/pending VIDECOL orders created across serverless instances (even when Neon PostgreSQL is over quota), and
+ * 2) Any local pending MERCADO_PAGO order by `external_reference`.
  */
-export async function syncPendingMercadoPagoOrdersFromApi(): Promise<number> {
+export async function syncPendingMercadoPagoOrdersFromApi(options?: {
+  force?: boolean;
+}): Promise<number> {
   const mpAccessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
   if (!mpAccessToken) return 0;
+
+  let syncedCount = 0;
+  const nowMs = Date.now();
+  const shouldRunGlobalSearch =
+    Boolean(options?.force) || nowMs - lastMpGlobalSearchAtMs > 10_000;
+
+  if (shouldRunGlobalSearch) {
+    lastMpGlobalSearchAtMs = nowMs;
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(
+        "https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=25",
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${mpAccessToken}`,
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        },
+      );
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const body = (await res.json()) as {
+          results?: Array<{
+            id?: number | string;
+            status?: string;
+            external_reference?: string | null;
+            metadata?: Record<string, unknown> | null;
+          }>;
+        };
+
+        for (const p of body.results ?? []) {
+          if (!p.id) continue;
+          const extRef =
+            typeof p.external_reference === "string" ? p.external_reference.trim() : "";
+          const metaOrderId =
+            p.metadata && typeof p.metadata.order_id === "string"
+              ? p.metadata.order_id.trim()
+              : "";
+          const metaOrderNum =
+            p.metadata && typeof p.metadata.order_number === "string"
+              ? p.metadata.order_number.trim().toUpperCase()
+              : "";
+
+          // Only import VIDECOL store orders (never personal Meli+ subscriptions where collector != store order)
+          const isVidecolOrder =
+            extRef.startsWith("ord-") ||
+            extRef.toUpperCase().startsWith("ORD-") ||
+            metaOrderId.startsWith("ord-") ||
+            metaOrderNum.startsWith("ORD-");
+          if (!isVidecolOrder) continue;
+
+          const paymentIdStr = String(p.id);
+          const alreadySynced = commerceDb.read((db) =>
+            db.orders.some(
+              (o) =>
+                (o.id === (metaOrderId || extRef) ||
+                  (metaOrderNum && o.orderNumber.toUpperCase() === metaOrderNum)) &&
+                o.externalProviderRef === paymentIdStr &&
+                (o.paymentStatus === "paid" || o.paymentStatus === "partially_paid"),
+            ),
+          );
+          if (alreadySynced) continue;
+
+          const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+            mpPaymentId: paymentIdStr,
+            orderNumber: metaOrderNum || undefined,
+          });
+          if (syncRes.ok) syncedCount += 1;
+        }
+      }
+    } catch {
+      // Ignore network/timeout errors
+    }
+  }
 
   const pendingMpOrders = commerceDb.read((db) =>
     db.orders.filter(
@@ -3574,9 +3824,8 @@ export async function syncPendingMercadoPagoOrdersFromApi(): Promise<number> {
         o.status !== "cancelled",
     ),
   );
-  if (pendingMpOrders.length === 0) return 0;
+  if (pendingMpOrders.length === 0) return syncedCount;
 
-  let syncedCount = 0;
   for (const ord of pendingMpOrders) {
     try {
       const res = await fetch(
@@ -3985,9 +4234,14 @@ export async function reconcileManualTransferPayment(input: {
       primaryWhId,
     );
 
+    const isCodShippingPrepaidBalanceCollection =
+      order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
+      order.paymentStatus === "partially_paid";
+
     if (
       order.paymentProvider !== "MANUAL_TRANSFER" &&
-      order.paymentProvider !== "CASH_ON_DELIVERY"
+      order.paymentProvider !== "CASH_ON_DELIVERY" &&
+      !isCodShippingPrepaidBalanceCollection
     ) {
       throw new Error(
         `Integridad de Pagos: El pedido ${order.orderNumber} pertenece a la pasarela ${order.paymentProvider} y requiere verificación criptográfica de la pasarela.`,
@@ -3995,7 +4249,9 @@ export async function reconcileManualTransferPayment(input: {
     }
 
     const nowIso = new Date().toISOString();
-    const expectedCop = order.amountDueNowCop ?? order.total;
+    const expectedCop = isCodShippingPrepaidBalanceCollection
+      ? order.total
+      : (order.amountDueNowCop ?? order.total);
     const actualAmountCop =
       input.confirmedAmountCop !== undefined
         ? Math.round(input.confirmedAmountCop)

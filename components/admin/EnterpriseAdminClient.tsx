@@ -2820,6 +2820,7 @@ export function EnterpriseAdminClient({
                           </p>
                           <div className="flex flex-wrap gap-2">
                             {(ord.paymentStatus === "paid" ||
+                              ord.paymentStatus === "partially_paid" ||
                               ord.paymentProvider === "CASH_ON_DELIVERY") &&
                               ord.status !== "cancelled" &&
                               (["PROCESSING", "PACKED", "SHIPPED", "DELIVERED"] as OrderFulfillmentLifecycleStatus[]).map(
@@ -2838,7 +2839,8 @@ export function EnterpriseAdminClient({
                                           showToast(
                                             "ok",
                                             fStage === "DELIVERED" &&
-                                              ord.paymentProvider === "CASH_ON_DELIVERY"
+                                              (ord.paymentProvider === "CASH_ON_DELIVERY" ||
+                                                ord.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID")
                                               ? `Pedido Contra Entrega ${ord.orderNumber} entregado y recaudo confirmado automáticamente.`
                                               : `Pedido ${ord.orderNumber} actualizado a cumplimiento ${fStage}.`,
                                           );
@@ -2857,9 +2859,12 @@ export function EnterpriseAdminClient({
                                   </button>
                                 ),
                               )}
-                            {(ord.paymentStatus === "pending" || ord.paymentStatus === "on_hold") &&
+                            {(ord.paymentStatus === "pending" ||
+                              ord.paymentStatus === "on_hold" ||
+                              ord.paymentStatus === "partially_paid") &&
                               ord.status !== "cancelled" &&
-                              ord.paymentProvider === "CASH_ON_DELIVERY" && (
+                              (ord.paymentProvider === "CASH_ON_DELIVERY" ||
+                                ord.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID") && (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"

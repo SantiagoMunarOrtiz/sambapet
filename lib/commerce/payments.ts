@@ -536,6 +536,8 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
   amountCop: number | null;
   currency: string | null;
   paymentMethodType: string | null;
+  dateCreated?: string | null;
+  dateApproved?: string | null;
   metadata?: Record<string, unknown> | null;
   error: string | null;
 }> {
@@ -583,6 +585,8 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
     const data = (await res.json()) as {
       id?: number | string;
       status?: string;
+      date_created?: string;
+      date_approved?: string;
       external_reference?: string;
       transaction_amount?: number;
       shipping_amount?: number;
@@ -620,6 +624,8 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
       amountCop: totalPaidCop,
       currency: data.currency_id ?? "COP",
       paymentMethodType: data.payment_type_id ?? "MERCADO_PAGO",
+      dateCreated: data.date_created ?? null,
+      dateApproved: data.date_approved ?? null,
       metadata: data.metadata ?? null,
       error: null,
     };
@@ -1164,11 +1170,19 @@ export async function createPaymentGatewaySession(
             city: order.shippingAddress.city,
             department: order.shippingAddress.department,
             address_line1: order.shippingAddress.addressLine1,
+            subtotal_cop: order.subtotal,
+            discount_cop: order.discountTotal,
+            shipping_cost_cop: order.shippingCost,
             total_cop: order.total,
+            amount_due_now_cop: payableCop,
+            remaining_balance_cop: order.remainingBalanceOnDeliveryCop ?? 0,
+            cod_payment_mode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
+            carrier_code: order.codControl?.preferredCarrierCode ?? "COORDINADORA",
             primary_sku: order.items[0]?.sku ?? "TEST-MP-1500",
             primary_title: order.items[0]?.productTitle ?? "Producto VIDECOL",
             primary_variant_title: order.items[0]?.variantTitle ?? "Unidad Individual",
             primary_quantity: order.items[0]?.quantity ?? 1,
+            primary_unit_price_cop: order.items[0]?.unitPriceSnapshot ?? order.subtotal,
           },
           items: isShippingAdvanceOnly
             ? [

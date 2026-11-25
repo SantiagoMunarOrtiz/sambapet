@@ -137,6 +137,9 @@ export default function CheckoutPage() {
     | "COD_SHIPPING_PREPAID"
     | "COD_FULL_ON_DELIVERY"
   >("ONLINE_WOMPI");
+  const [codAdvanceGateway, setCodAdvanceGateway] = useState<"MERCADO_PAGO" | "WOMPI">(
+    "MERCADO_PAGO",
+  );
   const [legacyCodDraftDetected, setLegacyCodDraftDetected] = useState(false);
   // Consentimiento comercial opcional, desmarcado por defecto (Ley 1581 de 2012 y Ley 2300 de 2023)
   const [marketingConsent, setMarketingConsent] = useState(false);
@@ -439,11 +442,13 @@ export default function CheckoutPage() {
     }
 
     const resolvedProvider: "WOMPI" | "MERCADO_PAGO" | "CASH_ON_DELIVERY" =
-      paymentChoice === "ONLINE_WOMPI" || paymentChoice === "COD_SHIPPING_PREPAID"
+      paymentChoice === "ONLINE_WOMPI"
         ? "WOMPI"
         : paymentChoice === "ONLINE_MP"
           ? "MERCADO_PAGO"
-          : "CASH_ON_DELIVERY";
+          : paymentChoice === "COD_SHIPPING_PREPAID"
+            ? codAdvanceGateway
+            : "CASH_ON_DELIVERY";
 
     const resolvedCodMode: CodPaymentMode = isFullPrepaidOnline
       ? "FULL_PREPAID"
@@ -457,7 +462,7 @@ export default function CheckoutPage() {
         : paymentChoice === "ONLINE_MP"
           ? "Pago 100% Online Mercado Pago (Envío Gratis)"
           : paymentChoice === "COD_SHIPPING_PREPAID"
-            ? "Contra Entrega Coordinadora · Paga el envío ahora y los productos al recibir"
+            ? `Contra Entrega Coordinadora · Anticipo de Envío (${codAdvanceGateway === "MERCADO_PAGO" ? "Mercado Pago" : "Wompi Bancolombia"}) y Productos al Recibir`
             : "Contra Entrega Coordinadora · Pago total al recibir";
 
     const normalizedDepartment =
@@ -474,7 +479,7 @@ export default function CheckoutPage() {
       .join("|");
     const checkoutIdempotencyKey = `${idempotencyNonceRef.current}:${email
       .trim()
-      .toLowerCase()}:${paymentChoice}:STD:${cartFingerprint}`;
+      .toLowerCase()}:${paymentChoice}:${resolvedProvider}:STD:${cartFingerprint}`;
 
     submittingLockRef.current = true;
     startTransition(async () => {
@@ -942,6 +947,43 @@ export default function CheckoutPage() {
                       ) para confirmar tu despacho inmediato y pagas los productos (
                       <strong>${netMerchandise.toLocaleString("es-CO")} COP</strong>) en efectivo al recibir.
                     </p>
+                    {paymentChoice === "COD_SHIPPING_PREPAID" && (
+                      <div className="mt-3 rounded-xl border border-emerald-800/20 bg-white p-2.5">
+                        <p className="text-[11px] font-bold text-ink">
+                          ¿Con qué pasarela deseas pagar el anticipo del envío (${carrierQuotedShippingCop.toLocaleString("es-CO")} COP)?
+                        </p>
+                        <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setCodAdvanceGateway("MERCADO_PAGO");
+                            }}
+                            className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-all ${
+                              codAdvanceGateway === "MERCADO_PAGO"
+                                ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
+                                : "border-line bg-bone/50 text-ink hover:border-emerald-700/40"
+                            }`}
+                          >
+                            ✓ Mercado Pago (PSE, Tarjetas, Efecty)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setCodAdvanceGateway("WOMPI");
+                            }}
+                            className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-all ${
+                              codAdvanceGateway === "WOMPI"
+                                ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
+                                : "border-line bg-bone/50 text-ink hover:border-emerald-700/40"
+                            }`}
+                          >
+                            ✓ Wompi Bancolombia (Nequi, PSE, Tarjetas)
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </label>
               </div>
