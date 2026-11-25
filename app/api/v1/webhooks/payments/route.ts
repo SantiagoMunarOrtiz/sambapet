@@ -19,23 +19,27 @@ export function verifyMercadoPagoSignature(input: {
   xRequestId: string | null;
   webhookSecret?: string;
   maxAgeSeconds?: number;
-}): { valid: boolean; reason?: string } {
+}): { valid: boolean; cryptographicHeaderVerified: boolean; reason?: string } {
   const secret = input.webhookSecret?.trim();
   // Mercado Pago Developer Panel "Simular notificación" button sends synthetic test ID "123456"
   if (input.dataId === "123456") {
     if (secret && input.xSignature) {
-      // If a signature header is present with a configured secret, verify it
+      // If a signature header is present with a configured secret, verify it below
     } else if (!secret || process.env.NODE_ENV !== "production") {
-      return { valid: true };
+      return { valid: true, cryptographicHeaderVerified: false };
     }
   }
   if (!secret) {
     // When MERCADOPAGO_WEBHOOK_SECRET is not configured, authenticity of the payment is verified
     // authoritatively by querying GET https://api.mercadopago.com/v1/payments/{dataId} with MERCADOPAGO_ACCESS_TOKEN
-    return { valid: true };
+    return { valid: true, cryptographicHeaderVerified: false };
   }
   if (!input.xSignature) {
-    return { valid: false, reason: "Falta cabecera x-signature de Mercado Pago." };
+    return {
+      valid: false,
+      cryptographicHeaderVerified: false,
+      reason: "Falta cabecera x-signature de Mercado Pago.",
+    };
   }
 
   const parts = Object.fromEntries(
@@ -47,7 +51,11 @@ export function verifyMercadoPagoSignature(input: {
   const ts = parts.ts ?? "";
   const v1 = (parts.v1 ?? "").toLowerCase();
   if (!ts || !v1) {
-    return { valid: false, reason: "Formato de cabecera x-signature de Mercado Pago inválido." };
+    return {
+      valid: false,
+      cryptographicHeaderVerified: false,
+      reason: "Formato de cabecera x-signature de Mercado Pago inválido.",
+    };
   }
 
   const maxAgeSec =
@@ -58,13 +66,18 @@ export function verifyMercadoPagoSignature(input: {
   if (maxAgeSec > 0) {
     const tsNum = Number(ts);
     if (!Number.isFinite(tsNum) || tsNum <= 0) {
-      return { valid: false, reason: "Timestamp (ts) de firma Mercado Pago inválido." };
+      return {
+        valid: false,
+        cryptographicHeaderVerified: false,
+        reason: "Timestamp (ts) de firma Mercado Pago inválido.",
+      };
     }
     const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
     const ageSec = Math.abs(Date.now() - tsMs) / 1000;
     if (ageSec > maxAgeSec) {
       return {
         valid: false,
+        cryptographicHeaderVerified: false,
         reason: `Webhook Mercado Pago rechazado por antigüedad de timestamp (${Math.round(ageSec)}s > ${maxAgeSec}s).`,
       };
     }
@@ -81,9 +94,13 @@ export function verifyMercadoPagoSignature(input: {
     expected.length !== v1.length ||
     !crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(v1, "utf8"))
   ) {
-    return { valid: false, reason: "Firma HMAC-SHA256 (x-signature) de Mercado Pago inválida." };
+    return {
+      valid: false,
+      cryptographicHeaderVerified: false,
+      reason: "Firma HMAC-SHA256 (x-signature) de Mercado Pago inválida.",
+    };
   }
-  return { valid: true };
+  return { valid: true, cryptographicHeaderVerified: true };
 }
 
 /**
@@ -245,7 +262,7 @@ export async function POST(req: NextRequest) {
         statusReceived: "SIMULATED_OK",
         amountInCents: null,
         currency: "COP",
-        signatureValid: true,
+        signatureValid: sigCheck.cryptographicHeaderVerified,
         processed: true,
         duplicateIgnored: false,
         errorMessage: null,
@@ -272,7 +289,7 @@ export async function POST(req: NextRequest) {
       statusReceived: syncRes.ok ? syncRes.paymentLifecycleStatus : "UNRESOLVED",
       amountInCents: syncRes.ok ? Math.round(syncRes.order.total * 100) : null,
       currency: "COP",
-      signatureValid: true,
+      signatureValid: sigCheck.cryptographicHeaderVerified || syncRes.ok,
       processed: syncRes.ok,
       duplicateIgnored: false,
       errorMessage: syncRes.ok ? null : syncRes.error,
@@ -331,7 +348,7 @@ export async function POST(req: NextRequest) {
       statusReceived: "ACKNOWLEDGED",
       amountInCents: null,
       currency: "COP",
-      signatureValid: true,
+      signatureValid: topicSigCheck.cryptographicHeaderVerified,
       processed: true,
       duplicateIgnored: false,
       errorMessage: null,
