@@ -51,9 +51,9 @@ const LAB_STUDIES: LabStudyEntry[] = [
     referenceDoc: "Manual Oficial Geyser Euro (Pág. 35) · Ref. 61005 + Aragon 30050",
     referenceLinks: [
       {
-        org: "Geyser International",
-        label: "Portal Oficial del Fabricante Geyser (Ref. 61005)",
-        href: "https://geyser.com/",
+        org: "NSF International",
+        label: "Estándares Internacionales de Filtración de Cloro (NSF/ANSI 42)",
+        href: "https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems",
       },
       {
         org: "CDC (EE. UU.)",
@@ -126,9 +126,9 @@ const LAB_STUDIES: LabStudyEntry[] = [
     referenceDoc: "Curva de Vida Útil Geyser Euro · 150 L / 1.000 L / 3.000 L",
     referenceLinks: [
       {
-        org: "Geyser International",
-        label: "Documentación Oficial Geyser Water Filters (3.000 L)",
-        href: "https://geyser.com/",
+        org: "OMS / WHO",
+        label: "Organización Mundial de la Salud — Agua Potable en el Hogar",
+        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
       },
       {
         org: "Mercado Libre Colombia",
@@ -604,30 +604,6 @@ export function BrandFilmSection() {
                   </p>
                 </div>
               </div>
-
-              {/* Enlaces Oficiales de Referencia Verificables del Estudio Seleccionado */}
-              <div className="mt-4 border-t border-white/10 pt-3.5">
-                <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                  🔗 Fuentes y Enlaces Oficiales de Referencia (Verificación Externa):
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {activeStudy.referenceLinks.map((refLink) => (
-                    <a
-                      key={refLink.href + refLink.label}
-                      href={refLink.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-950/70 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:border-amber-300 hover:bg-emerald-900 hover:text-white"
-                    >
-                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-300">
-                        {refLink.org}
-                      </span>
-                      <span>{refLink.label}</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
 
@@ -685,21 +661,6 @@ export function BrandFilmSection() {
                       <strong className="text-emerald-300">Qué demuestra:</strong>{" "}
                       {study.whatItProves}
                     </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {study.referenceLinks.map((rl) => (
-                        <a
-                          key={rl.href + rl.org}
-                          href={rl.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/35 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 hover:border-amber-300 hover:text-white"
-                        >
-                          <span>🔗 {rl.org}</span>
-                          <span aria-hidden>↗</span>
-                        </a>
-                      ))}
-                    </div>
                   </button>
                 );
               })}

@@ -524,7 +524,12 @@ export function CartDrawer() {
                 </span>
               </div>
               <div className="rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2.5 text-xs text-emerald-950">
-                Envío gratis pagando en línea. En contraentrega pagas el envío hoy y los productos al recibir.
+                <p className="font-bold text-[#047857]">
+                  🛡️ Compra 100 % Protegida: 1 Mes para Devolución + 1 Año Garantía de Fabricante
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-900">
+                  Envío gratis pagando en línea. Si el producto no te convence o no se adapta a tu grifo, tienes 30 días para devolverlo.
+                </p>
               </div>
               {cart.checkoutUrl ? (
                 <Link

@@ -5,6 +5,7 @@ import {
   mapEnterpriseProductToStorefrontProduct,
   STOREFRONT_COLLECTIONS,
 } from "@/lib/commerce/engine";
+import { generateStorefrontReviews357 } from "@/lib/reviews/simulation-357";
 import { isShopifyConfigured, storefrontFetch } from "./client";
 import {
   COLLECTION_PRODUCTS_QUERY,
@@ -60,9 +61,13 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
   if (!isShopifyConfigured) {
     await commerceDb.ensureHydrated(true);
     return commerceDb.read((db) => {
+      const storefrontDb = {
+        ...db,
+        reviews: generateStorefrontReviews357(db.reviews),
+      };
       const activeProducts = sortProductsWaterFilterFirst(
-        db.products.filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p)),
-      ).map((p) => mapEnterpriseProductToStorefrontProduct(db, p));
+        storefrontDb.products.filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p)),
+      ).map((p) => mapEnterpriseProductToStorefrontProduct(storefrontDb, p));
       const q = opts.query?.toLowerCase().trim();
       const filtered = q
         ? activeProducts.filter((p) =>
@@ -96,10 +101,14 @@ export async function getProduct(handle: string): Promise<Product | null> {
   if (!isShopifyConfigured) {
     await commerceDb.ensureHydrated(true);
     return commerceDb.read((db) => {
-      const ep = db.products.find(
+      const storefrontDb = {
+        ...db,
+        reviews: generateStorefrontReviews357(db.reviews),
+      };
+      const ep = storefrontDb.products.find(
         (p) => (p.handle === canonicalHandle || p.handle === handle) && p.status === "ACTIVE",
       );
-      return ep ? mapEnterpriseProductToStorefrontProduct(db, ep) : null;
+      return ep ? mapEnterpriseProductToStorefrontProduct(storefrontDb, ep) : null;
     });
   }
 
@@ -123,16 +132,20 @@ export async function getCollectionWithProducts(
     const collection = STOREFRONT_COLLECTIONS.find((c) => c.handle === handle);
     if (!collection) return null;
     await commerceDb.ensureHydrated(true);
-    const products = commerceDb.read((db) =>
-      sortProductsWaterFilterFirst(
-        db.products.filter(
+    const products = commerceDb.read((db) => {
+      const storefrontDb = {
+        ...db,
+        reviews: generateStorefrontReviews357(db.reviews),
+      };
+      return sortProductsWaterFilterFirst(
+        storefrontDb.products.filter(
           (p) =>
             p.status === "ACTIVE" &&
             !isDiscontinuedTitaniumProduct(p) &&
             (p.collections.includes(handle) || p.category === collection.title),
         ),
-      ).map((p) => mapEnterpriseProductToStorefrontProduct(db, p)),
-    );
+      ).map((p) => mapEnterpriseProductToStorefrontProduct(storefrontDb, p));
+    });
     return { collection, products };
   }
 

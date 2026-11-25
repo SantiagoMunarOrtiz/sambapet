@@ -478,9 +478,9 @@ export function ImageSequence() {
             data-hero-line
             className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
           >
+            <li>✓ +5 Años de Trayectoria en Colombia</li>
             <li>✓ Sirve para todo tipo de filtro y grifo (adaptadores incluidos)</li>
-            <li>✓ Cloro: 99 % (150 L) · 95 % (1.000 L) · 95 % (3.000 L)</li>
-            <li>✓ Envío gratis pagando en línea · Contra entrega disponible</li>
+            <li>✓ 🛡️ 1 Mes para devolver el producto + 1 Año de garantía de fabricante</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
             <Link

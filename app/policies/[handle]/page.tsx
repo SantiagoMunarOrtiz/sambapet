@@ -62,16 +62,20 @@ const POLICIES: Record<
     ],
   },
   returns: {
-    title: "Política de Devoluciones y Garantía · VIDECOL",
-    subtitle: "Garantía de calidad hidráulica y atención de novedades en tu pedido VIDECOL.",
+    title: "Política de Devoluciones (1 Mes) y Garantía de Fabricante (1 Año) · VIDECOL",
+    subtitle: "Compra con total tranquilidad: 1 mes (30 días) para devolver tu producto y 1 año completo de garantía oficial de fabricante.",
     sections: [
       {
-        heading: "1. Compromiso de Calidad y Garantía",
-        body: "Cada sistema VIDECOL (Tecnología Geyser Euro Ref. 61005) y sus sellos hidrostáticos son verificados antes del despacho. Si algún componente presenta defectos de fábrica o daños durante el transporte, contáctanos con tu número de pedido para gestionar el cambio o garantía. Todo reembolso respeta el precio realmente pagado por línea y el dinero efectivamente recibido por el medio de pago correspondiente.",
+        heading: "1. Garantía de Devolución por 1 Mes (30 Días Sin Riesgo)",
+        body: "Queremos que compres con 100 % de seguridad. Tienes hasta 1 mes (30 días calendario desde la entrega) para solicitar el cambio o la devolución de tu producto si no es compatible con tu grifo o no cumple tus expectativas. Todo reembolso respeta el precio realmente pagado por línea y el dinero efectivamente recibido por el medio de pago correspondiente.",
       },
       {
-        heading: "2. Lineamientos de Higiene Hidráulica",
-        body: "Por razones de higiene y seguridad sanitaria del agua, los cartuchos purificadores Aragon cuyo sello termoencogible haya sido abierto o usado no pueden reingresar a inventario disponible.",
+        heading: "2. Garantía Oficial de Fabricante por 1 Año (12 Meses)",
+        body: "Cada sistema purificador VIDECOL (Tecnología Geyser Euro Ref. 61005), su cuerpo cromado, válvula desviadora y sellos hidrostáticos cuentan con 1 año (12 meses) de Garantía Oficial de Fabricante contra defectos de fabricación o fallas hidráulicas. Contáctanos por WhatsApp (+57 315 589 4782) con tu número de pedido para activar tu garantía de inmediato.",
+      },
+      {
+        heading: "3. Lineamientos de Higiene Hidráulica",
+        body: "Por razones de higiene y seguridad sanitaria del agua, los cartuchos purificadores Aragon devueltos cuyo sello termoencogible haya sido abierto o usado se destinan a disposición técnica y nunca reingresan al inventario disponible para otros compradores.",
       },
     ],
   },

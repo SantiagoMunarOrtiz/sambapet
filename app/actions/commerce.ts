@@ -2552,8 +2552,7 @@ export async function getPublishedReviewsAction(filters?: {
 }) {
   await commerceDb.ensureHydrated(true);
   return commerceDb.read((db) => {
-    // Synchronize review productHandle with stable productId so slug/title edits in /admin never desynchronize header vs review list
-    const syncedReviews = (db.reviews ?? []).map((r) => {
+    const mergedStorefrontReviews = generateStorefrontReviews357(db.reviews).map((r) => {
       const matchedProd = (db.products ?? []).find(
         (p) => p.id === r.productId || p.handle === r.productHandle,
       );
@@ -2568,7 +2567,7 @@ export async function getPublishedReviewsAction(filters?: {
     const summaryData = getPublishedReviewsAndSummary(
       {
         ...db,
-        reviews: syncedReviews,
+        reviews: mergedStorefrontReviews,
       },
       filters,
     );

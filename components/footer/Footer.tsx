@@ -88,7 +88,7 @@ export function Footer() {
               <div>
                 <span className="display-s block text-bone">VIDECOL</span>
                 <span className="text-xs font-semibold text-emerald-400">
-                  PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642
+                  PRODUCTOS ECOLÓGICOS SAS · NIT 901.674.642 · +5 AÑOS DE TRAYECTORIA
                 </span>
               </div>
             </Link>

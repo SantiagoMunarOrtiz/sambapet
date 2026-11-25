@@ -559,26 +559,44 @@ export function ProductDetailInteractive({
                   ? "Redirigiendo al checkout…"
                   : `Comprar ahora (${quantity} ${quantity === 1 ? "unidad" : "unidades"}) →`}
               </button>
+
+              {added && (
+                <div
+                  role="status"
+                  className="rounded-xl border-2 border-[#047857] bg-[#ECFDF5] p-3 text-xs font-semibold text-emerald-950 shadow-xs"
+                >
+                  🛡️ <strong className="text-[#047857]">¡Producto agregado con Doble Garantía Activa!</strong> Recuerda que tienes{" "}
+                  <strong>1 Mes (30 días) para devolver el producto</strong> si no te convence o no se adapta a tu grifo, más{" "}
+                  <strong>1 Año de Garantía Oficial de Fabricante</strong>.
+                </div>
+              )}
             </div>
 
-            {/* Tarjeta de Beneficios Verificados, Envío y Medios de Pago */}
+            {/* Tarjeta de Beneficios Verificados, Garantía de 1 Año, Devolución de 1 Mes y Envío */}
             <div className="space-y-2.5 rounded-2xl border border-[#047857]/25 bg-[#ECFDF5] p-4 text-xs text-ink">
-              <div className="flex items-center gap-2 font-bold text-[#047857]">
-                <VerifiedBadgeIcon size={15} />
-                <span>Garantía de Compra y Envío Oficial VIDECOL Colombia</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-[#047857]">
+                <span className="inline-flex items-center gap-2">
+                  <VerifiedBadgeIcon size={15} />
+                  <span>Garantía Oficial 1 Año + 1 Mes de Devolución Sin Riesgo</span>
+                </span>
+                <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                  ★ +5 Años de Trayectoria
+                </span>
               </div>
               <ul className="space-y-1.5 text-ink/85">
                 <li>
+                  • <strong>🏢 +5 Años de Trayectoria en Colombia:</strong> Respaldo directo de{" "}
+                  <strong>VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642)</strong> con bodegas y soporte técnico propio.
+                </li>
+                <li>
+                  • <strong>🛡️ 1 Mes (30 Días) para Devolver el Producto:</strong> Pruébalo en casa con total tranquilidad; si no le sirve a tu grifo o no estás 100 % satisfecho, puedes devolverlo durante el primer mes.
+                </li>
+                <li>
+                  • <strong>🏆 1 Año (12 Meses) de Garantía Oficial de Fabricante:</strong> Cobertura directa sobre defectos de fabricación, cuerpo cromado, válvula desviadora y sellos hidrostáticos.
+                </li>
+                <li>
                   • <strong>Envío Gratis ($0 COP)</strong> a toda Colombia pagando 100% en línea
                   con Wompi Bancolombia (PSE, Nequi, Tarjetas) o Mercado Pago.
-                </li>
-                <li>
-                  • <strong>Pago Contra Entrega Coordinadora:</strong> Puedes pagar el envío
-                  ahora y los productos en efectivo al recibir en tu dirección.
-                </li>
-                <li>
-                  • <strong>Despacho Rápido con Guía Rastreable:</strong> Salida directa desde
-                  nuestras bodegas en Bogotá, Medellín y Cali.
                 </li>
               </ul>
             </div>

@@ -67,98 +67,11 @@ const QUALITY_PILLARS = [
   },
   {
     code: "Q—04",
-    title: "Regeneración cada 300–500 L · Hasta 3.000 L totales",
+    title: "+5 Años de Trayectoria · 1 Mes de Devolución + 1 Año de Garantía",
     description:
-      "Geyser sitúa la regeneración entre 300 y 500 L según el agua de entrada, con un máximo total de 3.000 L por cartucho. Al final de su vida útil conservas el filtro y solo reemplazas el cartucho Aragon 30050 ($44.999 COP).",
+      "Más de 5 años de trayectoria en Colombia con VIDECOL PRODUCTOS ECOLÓGICOS SAS: tienes 1 mes (30 días) para devolver el producto si no te convence o no se adapta a tu grifo, además de 1 año completo de Garantía Oficial de Fabricante.",
   },
 ];
-
-const SCIENTIFIC_SOURCES = [
-  {
-    badge: "Fuente 01 · Manual Oficial Geyser (Págs. 35–36)",
-    title: "Manual Geyser Euro (Ref. 61005) y Ficha del Cartucho Aragon (Ref. 30050)",
-    finding:
-      "Ambos documentos reportan para el cloro la secuencia 99 % a los 150 litros, 95 % a los 1.000 litros y 95 % a los 3.000 litros a un caudal recomendado de hasta 0,5 L/min, además del montaje en roscas M22 × 1 y M24 × 1 y regeneración cada 300–500 L.",
-    caveat:
-      "Valores publicados por el fabricante para agua fría de red potable; el desempeño exacto depende de la calidad del agua de entrada y del mantenimiento.",
-    links: [
-      {
-        label: "Ficha oficial Geyser Euro 61005",
-        href: "https://geyser.com/catalog/filters_for_kitchen/geyser-euro/",
-      },
-      {
-        label: "Catálogo Cartucho Aragon 30050",
-        href: "https://geyser.com/catalog/cartridges/",
-      },
-    ],
-  },
-  {
-    badge: "Fuente 02 · Comparativa Independiente (Abril 2026)",
-    title: "Comparativa práctica de uso en EL PAÍS Escaparate",
-    finding:
-      "Evaluación doméstica del Geyser Euro instalado en grifos de cocina reales: destaca la comodidad de la palanca desviadora, la percepción de mejor sabor frente al agua clorada de la llave y la importancia de verificar el tipo de boquilla antes de comprar.",
-    caveat:
-      "Las apreciaciones de sabor corresponden a una experiencia práctica de uso doméstico; revisa siempre la rosca M22 × 1 / M24 × 1 de tu llave.",
-    links: [
-      {
-        label: "Ver sección de pruebas en EL PAÍS Escaparate",
-        href: "https://elpais.com/escaparate/",
-      },
-    ],
-  },
-  {
-    badge: "Fuente 03 · Laboratorio y Alcance Sanitario",
-    title: "Ensayo del Institut Pasteur de Lille (2014) y Guía CDC sobre Filtros Domésticos",
-    finding:
-      "El documento histórico del Institut Pasteur de Lille (3 de septiembre de 2014) evalúa el material filtrante identificado como Aragon Bio. En el hogar, el Geyser Euro 61005 + Aragon 30050 está diseñado para mejorar el agua fría de una red de agua potable municipal.",
-    caveat:
-      "Transparencia técnica VIDECOL: el ensayo de Lille corresponde a Aragon Bio; para alertas sanitarias en el acueducto sigue siempre las indicaciones de la autoridad local.",
-    links: [
-      {
-        label: "Investigación y patentes Geyser Aragon",
-        href: "https://geyser.com/company/technology/",
-      },
-      {
-        label: "Guía CDC sobre filtros de agua domésticos",
-        href: "https://www.cdc.gov/healthywater/drinking/home-water-treatment/",
-      },
-    ],
-  },
-] as const;
-
-const STRATEGIC_AD_HOOKS = [
-  {
-    angle: "Comodidad",
-    text: "¿Quién sube el próximo botellón? Con Geyser Euro, la jarra se llena en la cocina.",
-    ctaLabel: "Ver el filtro",
-    href: "/products/quavite-chrome-pro",
-  },
-  {
-    angle: "Gasto",
-    text: "¿Cuánto te costaron tus últimas cuatro recargas de agua? Saca la cuenta y conoce el filtro para grifo de Geyser.",
-    ctaLabel: "Ver precio del kit ($303.999)",
-    href: "/products/quavite-chrome-pro",
-  },
-  {
-    angle: "Sabor",
-    text: "¿El agua de tu llave te sabe a cloro? Conoce el Geyser Euro y mira cuánto cloro reporta reducir en tres puntos de su vida útil.",
-    ctaLabel: "Ver los resultados",
-    href: "#estudios-geyser-euro",
-  },
-  {
-    angle: "Uso diario",
-    text: "Tu próximo tinto empieza en la llave. Gira la palanca, llena la olla con agua filtrada y ponla al fuego.",
-    ctaLabel: "Ver cómo funciona",
-    href: "/products/quavite-chrome-pro",
-  },
-  {
-    angle: "Compatibilidad",
-    text: "Antes de comprar un filtro, mira la punta de tu grifo. Con una foto te ayudamos a saber si el Geyser Euro encaja.",
-    ctaLabel: "Revisar mi grifo por WhatsApp",
-    href: "https://wa.me/573155894782?text=Hola%20VIDECOL%2C%20quiero%20enviar%20una%20foto%20de%20la%20boquilla%20de%20mi%20grifo%20para%20confirmar%20si%20le%20sirve%20el%20Geyser%20Euro%2061005.",
-    external: true,
-  },
-] as const;
 
 export function QualitySection() {
   const sectionRef = useRef<HTMLElement>(null);
@@ -640,40 +553,14 @@ export function QualitySection() {
 
                 <div className="space-y-3 rounded-2xl border border-emerald-900/20 bg-char p-5 text-bone lg:col-span-5">
                   <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-sand">
-                    Documentos y Verificación Directa
+                    Respaldo Oficial · +5 Años de Trayectoria
                   </p>
+                  <h5 className="text-base font-bold text-white">
+                    🛡️ 1 Mes para Devolución + 1 Año de Garantía Oficial de Fabricante
+                  </h5>
                   <p className="text-xs leading-relaxed text-bone/85">
-                    Toda la información técnica está disponible aquí mismo sin enlaces rotos, y puedes contrastarla con las guías oficiales de tratamiento doméstico de agua:
+                    Compra con 100 % de seguridad: tienes 1 mes (30 días) para devolver el producto si no te convence o no se adapta a tu grifo, más 1 año completo de Garantía Oficial de Fabricante.
                   </p>
-                  <div className="space-y-2 pt-1">
-                    <a
-                      href="https://pasteur-lille.fr/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-amber-300 hover:bg-white/20"
-                    >
-                      <span>🔬 Institut Pasteur de Lille (Francia · Laboratorio Oficial)</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                    <a
-                      href="https://www.who.int/es/news-room/fact-sheets/detail/drinking-water"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-emerald-300 hover:bg-white/20"
-                    >
-                      <span>🌐 Guía OMS sobre calidad del agua potable doméstica</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                    <a
-                      href="https://geyser.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-left text-xs font-bold text-white hover:bg-white/20"
-                    >
-                      <span>🏢 Portal Oficial Geyser International (Tecnología Aragon)</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                  </div>
                   <div className="pt-2">
                     <Link
                       href="/products/quavite-chrome-pro"
@@ -731,34 +618,14 @@ export function QualitySection() {
 
                 <div className="space-y-3 rounded-2xl border border-emerald-900/20 bg-char p-5 text-bone lg:col-span-5">
                   <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-sand">
-                    Uso Diario en Tu Cocina
+                    Uso Diario en Tu Cocina · +5 Años de Trayectoria
                   </p>
                   <h5 className="text-base font-bold text-white">
                     Tu próximo tinto empieza en la llave
                   </h5>
                   <p className="text-xs leading-relaxed text-bone/85">
-                    Gira la palanca para servir agua filtrada sin sabor a cloro en tu vaso, llenar el termo o preparar el café. Cuando vayas a lavar los platos, vuelve al chorro normal en un segundo.
+                    Gira la palanca para servir agua filtrada sin sabor a cloro en tu vaso, llenar el termo o preparar el café. Cuando vayas a lavar los platos, vuelve al chorro normal en un segundo. Respaldado por 1 Mes de devolución garantizada y 1 Año de garantía de fabricante.
                   </p>
-                  <div className="space-y-2 pt-1">
-                    <a
-                      href="https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs font-bold text-amber-300 hover:bg-white/20"
-                    >
-                      <span>🛡️ NSF International — Estándares NSF/ANSI 42 y 53</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                    <a
-                      href="https://www.epa.gov/ground-water-and-drinking-water"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs font-bold text-emerald-300 hover:bg-white/20"
-                    >
-                      <span>🔬 US EPA — Estándares de Agua Potable y Contaminantes</span>
-                      <span aria-hidden>↗</span>
-                    </a>
-                  </div>
                   <div className="pt-2">
                     <Link
                       href="/products/quavite-chrome-pro"

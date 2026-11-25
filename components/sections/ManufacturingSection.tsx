@@ -584,9 +584,6 @@ export function ManufacturingSection() {
                 <Link href="/products/quavite-chrome-pro" className="btn btn-primary arrow-link w-full md:w-auto">
                   Ver filtro Geyser Euro <ArrowRight />
                 </Link>
-                <Link href="/#contact" className="btn btn-ghost w-full md:w-auto">
-                  Proyectos B2B / HORECA
-                </Link>
               </div>
             </div>
           </div>

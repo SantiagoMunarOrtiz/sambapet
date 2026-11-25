@@ -593,10 +593,20 @@ export default function CheckoutPage() {
             </div>
 
             <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-5 text-xs leading-relaxed text-emerald-950 sm:text-sm">
-              <p className="font-bold">Estado de Confirmación y Despacho:</p>
-              <p className="mt-1">
-                Tu pedido ya cuenta con stock reservado en nuestra bodega asignada y puedes consultar su guía y trazabilidad en tiempo real.
+              <p className="font-bold text-[#047857]">
+                🛡️ Certificado de Doble Garantía Activo en tu Pedido {completedOrder.orderNumber}:
               </p>
+              <ul className="mt-2 space-y-1.5">
+                <li>
+                  • <strong>1 Mes (30 días) de Garantía de Devolución Sin Riesgo:</strong> Pruébalo en casa con total tranquilidad; si no le sirve a tu grifo o no estás satisfecho, puedes devolver el producto durante el primer mes.
+                </li>
+                <li>
+                  • <strong>1 Año (12 meses) de Garantía Oficial de Fabricante:</strong> Cobertura directa sobre defectos de fabricación, carcasa cromada, válvula desviadora y sellos hidrostáticos.
+                </li>
+                <li>
+                  • <strong>Despacho y Rastreo en Tiempo Real:</strong> Tu pedido ya cuenta con stock reservado en nuestra bodega asignada y puedes consultar su guía a continuación.
+                </li>
+              </ul>
             </div>
 
             <div className="mt-7 flex flex-col gap-3 sm:flex-row">
@@ -1514,6 +1524,21 @@ export default function CheckoutPage() {
                 {formError}
               </div>
             )}
+
+            {/* Recordatorio Estratégico de Garantía antes de Pagar */}
+            <div className="mt-4 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] p-3 text-xs leading-snug text-emerald-950">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <p className="font-bold text-[#047857]">
+                  🛡️ Compra 100 % Sin Riesgo en VIDECOL:
+                </p>
+                <span className="rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                  ★ +5 Años de Trayectoria
+                </span>
+              </div>
+              <p className="mt-1 text-[11px]">
+                Respaldo de <strong>+5 años de trayectoria en Colombia</strong>: tienes <strong>1 Mes (30 días) para devolver el producto</strong> si no le sirve a tu grifo o no estás satisfecho, más <strong>1 Año de Garantía Oficial de Fabricante</strong>.
+              </p>
+            </div>
 
             <button
               type="submit"

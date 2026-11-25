@@ -1,5 +1,4 @@
 import { ImageSequence } from "@/components/image-sequence/ImageSequence";
-import { B2BSection } from "@/components/sections/B2BSection";
 import { BrandFilmSection } from "@/components/sections/BrandFilmSection";
 import { FinalCtaSection } from "@/components/sections/FinalCtaSection";
 import { ManufacturingSection } from "@/components/sections/ManufacturingSection";
@@ -15,12 +14,11 @@ export const revalidate = 0;
  * Homepage narrative flow — VIDECOL:
  * 01. OPENING 3D WATER FILTER SEQUENCE & HERO
  * 02. MULTI-STAGE FILTRATION ARCHITECTURE & TIMELINE
- * 03. KITCHEN EXPERIENCE FILM
+ * 03. LAB STUDIES & LIVE FILTRATION VIDEO
  * 04. PURIFIERS & ARAGON CARTRIDGES
  * 05. VERIFIED REVIEWS & SOCIAL PROOF
  * 06. QUALITY, BACTERIA & CHLORINE EVIDENCE TABS + WATER JUG CALCULATOR
- * 07. B2B & HORECA SOLUTIONS
- * 08. FINAL CTA
+ * 07. FINAL CTA
  */
 export default async function HomePage() {
   const [products, collections] = await Promise.all([
@@ -36,7 +34,6 @@ export default async function HomePage() {
       <ProductsSection products={products} collections={collections} />
       <ReviewsSection />
       <QualitySection />
-      <B2BSection />
       <FinalCtaSection />
     </>
   );
