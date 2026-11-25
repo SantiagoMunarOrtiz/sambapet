@@ -536,6 +536,7 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
   amountCop: number | null;
   currency: string | null;
   paymentMethodType: string | null;
+  metadata?: Record<string, unknown> | null;
   error: string | null;
 }> {
   const mpAccessToken = process.env.MERCADOPAGO_ACCESS_TOKEN?.trim();
@@ -590,6 +591,7 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
       };
       currency_id?: string;
       payment_type_id?: string;
+      metadata?: Record<string, unknown>;
     };
 
     const rawStatus = (data.status ?? "pending").toLowerCase();
@@ -618,6 +620,7 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
       amountCop: totalPaidCop,
       currency: data.currency_id ?? "COP",
       paymentMethodType: data.payment_type_id ?? "MERCADO_PAGO",
+      metadata: data.metadata ?? null,
       error: null,
     };
   } catch (err) {
@@ -1149,6 +1152,24 @@ export async function createPaymentGatewaySession(
         const preferencePayload: Record<string, unknown> = {
           external_reference: order.id,
           statement_descriptor: "VIDECOL COLOMBIA",
+          metadata: {
+            order_id: order.id,
+            order_number: order.orderNumber,
+            tracking_token: order.trackingToken,
+            payment_transaction_ref: order.paymentTransactionRef,
+            customer_name: order.customerName,
+            customer_email: order.customerEmail,
+            customer_phone: order.customerPhone,
+            customer_document: order.customerDocument,
+            city: order.shippingAddress.city,
+            department: order.shippingAddress.department,
+            address_line1: order.shippingAddress.addressLine1,
+            total_cop: order.total,
+            primary_sku: order.items[0]?.sku ?? "TEST-MP-1500",
+            primary_title: order.items[0]?.productTitle ?? "Producto VIDECOL",
+            primary_variant_title: order.items[0]?.variantTitle ?? "Unidad Individual",
+            primary_quantity: order.items[0]?.quantity ?? 1,
+          },
           items: isShippingAdvanceOnly
             ? [
                 {
@@ -1159,13 +1180,22 @@ export async function createPaymentGatewaySession(
                   unit_price: payableCop,
                 },
               ]
-            : order.items.map((item) => ({
-                id: item.sku,
-                title: `${item.productTitle} (${item.variantTitle})`,
-                quantity: item.quantity,
-                currency_id: "COP",
-                unit_price: item.unitPriceSnapshot,
-              })),
+            : order.items.map((item) => {
+                const isDefaultSingleVariant =
+                  !item.variantTitle ||
+                  item.variantTitle === "Unidad Individual" ||
+                  item.variantTitle === "Presentación Estándar" ||
+                  item.productTitle.toLowerCase().includes(item.variantTitle.toLowerCase());
+                return {
+                  id: item.sku,
+                  title: isDefaultSingleVariant
+                    ? item.productTitle
+                    : `${item.productTitle} — ${item.variantTitle}`,
+                  quantity: item.quantity,
+                  currency_id: "COP",
+                  unit_price: item.unitPriceSnapshot,
+                };
+              }),
           shipments: {
             cost: isShippingAdvanceOnly ? 0 : order.shippingCost,
             mode: "not_specified",

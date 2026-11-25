@@ -10620,11 +10620,11 @@
     {
       "id": "prod-test-1500",
       "reference": "ECO-008",
-      "handle": "producto-prueba-pasarela-1500",
-      "title": "Producto de Prueba Pasarela ($1.500 COP)",
-      "description": "Producto exclusivo de prueba por $1.500 COP para verificar pagos reales en vivo con Mercado Pago y Wompi.",
-      "descriptionHtml": "<p>Producto exclusivo de prueba por <strong>$1.500 COP</strong> para verificar pagos reales en vivo con Mercado Pago y Wompi.</p>",
-      "seoTitle": "Producto de Prueba Pasarela ($1.500 COP) · VIDECOL",
+      "handle": "kit-individual-ecologico-videcol",
+      "title": "Kit Individual Ecológico VIDECOL",
+      "description": "Kit individual biodegradable y compostable VIDECOL en presentación unitaria.",
+      "descriptionHtml": "<p>Kit individual biodegradable y compostable <strong>VIDECOL</strong> en presentación unitaria.</p>",
+      "seoTitle": "Kit Individual Ecológico VIDECOL",
       "seoDescription": "Producto de prueba de $1.500 COP para pasarela de pagos.",
       "brand": "VIDECOL",
       "businessLine": "ECOLOGICAL_PRODUCTS",
@@ -10660,7 +10660,7 @@
         {
           "name": "Presentación",
           "values": [
-            "Unidad de Prueba Pasarela ($1.500 COP)"
+            "Unidad Individual"
           ]
         }
       ],
@@ -10671,11 +10671,11 @@
           "sku": "TEST-MP-1500",
           "barcode": null,
           "supplierSku": "TEST-MP-1500",
-          "title": "Unidad de Prueba Pasarela ($1.500 COP)",
+          "title": "Unidad Individual",
           "selectedOptions": [
             {
               "name": "Presentación",
-              "value": "Unidad de Prueba Pasarela ($1.500 COP)"
+              "value": "Unidad Individual"
             }
           ],
           "purchaseCost": 500,

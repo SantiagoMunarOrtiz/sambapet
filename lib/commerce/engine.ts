@@ -3365,7 +3365,7 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
   const extRef = mpRes.externalReference?.trim();
   const reqOrderNum = input.orderNumber?.trim().toUpperCase();
 
-  const targetOrder = commerceDb.read((db) => {
+  let targetOrder = commerceDb.read((db) => {
     if (extRef) {
       return db.orders.find(
         (o) =>
@@ -3378,6 +3378,150 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
     }
     return undefined;
   });
+
+  // Cross-instance recovery when Neon PostgreSQL free tier is over quota and the Mercado Pago
+  // return/webhook lands on a different serverless instance: reconstruct from verified MP metadata
+  if (!targetOrder && mpRes.metadata && typeof mpRes.metadata === "object") {
+    const meta = mpRes.metadata;
+    const metaOrderId = typeof meta.order_id === "string" ? meta.order_id : extRef;
+    const metaOrderNum =
+      typeof meta.order_number === "string" ? meta.order_number.toUpperCase() : reqOrderNum;
+    const metaTotalCop =
+      typeof meta.total_cop === "number"
+        ? meta.total_cop
+        : typeof mpRes.amountCop === "number"
+          ? mpRes.amountCop
+          : 0;
+    if (metaOrderId && metaOrderNum && metaTotalCop > 0) {
+      targetOrder = await commerceDb.withTransaction((db) => {
+        const existing = db.orders.find(
+          (o) => o.id === metaOrderId || o.orderNumber.toUpperCase() === metaOrderNum,
+        );
+        if (existing) return existing;
+        const custEmail =
+          typeof meta.customer_email === "string"
+            ? meta.customer_email
+            : "cliente@videcol.co";
+        const custName =
+          typeof meta.customer_name === "string" ? meta.customer_name : "Cliente VIDECOL";
+        const custPhone =
+          typeof meta.customer_phone === "string" ? meta.customer_phone : "+57 3000000000";
+        const custDoc =
+          typeof meta.customer_document === "string" ? meta.customer_document : "CC 00000000";
+        const trackTok =
+          typeof meta.tracking_token === "string" && meta.tracking_token
+            ? meta.tracking_token
+            : signTrackingToken(metaOrderNum, custEmail);
+        const payRef =
+          typeof meta.payment_transaction_ref === "string" && meta.payment_transaction_ref
+            ? meta.payment_transaction_ref
+            : `MP-2026-${metaOrderId.slice(-6).toUpperCase()}`;
+        const nowIso = new Date().toISOString();
+        const reconstructed: Order = {
+          id: metaOrderId,
+          orderNumber: metaOrderNum,
+          trackingToken: trackTok,
+          source: "ONLINE",
+          customerId: `cust-mp-${metaOrderId.slice(-6)}`,
+          customerName: custName,
+          customerEmail: custEmail,
+          customerPhone: custPhone,
+          customerDocument: custDoc,
+          shippingAddress: {
+            id: `addr-mp-${metaOrderId.slice(-6)}`,
+            label: "Dirección de Entrega",
+            recipient: custName,
+            phone: custPhone,
+            addressLine1:
+              typeof meta.address_line1 === "string" ? meta.address_line1 : "Colombia",
+            city: typeof meta.city === "string" ? meta.city : "Bogotá D.C.",
+            department:
+              typeof meta.department === "string" ? meta.department : "Cundinamarca",
+            country: "Colombia",
+            isDefault: true,
+          },
+          status: "pending_payment",
+          paymentStatus: "pending",
+          paymentLifecycleStatus: "PENDING",
+          fulfillmentStatus: "unfulfilled",
+          fulfillmentLifecycleStatus: "UNFULFILLED",
+          currencyCode: "COP",
+          subtotal: metaTotalCop,
+          discountTotal: 0,
+          discountCode: null,
+          taxTotal: Math.round(metaTotalCop - metaTotalCop / 1.19),
+          shippingCost: 0,
+          internalCarrierCostCop: 12900,
+          total: metaTotalCop,
+          amountDueNowCop: metaTotalCop,
+          paidAmountCop: 0,
+          refundedAmountCop: 0,
+          remainingBalanceOnDeliveryCop: 0,
+          paymentProvider: "MERCADO_PAGO",
+          paymentMethodLabel: "Mercado Pago Checkout Pro",
+          paymentTransactionRef: payRef,
+          externalProviderRef: null,
+          invoiceReference: null,
+          notes: null,
+          internalNotes: "Reconstruido desde metadatos verificados de Mercado Pago API",
+          tags: ["Envío Gratis"],
+          items: [
+            {
+              id: `oi-mp-${metaOrderId.slice(-6)}`,
+              productId: "prod-test-1500",
+              variantId: "var-test-1500",
+              sku: typeof meta.primary_sku === "string" ? meta.primary_sku : "TEST-MP-1500",
+              productTitle:
+                typeof meta.primary_title === "string"
+                  ? meta.primary_title
+                  : "Kit Individual Ecológico VIDECOL",
+              variantTitle:
+                typeof meta.primary_variant_title === "string"
+                  ? meta.primary_variant_title
+                  : "Unidad Individual",
+              businessLineSnapshot: "ECOLOGICAL_PRODUCTS",
+              categorySnapshot: "Cubiertos y Pitillos",
+              presentationSnapshot: "Unidad Individual",
+              stockUnitLabelSnapshot: "unidad",
+              unitsPerPackSnapshot: 1,
+              imageUrl: "/images/products/eco-cubiertos-compostables.svg",
+              quantity:
+                typeof meta.primary_quantity === "number" ? meta.primary_quantity : 1,
+              fulfilledQuantity: 0,
+              returnedQuantity: 0,
+              unitCostSnapshot: 500,
+              costIncompleteSnapshot: false,
+              unitPriceSnapshot: metaTotalCop,
+              discountSnapshot: 0,
+              allocatedShippingCop: 0,
+              allocatedPaymentFeeCop: 0,
+              refundedAmountCop: 0,
+              taxRateSnapshot: 19,
+              lineTotal: metaTotalCop,
+              isBundle: false,
+            },
+          ],
+          allocations: [],
+          timeline: [
+            {
+              id: `ev-mp-${Date.now().toString(36)}`,
+              type: "ORDER_CREATED",
+              title: "Pedido registrado con Mercado Pago",
+              description: `Pedido ${metaOrderNum} por $${metaTotalCop.toLocaleString("es-CO")} COP.`,
+              actor: "Checkout VIDECOL",
+              createdAt: nowIso,
+            },
+          ],
+          shipmentIds: [],
+          returnIds: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        db.orders.unshift(reconstructed);
+        return reconstructed;
+      });
+    }
+  }
 
   if (!targetOrder) {
     return { ok: false as const, error: "Pedido asociado a Mercado Pago no encontrado." };

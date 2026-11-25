@@ -43,6 +43,11 @@ const nextConfig: NextConfig = {
         destination: "/products/quavite-chrome-pro",
         permanent: true,
       },
+      {
+        source: "/products/producto-prueba-pasarela-1500",
+        destination: "/products/kit-individual-ecologico-videcol",
+        permanent: false,
+      },
     ];
   },
   async rewrites() {
