@@ -27,9 +27,8 @@ function escapeHtml(value: string | number | null | undefined): string {
 }
 
 /**
- * Generates a printable 10x15cm Logistics Shipping Label (Rótulo de Despacho)
- * Protected against IDOR (requires authenticated active admin session with shipping:read/orders:read
- * and matching warehouse scope, or valid cryptographic tracking token) and XSS (all dynamic fields HTML-escaped).
+ * Generates a printable 10x15cm Logistics Shipping Label (Rótulo de Despacho) for SAMBA PET S.A.S.
+ * Designed for both screen inspection and high-contrast monochrome B&W thermal label printers.
  */
 export async function GET(
   req: NextRequest,
@@ -131,7 +130,6 @@ export async function GET(
     );
   }
 
-  // Hold label generation if the underlying order is missing, on_hold, cancelled, or has an unknown/unverified collectible balance
   if (!order || order.status === "on_hold" || order.status === "cancelled") {
     return NextResponse.json(
       {
@@ -208,41 +206,51 @@ export async function GET(
     ? escapeHtml(Math.round(collectibleCop).toLocaleString("es-CO"))
     : "0";
   const codBannerHtml = isCodToCollect
-    ? `<div class="section" style="background:#0f172a;color:#ffffff;padding:12px;border-radius:8px;margin-top:8px;text-align:center;">
-         <div style="font-size:10px;letter-spacing:0.1em;font-weight:800;color:#38bdf8;">MODALIDAD RECAUDO CONTRA ENTREGA (COD)</div>
+    ? `<div class="section" style="background:#192b46;color:#ffffff;padding:12px;border-radius:8px;margin-top:8px;text-align:center;border:2px solid #000000;">
+         <div style="font-size:10px;letter-spacing:0.1em;font-weight:800;color:#fff8f0;">MODALIDAD RECAUDO CONTRA ENTREGA (COD)</div>
          <div style="font-size:17px;font-weight:900;margin-top:4px;">COBRAR AL DESTINATARIO: $${safeCollectible} COP</div>
        </div>`
-    : `<div class="section" style="background:#f1f5f9;padding:8px 12px;border-radius:6px;margin-top:8px;text-align:center;font-size:11px;font-weight:700;">
-         PAGO YA CONFIRMADO — NO COBRAR AL ENTREGAR
+    : `<div class="section" style="background:#f8fafc;border:1.5px solid #192b46;padding:8px 12px;border-radius:6px;margin-top:8px;text-align:center;font-size:11px;font-weight:800;color:#192b46;">
+         PAGO YA CONFIRMADO A SAMBA PET S.A.S. — NO COBRAR AL ENTREGAR
        </div>`;
 
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>Rótulo de Envío ${safeRef} · Quavite</title>
+  <title>Guía y Rótulo de Envío ${safeRef} · Samba Pet</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f1f5f9; padding: 24px; color: #0f172a; }
-    .label { width: 420px; margin: 0 auto; background: #fff; border: 2px solid #0f172a; border-radius: 12px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); }
-    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding-bottom: 12px; }
-    .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.03em; }
-    .carrier { background: #0f172a; color: #fff; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; }
-    .section { border-bottom: 1px solid #cbd5e1; padding: 12px 0; font-size: 13px; line-height: 1.45; }
-    .title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 700; margin-bottom: 4px; }
-    .big-city { font-size: 18px; font-weight: 800; margin-top: 4px; }
-    .barcode-box { text-align: center; padding: 16px 0 8px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #fff8f0; padding: 24px; color: #192b46; }
+    .label { width: 420px; margin: 0 auto; background: #ffffff; border: 2.5px solid #000000; border-radius: 12px; padding: 20px; box-shadow: 0 10px 25px rgba(25,43,70,0.08); }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #000000; padding-bottom: 12px; gap: 10px; }
+    .brand-wrap { display: flex; align-items: center; gap: 10px; }
+    .brand-logo { width: 46px; height: 46px; border-radius: 999px; border: 1.5px solid #000000; padding: 2px; object-fit: contain; background: #ffffff; filter: grayscale(100%) contrast(140%); }
+    .brand { font-size: 19px; font-weight: 900; letter-spacing: -0.03em; color: #000000; }
+    .carrier { background: #000000; color: #ffffff; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 800; }
+    .section { border-bottom: 1px solid #94a3b8; padding: 12px 0; font-size: 13px; line-height: 1.45; color: #000000; }
+    .title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #334155; font-weight: 800; margin-bottom: 4px; }
+    .big-city { font-size: 18px; font-weight: 900; margin-top: 4px; color: #000000; }
+    .barcode-box { text-align: center; padding: 16px 0 8px; color: #000000; }
     .bars { font-family: monospace; font-size: 28px; letter-spacing: 3px; font-weight: 900; }
-    .guide-num { font-family: monospace; font-size: 15px; font-weight: 700; margin-top: 4px; }
-    .print-btn { display: block; width: 420px; margin: 16px auto 0; padding: 12px; background: #2563eb; color: #fff; font-weight: 700; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
-    @media print { body { background: #fff; padding: 0; } .print-btn { display: none; } .label { box-shadow: none; } }
+    .guide-num { font-family: monospace; font-size: 15px; font-weight: 800; margin-top: 4px; }
+    .print-btn { display: block; width: 420px; margin: 16px auto 0; padding: 12px; background: #b94417; color: #ffffff; font-weight: 700; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
+    @media print {
+      body { background: #ffffff; padding: 0; color: #000000; }
+      .print-btn { display: none; }
+      .label { box-shadow: none; border-color: #000000; }
+      .brand-logo { filter: grayscale(100%) contrast(155%); }
+    }
   </style>
 </head>
 <body>
   <div class="label">
     <div class="header">
-      <div>
-        <div class="brand">QUAVITE COLOMBIA</div>
-        <div style="font-size:11px;color:#475569;">Ingeniería de Purificación · ${safeRef}</div>
+      <div class="brand-wrap">
+        <img src="/brand/logo.png" alt="Logo Samba Pet" class="brand-logo" />
+        <div>
+          <div class="brand">SAMBA PET COLOMBIA</div>
+          <div style="font-size:11px;color:#1e293b;font-weight:700;">Productos para Perros · ${safeRef}</div>
+        </div>
       </div>
       <div class="carrier">${safeCarrier}</div>
     </div>
@@ -250,7 +258,7 @@ export async function GET(
     <div class="section">
       <div class="title">REMITENTE (ORIGEN)</div>
       <strong>${safeWarehouse}</strong><br/>
-      Quavite Filtration S.A.S. · NIT 901.884.210-4
+      SAMBA PET S.A.S. · NIT 901.782.450-3
     </div>
 
     <div class="section">
@@ -279,7 +287,7 @@ export async function GET(
     ${codBannerHtml}
 
     <div class="section">
-      <div class="title">CONTENIDO VERIFICADO</div>
+      <div class="title">CONTENIDO VERIFICADO (SAMBA PET)</div>
       ${(pkg?.contents ?? [])
         .map(
           (c) =>
@@ -291,10 +299,10 @@ export async function GET(
     <div class="barcode-box">
       <div class="bars">||| |||| || ||||| ||| |||| |||</div>
       <div class="guide-num">GUÍA: ${safeTracking}</div>
-      <div style="font-size:11px;color:#64748b;margin-top:4px;">Servicio: ${safeService}</div>
+      <div style="font-size:11px;color:#334155;margin-top:4px;font-weight:700;">Servicio: ${safeService}</div>
     </div>
   </div>
-  <button class="print-btn" onclick="window.print()">Imprimir Rótulo Logístico (10x15 cm)</button>
+  <button class="print-btn" onclick="window.print()">Imprimir Rótulo Logístico B/N (10x15 cm) · Samba Pet</button>
 </body>
 </html>`;
 

@@ -18,14 +18,13 @@ import {
   RESTORED_PUBLISHED_REVIEWS,
   type CommerceDatabaseState,
 } from "./seed";
-import productionSnapshotJson from "./production-snapshot.json" with { type: "json" };
 import type { AuditLogEntry, RealtimeEventName, SystemNotification, UserRole } from "./types";
 import crypto from "node:crypto";
 
-// Store outside the Next.js project tree by default so Turbopack's file watcher
-// never triggers hot-reload loops when transactions commit to disk.
+// Store outside the Next.js project tree in an isolated Samba Pet directory so Turbopack's
+// file watcher never triggers hot-reload loops and VIDECOL data is never mixed.
 const DATA_DIR =
-  process.env.QUAVITE_DATA_DIR ?? path.join(os.tmpdir(), "quavite-enterprise-commerce-db");
+  process.env.QUAVITE_DATA_DIR ?? path.join(os.tmpdir(), "samba-pet-enterprise-commerce-db");
 
 interface PendingEvent {
   event: RealtimeEventName;
@@ -58,8 +57,8 @@ export function inspectStorageAdapter(customDataDir?: string): StorageAdapterIns
     return {
       adapter: "POSTGRES_CONFIGURED",
       dataDir: effectiveDir,
-      dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
-      lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+      dbFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json"),
+      lockFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json.lock"),
       isSharedAcrossInstances: true,
       isVercelServerless: isVercel,
       productionReady: true,
@@ -71,8 +70,8 @@ export function inspectStorageAdapter(customDataDir?: string): StorageAdapterIns
     return {
       adapter: "SHARED_TRANSACTIONAL_VOLUME",
       dataDir: effectiveDir,
-      dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
-      lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+      dbFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json"),
+      lockFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json.lock"),
       isSharedAcrossInstances: true,
       isVercelServerless: false,
       productionReady: true,
@@ -83,8 +82,8 @@ export function inspectStorageAdapter(customDataDir?: string): StorageAdapterIns
   return {
     adapter: "EPHEMERAL_LOCAL_TMPDIR",
     dataDir: effectiveDir,
-    dbFile: path.join(effectiveDir, "commerce-store-prod-v2.json"),
-    lockFile: path.join(effectiveDir, "commerce-store-prod-v2.json.lock"),
+    dbFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json"),
+    lockFile: path.join(effectiveDir, "samba-pet-store-prod-v1.json.lock"),
     isSharedAcrossInstances: hasExplicitSharedDir && !isVercel,
     isVercelServerless: isVercel,
     productionReady: !isVercel && process.env.NODE_ENV !== "production",
@@ -106,46 +105,47 @@ export function getWaterFilterFirstPriorityScore(p: {
   const ref = (p.reference ?? "").toUpperCase();
   const handle = (p.handle ?? "").toLowerCase();
   const title = (p.title ?? "").toLowerCase();
-  const category = `${p.category ?? ""} ${p.productType ?? ""}`.toLowerCase();
 
-  // 1. Flagship Purificador de Grifo VIDECOL (Tecnología Geyser Euro) -> ALWAYS #1 (Score 0)
+  // 1. Flagship Galletas de Hígado Horneadas Samba Pet -> #1 (Score 0)
   if (
     id === "prod-fil-001" ||
-    ref === "FIL-001" ||
-    handle === "quavite-chrome-pro" ||
-    handle === "purificador-grifo-videcol" ||
-    (title.includes("purificador") && title.includes("grifo"))
+    ref === "SNK-001" ||
+    handle === "galletas-de-higado-samba-pet" ||
+    title.includes("galletas de hígado")
   ) {
     return 0;
   }
 
-  // 2. Cartucho Purificador Aragon 5 Etapas -> ALWAYS #2 (Score 1)
+  // 2. Alimento Seco Balanceado Horneado Samba Pet -> #2 (Score 1)
   if (
     id === "prod-car-001" ||
-    ref === "CAR-001" ||
-    handle === "cartucho-aragon-multietapa" ||
-    (title.includes("cartucho") && title.includes("aragon"))
+    ref === "ALI-001" ||
+    handle === "alimento-seco-horneado-perros-samba-pet" ||
+    title.includes("alimento seco")
   ) {
     return 1;
   }
 
-  // 3. Any other Water Filter / Cartridge product added in the future -> Score 2 (before Ecological products)
+  // 3. Pouch Dispensador Hermético de Paseo -> #3 (Score 2)
   if (
-    p.businessLine === "WATER_FILTERS" ||
-    ref.startsWith("FIL-") ||
-    ref.startsWith("CAR-") ||
-    title.includes("filtro") ||
-    title.includes("purificador") ||
-    title.includes("cartucho") ||
-    category.includes("filtro") ||
-    category.includes("purificador") ||
-    category.includes("cartucho")
+    id === "prod-eco-001" ||
+    ref === "ACC-001" ||
+    handle === "pouch-dispensador-hermetico-paseo-samba-pet" ||
+    title.includes("pouch dispensador")
   ) {
     return 2;
   }
 
-  // 4. All other products (Ecological disposables, etc.) -> Score 3
-  return 3;
+  // 4. Kit Integral Paseo y Nutrición Canina -> #4 (Score 3)
+  if (
+    id === "prod-kit-001" ||
+    ref === "KIT-001" ||
+    handle === "kit-entrenamiento-y-nutricion-perros-samba-pet"
+  ) {
+    return 3;
+  }
+
+  return 4;
 }
 
 export function sortProductsWaterFilterFirst<
@@ -166,20 +166,44 @@ export function sortProductsWaterFilterFirst<
   });
 }
 
-function loadBundledProductionSnapshot(): CommerceDatabaseState | null {
-  try {
-    const cloned = JSON.parse(
-      JSON.stringify(productionSnapshotJson),
-    ) as CommerceDatabaseState;
-    if (cloned && Array.isArray(cloned.products) && cloned.products.length > 0) {
-      return cloned;
-    }
-  } catch {
-    // Ignore if unavailable
-  }
-  return null;
+function isLegacyVidecolProduct(p: {
+  handle?: string;
+  title?: string;
+  category?: string;
+}): boolean {
+  const h = (p.handle ?? "").toLowerCase();
+  const t = (p.title ?? "").toLowerCase();
+  const c = (p.category ?? "").toLowerCase();
+  return (
+    h === "quavite-chrome-pro" ||
+    h === "cartucho-aragon-multietapa" ||
+    h.includes("bagazo") ||
+    h.includes("fecula-maiz") ||
+    h.includes("cpla") ||
+    t.includes("geyser") ||
+    t.includes("aragon") ||
+    t.includes("bagazo") ||
+    t.includes("fécula de maíz") ||
+    c.includes("accesorios y paseo")
+  );
 }
+
 function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabaseState {
+  const seedRef = createInitialSeedState();
+
+  // If state contains legacy VIDECOL water filter or bagazo products, reset catalog to Samba Pet seed
+  if (
+    !Array.isArray(parsed.products) ||
+    parsed.products.length === 0 ||
+    parsed.products.some((p) => isLegacyVidecolProduct(p))
+  ) {
+    parsed.products = JSON.parse(JSON.stringify(seedRef.products));
+    parsed.inventoryLevels = JSON.parse(JSON.stringify(seedRef.inventoryLevels));
+    parsed.warehouses = JSON.parse(JSON.stringify(seedRef.warehouses));
+    parsed.suppliers = JSON.parse(JSON.stringify(seedRef.suppliers));
+    parsed.discounts = JSON.parse(JSON.stringify(seedRef.discounts));
+  }
+
   parsed.payments = Array.isArray(parsed.payments) ? parsed.payments : [];
   parsed.webhookEvents = Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [];
   parsed.abandonedCarts = Array.isArray(parsed.abandonedCarts) ? parsed.abandonedCarts : [];
@@ -205,15 +229,28 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
   ) {
     parsed.wompiRuntimeAuth.livePaymentsExplicitlyAuthorized = true;
   }
-  parsed.reviews =
-    Array.isArray(parsed.reviews) && parsed.reviews.length > 0
-      ? parsed.reviews
-      : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+
+  parsed.reviews = Array.isArray(parsed.reviews)
+    ? parsed.reviews.filter(
+        (r) =>
+          !r.id.startsWith("rev-0") &&
+          !r.id.startsWith("rev-eco-") &&
+          !r.productTitle?.toLowerCase().includes("geyser") &&
+          !r.productTitle?.toLowerCase().includes("bagazo"),
+      )
+    : RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
+
+  for (const seedRev of RESTORED_PUBLISHED_REVIEWS) {
+    if (!parsed.reviews.some((r) => r.id === seedRev.id)) {
+      parsed.reviews.push({ ...seedRev });
+    }
+  }
+
   parsed.staffAccounts =
     Array.isArray(parsed.staffAccounts) && parsed.staffAccounts.length > 0
       ? parsed.staffAccounts
       : DEFAULT_STAFF_ACCOUNTS.map((s) => ({ ...s }));
-  // Reconcile canonical OWNER (Santi · munarsantiago1@gmail.com) and ADMIN_PRO (Cristian & Jennifer)
+
   for (const seedStaff of DEFAULT_STAFF_ACCOUNTS) {
     const existingStaff = parsed.staffAccounts.find(
       (s) =>
@@ -221,29 +258,25 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         s.email.toLowerCase() === seedStaff.email.toLowerCase() ||
         (seedStaff.id === "usr-super-admin" &&
           (s.email.toLowerCase() === "admin@quavite.co" ||
-            s.email.toLowerCase() === "admin@videcol.co")),
+            s.email.toLowerCase() === "admin@videcol.co" ||
+            s.email.toLowerCase() === "admin@sambapet.co")),
     );
     if (!existingStaff) {
       parsed.staffAccounts.push({ ...seedStaff });
-    } else if (seedStaff.id === "usr-super-admin") {
-      existingStaff.id = "usr-super-admin";
-      if (
-        existingStaff.email.toLowerCase() === "admin@quavite.co" ||
-        existingStaff.email.toLowerCase() === "admin@videcol.co"
-      ) {
-        existingStaff.email = "munarsantiago1@gmail.com";
-      }
-      existingStaff.name =
-        existingStaff.name && !existingStaff.name.includes("Quavite")
-          ? existingStaff.name
-          : seedStaff.name;
+    } else if (
+      seedStaff.id === "usr-super-admin" ||
+      seedStaff.id === "usr-owner-liz" ||
+      seedStaff.id === "usr-owner-jennifer"
+    ) {
+      existingStaff.id = seedStaff.id;
+      existingStaff.email = seedStaff.email;
+      existingStaff.name = seedStaff.name;
       existingStaff.role = "OWNER";
       existingStaff.active = true;
+      existingStaff.assignedWarehouseId = null;
+      existingStaff.customRoleId = null;
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
-    } else if (
-      seedStaff.id === "usr-admin-pro-cristian" ||
-      seedStaff.id === "usr-admin-pro-jennifer"
-    ) {
+    } else if (seedStaff.id === "usr-admin-pro-cristian") {
       existingStaff.role = "ADMIN_PRO";
       existingStaff.active = true;
       existingStaff.assignedWarehouseId = null;
@@ -253,6 +286,7 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
     }
   }
+
   parsed.customRoles =
     Array.isArray(parsed.customRoles) && parsed.customRoles.length > 0
       ? parsed.customRoles
@@ -262,11 +296,12 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       parsed.customRoles.push({ ...seedRole });
     }
   }
+
   parsed.telemetryEvents = Array.isArray(parsed.telemetryEvents)
     ? parsed.telemetryEvents
     : [];
   parsed.includeDemoReviewsInStorefront =
-    parsed.includeDemoReviewsInStorefront ?? true;
+    parsed.includeDemoReviewsInStorefront ?? false;
   parsed.codSettings = parsed.codSettings ?? {
     preferredCodCarrier: "COORDINADORA",
     coordinadoraApiConfigured: Boolean(process.env.COORDINADORA_API_KEY?.trim()),
@@ -278,243 +313,41 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     allowFullCodWithoutAdvance: true,
     defaultRequireShippingAdvanceForCod: false,
     cancellationAndAdvanceRefundPolicy:
-      "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout.",
+      "Si el pedido se cancela antes del despacho físico con guía activa, cualquier anticipo de envío se reembolsa al 100%. Si el paquete es despachado y rechazado injustificadamente en destino, el anticipo cubre el flete de salida según términos informados en el checkout de Samba Pet.",
   };
 
-  const seedRef = createInitialSeedState();
   parsed.sequences = { ...seedRef.sequences, ...parsed.sequences };
   for (const p of parsed.products) {
+    const seedProd = seedRef.products.find((sp) => sp.id === p.id || sp.handle === p.handle);
+    if (seedProd) {
+      p.images = JSON.parse(JSON.stringify(seedProd.images));
+      for (const v of p.variants) {
+        const seedVar = seedProd.variants.find((sv) => sv.id === v.id || sv.sku === v.sku);
+        if (seedVar?.imageUrl) {
+          v.imageUrl = seedVar.imageUrl;
+        } else if (seedProd.images[0]?.url) {
+          v.imageUrl = seedProd.images[0].url;
+        }
+      }
+    }
     if (!p.businessLine) {
-      p.businessLine = p.reference?.startsWith("ECO")
+      p.businessLine = p.reference?.startsWith("ACC")
         ? "ECOLOGICAL_PRODUCTS"
         : "WATER_FILTERS";
     }
     if (!p.cardConfig) {
       p.cardConfig = {
-        backgroundColor:
-          p.businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB",
+        backgroundColor: "#FFF8F0",
         imageScale: 1,
         imagePositionX: 50,
         imagePositionY: 50,
-        objectFit: "contain",
+        objectFit: "cover",
       };
     }
   }
-  // Remove discontinued prod-fil-002 (Edición Titanio Mate / FIL-002-TIT) from products and inventoryLevels
-  const isTitaniumFilter = (p: {
-    id?: string;
-    reference?: string;
-    handle?: string;
-    title?: string;
-    variants?: Array<{ sku?: string }>;
-  }) =>
-    p.id === "prod-fil-002" ||
-    p.reference === "FIL-002" ||
-    (p.handle ?? "").toLowerCase().includes("titanium") ||
-    (p.handle ?? "").toLowerCase().includes("titanio") ||
-    (p.title ?? "").toLowerCase().includes("titanio") ||
-    (p.variants ?? []).some((v) => (v.sku ?? "").includes("FIL-002") || (v.sku ?? "").includes("KIT-002"));
 
-  parsed.products = (parsed.products ?? []).filter((p) => !isTitaniumFilter(p));
-  parsed.inventoryLevels = (parsed.inventoryLevels ?? []).filter(
-    (l) =>
-      l.productId !== "prod-fil-002" &&
-      l.variantId !== "var-fil-002-tit" &&
-      l.variantId !== "var-fil-002-pck" &&
-      !(l.sku ?? "").includes("FIL-002") &&
-      !(l.sku ?? "").includes("KIT-002"),
-  );
-
-  const isEmptyCatalog = parsed.products.length === 0;
-  for (const seedProd of seedRef.products) {
-    const existingProd = parsed.products.find(
-      (p) => p.id === seedProd.id || p.handle === seedProd.handle,
-    );
-    const wasDeletedByAdmin = (parsed.auditLogs ?? []).some(
-      (a) => a.action === "PRODUCT_DELETED" && a.entityId === seedProd.id,
-    );
-    if (!existingProd) {
-      if (isEmptyCatalog && !wasDeletedByAdmin) {
-        parsed.products.push(seedProd);
-      }
-    } else {
-      if (
-        existingProd.title.includes("Quavite") ||
-        existingProd.title.includes("Chrome Pro")
-      ) {
-        existingProd.title = seedProd.title;
-        existingProd.brand = seedProd.brand;
-        existingProd.seoTitle = seedProd.seoTitle;
-      }
-      if (!existingProd.description || existingProd.description.includes("2 L/min")) {
-        existingProd.description = seedProd.description;
-        existingProd.descriptionHtml = seedProd.descriptionHtml;
-      }
-      existingProd.technicalSpecs =
-        existingProd.technicalSpecs ?? seedProd.technicalSpecs;
-      if (
-        !existingProd.installationGuide ||
-        existingProd.installationGuide.includes("2 L/min")
-      ) {
-        existingProd.installationGuide = seedProd.installationGuide;
-      }
-      existingProd.capacityInfo =
-        existingProd.capacityInfo ?? seedProd.capacityInfo;
-      existingProd.warrantyInfo =
-        existingProd.warrantyInfo ?? seedProd.warrantyInfo;
-      existingProd.sustainability =
-        existingProd.sustainability ?? seedProd.sustainability;
-      if (!Array.isArray(existingProd.images) || existingProd.images.length === 0) {
-        existingProd.images = seedProd.images;
-      }
-      // Reconcile variant titles, psychological marketing prices (.999) and pack pricing fixes
-      // Only migrate legacy un-migrated rows (leaving subsequent admin or test price edits untouched)
-      for (const seedVar of seedProd.variants) {
-        const existingVar = existingProd.variants.find(
-          (v) => v.id === seedVar.id || v.sku === seedVar.sku,
-        );
-        if (!existingVar) continue;
-        if (
-          existingVar.sku === "FIL-001-IND" &&
-          existingVar.title === "Kit Individual (Filtro + Cartucho Aragon)"
-        ) {
-          existingVar.sellingPrice = 319999;
-          existingVar.compareAtPrice = 359999;
-          existingVar.title = seedVar.title;
-          existingVar.selectedOptions = seedVar.selectedOptions;
-        }
-        if (
-          existingVar.sku === "KIT-001-FAM" &&
-          existingVar.title === "Pack Familiar (Filtro + 2 Cartuchos)"
-        ) {
-          existingVar.sellingPrice = 379999;
-          existingVar.compareAtPrice = 429999;
-          existingVar.title = seedVar.title;
-          existingVar.selectedOptions = seedVar.selectedOptions;
-        }
-        if (
-          existingVar.sku === "CAR-001-UNI" &&
-          existingVar.sellingPrice === 40000 &&
-          existingVar.compareAtPrice === 52000
-        ) {
-          existingVar.sellingPrice = 44999;
-          existingVar.compareAtPrice = 54999;
-          existingVar.title = seedVar.title;
-          existingVar.selectedOptions = seedVar.selectedOptions;
-        }
-        if (
-          existingVar.sku === "CAR-002-PACK3" &&
-          existingVar.sellingPrice === 130000
-        ) {
-          existingVar.sellingPrice = 124999;
-          existingVar.compareAtPrice = 134997;
-          existingVar.title = seedVar.title;
-          existingVar.selectedOptions = seedVar.selectedOptions;
-        }
-      }
-      existingProd.options = [
-        {
-          name: "Presentación",
-          values: existingProd.variants.map((v) => v.title),
-        },
-      ];
-      if (existingProd.mercadoLibreUrl === undefined && seedProd.mercadoLibreUrl) {
-        existingProd.mercadoLibreUrl = seedProd.mercadoLibreUrl;
-        existingProd.mercadoLibreEnabled = seedProd.mercadoLibreEnabled ?? true;
-      }
-    }
-  }
-  // Reconcile real merchant-created products, enrolled staff TOTP accounts, and the standalone $1.500 test product from productionSnapshotJson in non-test runtime
-  if (!process.env.NODE_TEST_CONTEXT) {
-    const prodSnap = loadBundledProductionSnapshot();
-    if (prodSnap && Array.isArray(prodSnap.products)) {
-      // Remove prod-eco-001 (Vasos) which was deleted by admin in production
-      parsed.products = parsed.products.filter((p) => p.id !== "prod-eco-001");
-      parsed.inventoryLevels = parsed.inventoryLevels.filter(
-        (l) => l.productId !== "prod-eco-001",
-      );
-
-      for (const realProd of prodSnap.products) {
-        const idx = parsed.products.findIndex(
-          (p) => p.id === realProd.id || p.handle === realProd.handle,
-        );
-        const wasDeleted = (parsed.auditLogs ?? []).some(
-          (a) => a.action === "PRODUCT_DELETED" && a.entityId === realProd.id,
-        );
-        if (idx === -1) {
-          if (!wasDeleted) {
-            parsed.products.push(realProd);
-          }
-        } else if (
-          realProd.id === "prod-eco-002" ||
-          realProd.id === "prod-eco-003" ||
-          realProd.id === "prod-eco-004" ||
-          realProd.id === "prod-01f6720d" ||
-          realProd.id === "prod-2714656f" ||
-          realProd.id === "prod-b59aa66f" ||
-          realProd.id === "prod-test-1500"
-        ) {
-          // Restore merchant's real titles, uploaded photos, and variants if overwritten by seed defaults
-          const current = parsed.products[idx]!;
-          if (
-            current.title.includes("CPLA") ||
-            current.title.includes("Fécula de Maíz") ||
-            current.title.includes("3 Divisiones") ||
-            (realProd.id === "prod-eco-004" && current.variants.length > 1) ||
-            (realProd.id === "prod-eco-003" &&
-              current.variants.some((v) => v.sellingPrice === 500 || v.sellingPrice === 1500))
-          ) {
-            parsed.products[idx] = realProd;
-          }
-        }
-      }
-      for (const realLvl of prodSnap.inventoryLevels ?? []) {
-        if (
-          realLvl.productId !== "prod-eco-001" &&
-          !parsed.inventoryLevels.some(
-            (l) =>
-              l.variantId === realLvl.variantId &&
-              l.warehouseId === realLvl.warehouseId,
-          )
-        ) {
-          parsed.inventoryLevels.push(realLvl);
-        }
-      }
-      // Preserve enrolled TOTP secrets for staff accounts from production snapshot if missing in fallback
-      for (const snapStaff of prodSnap.staffAccounts ?? []) {
-        const targetStaff = (parsed.staffAccounts ?? []).find(
-          (s) => s.id === snapStaff.id || s.email.toLowerCase() === snapStaff.email.toLowerCase(),
-        );
-        if (targetStaff && !targetStaff.totpSecret && snapStaff.totpSecret) {
-          targetStaff.totpSecret = snapStaff.totpSecret;
-          targetStaff.totpConfirmed = snapStaff.totpConfirmed;
-          targetStaff.recoveryCodeHashes = snapStaff.recoveryCodeHashes;
-          targetStaff.lastUsedTotpStep = snapStaff.lastUsedTotpStep;
-        }
-      }
-    }
-  }
-
-  // Always keep Purificador de Grifo VIDECOL (#1) and Cartucho Aragon (#2) at the top of the catalog
   parsed.products = sortProductsWaterFilterFirst(parsed.products);
-  for (const rev of parsed.reviews ?? []) {
-    if (rev.productId === "prod-fil-002" || rev.productHandle === "quavite-titanium-matte") {
-      rev.productId = "prod-fil-001";
-      rev.productHandle = "quavite-chrome-pro";
-      rev.productTitle = "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)";
-    }
-    if (
-      rev.productTitle &&
-      (rev.productTitle.includes("Quavite") || rev.productTitle.includes("Chrome Pro"))
-    ) {
-      const matchedProd = parsed.products.find(
-        (p) => p.id === rev.productId || p.handle === rev.productHandle,
-      );
-      if (matchedProd) {
-        rev.productTitle = matchedProd.title;
-      }
-    }
-  }
+
   for (const seedLvl of seedRef.inventoryLevels) {
     const productStillExists = parsed.products.some(
       (p) =>
@@ -530,55 +363,7 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       parsed.inventoryLevels.push(seedLvl);
     }
   }
-  // Simplify inventory: remove legacy split rows (inv-med-*, inv-cal-*) when no active transfers/POs use them
-  // and ensure wh-bog-01 holds the consolidated stock (150 filters, 240 cartridges)
-  if ((parsed.stockTransfers ?? []).length === 0 && (parsed.purchaseOrders ?? []).length === 0) {
-    const legacySplitIds = new Set([
-      "inv-med-fil001",
-      "inv-cal-fil001",
-      "inv-med-car001",
-      "inv-cal-car001",
-      "inv-med-eco001",
-      "inv-med-eco002",
-    ]);
-    const hasLegacySplit = parsed.inventoryLevels.some((l) => legacySplitIds.has(l.id));
-    if (hasLegacySplit) {
-      for (const variantId of [
-        "var-fil-001-ind",
-        "var-car-001-uni",
-        "var-eco-001-p50",
-        "var-eco-002-p25",
-      ]) {
-        const bogRow = parsed.inventoryLevels.find(
-          (l) => l.variantId === variantId && l.warehouseId === "wh-bog-01",
-        );
-        const otherRows = parsed.inventoryLevels.filter(
-          (l) => l.variantId === variantId && l.warehouseId !== "wh-bog-01" && legacySplitIds.has(l.id),
-        );
-        if (bogRow && otherRows.length > 0) {
-          for (const o of otherRows) {
-            bogRow.onHand += o.onHand;
-            bogRow.available += o.available;
-            bogRow.committed += o.committed;
-            bogRow.reserved += o.reserved;
-            bogRow.damaged += o.damaged;
-            bogRow.qualityControl += o.qualityControl;
-            bogRow.safetyStock += o.safetyStock;
-            bogRow.unavailable =
-              bogRow.reserved + bogRow.damaged + bogRow.qualityControl + bogRow.safetyStock;
-          }
-        }
-      }
-      parsed.inventoryLevels = parsed.inventoryLevels.filter((l) => !legacySplitIds.has(l.id));
-    }
-    const bogCar = parsed.inventoryLevels.find(
-      (l) => l.variantId === "var-car-001-uni" && l.warehouseId === "wh-bog-01",
-    );
-    if (bogCar && bogCar.onHand === 250 && bogCar.committed === 0 && bogCar.reserved === 0) {
-      bogCar.onHand = 240;
-      bogCar.available = 240;
-    }
-  }
+
   for (const mov of parsed.inventoryMovements ?? []) {
     if (!mov.businessLine) {
       const prod = parsed.products.find((p) => p.id === mov.productId);
@@ -591,7 +376,7 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       if (!item.businessLineSnapshot) {
         const prod = parsed.products.find((p) => p.id === item.productId);
         item.businessLineSnapshot = prod?.businessLine ?? "WATER_FILTERS";
-        item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Sistemas de Grifo";
+        item.categorySnapshot = item.categorySnapshot ?? prod?.category ?? "Snacks y Galletas";
         item.presentationSnapshot = item.presentationSnapshot ?? item.variantTitle;
       }
     }
@@ -606,10 +391,6 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     );
     if (!existingDisc && !wasDiscDeleted) {
       parsed.discounts.unshift({ ...seedDisc });
-    } else if (existingDisc && seedDisc.code === "VIDECOL5") {
-      existingDisc.eligibleSkus = seedDisc.eligibleSkus;
-      existingDisc.excludePacksAndBundles = seedDisc.excludePacksAndBundles;
-      existingDisc.excludeWholesale = seedDisc.excludeWholesale;
     }
   }
   return parsed;
@@ -621,7 +402,6 @@ export class TransactionalCommerceDB {
   private lastPgSyncAtMs = 0;
   private pgCircuitOpenUntilMs = 0;
   private hydratingPromise: Promise<CommerceDatabaseState> | null = null;
-  private historicalReviewsSynced = false;
   private lockPromise: Promise<void> = Promise.resolve();
   private readonly dataDir: string;
   private readonly dbFile: string;
@@ -648,7 +428,7 @@ export class TransactionalCommerceDB {
       this.dataDir = path.dirname(customDbFile);
     } else {
       this.dataDir = process.env.QUAVITE_DATA_DIR ?? DATA_DIR;
-      this.dbFile = path.join(this.dataDir, "commerce-store-prod-v2.json");
+      this.dbFile = path.join(this.dataDir, "samba-pet-store-prod-v1.json");
     }
     this.lockFile = `${this.dbFile}.lock`;
     this.lockTimeoutMs =
@@ -658,8 +438,8 @@ export class TransactionalCommerceDB {
       options?.staleLockThresholdMs ??
       Number(process.env.QUAVITE_DB_STALE_LOCK_MS ?? 15000);
 
-    // Use isolated local files during automated unit test runner (`NODE_TEST_CONTEXT`) or when a custom file/dir
-    // is explicitly provided, unless `forcePostgres: true` is specified. In Next.js / Vercel runtime, use PostgreSQL.
+    // Protect VIDECOL's live production Neon PostgreSQL database ("Filtros-Agua") as read-only reference:
+    // Only connect to PostgreSQL when explicitly forced in isolated test/tenant mode or when SAMBA_PET_USE_POSTGRES=true
     const isUnitTestProcess =
       Boolean(process.env.NODE_TEST_CONTEXT) ||
       Boolean(customDbFile) ||
@@ -667,13 +447,15 @@ export class TransactionalCommerceDB {
     this.usePostgres =
       options?.forcePostgres === true
         ? isPostgresConfigured()
-        : !isUnitTestProcess && isPostgresConfigured();
-    // CRIT-05: Automatically isolate Vercel Preview deployments from the production "singleton" tenant row
+        : !isUnitTestProcess &&
+          process.env.SAMBA_PET_USE_POSTGRES === "true" &&
+          isPostgresConfigured();
+
     const defaultTenantId =
-      process.env.VERCEL_ENV === "preview" ? "preview_sandbox" : "singleton";
+      process.env.VERCEL_ENV === "preview" ? "samba_pet_preview" : "samba_pet_prod";
     this.pgTenantId = options?.pgTenantId ?? defaultTenantId;
     this.syncRelationalTables =
-      options?.syncRelationalTables ?? true;
+      options?.syncRelationalTables ?? false;
   }
 
   getPgTenantId(): string {
@@ -711,7 +493,6 @@ export class TransactionalCommerceDB {
           }
         };
       } catch {
-        // Only evict a lockfile if it exceeds staleLockThresholdMs
         try {
           const stat = fs.statSync(/*turbopackIgnore: true*/ this.lockFile);
           if (Date.now() - stat.mtimeMs > this.staleLockThresholdMs) {
@@ -731,10 +512,6 @@ export class TransactionalCommerceDB {
     }
   }
 
-  /**
-   * Simulates a worker restart by clearing all in-memory cached state, forcing
-   * subsequent reads/writes to load solely from durable storage.
-   */
   simulateWorkerRestart(): void {
     this.state = null;
     this.lastDiskMtimeMs = 0;
@@ -745,12 +522,6 @@ export class TransactionalCommerceDB {
     return this.usePostgres;
   }
 
-  /**
-   * Non-destructively initializes the production PostgreSQL schema and seeds initial
-   * catalog/warehouse/staff records ONLY if the database is currently empty.
-   * If existing records already exist in PostgreSQL, preserves them and synchronizes
-   * the 25 normalized relational tables.
-   */
   async seedAndSyncProductionPostgres(): Promise<{
     migrationVersion: string;
     wasEmpty: boolean;
@@ -779,7 +550,6 @@ export class TransactionalCommerceDB {
         nextVersion = Number(existing.rows[0].version || 1);
       } else {
         wasEmpty = true;
-        // Check if there is an existing local state file to migrate non-destructively
         let localExisting: CommerceDatabaseState | null = null;
         try {
           if (fs.existsSync(/*turbopackIgnore: true*/ this.dbFile)) {
@@ -832,23 +602,11 @@ export class TransactionalCommerceDB {
     }
   }
 
-  /**
-   * Exports a complete, isolated backup snapshot of the current durable state.
-   */
   exportBackupSnapshot(): CommerceDatabaseState {
     const current = this.load(true);
     return JSON.parse(JSON.stringify(current)) as CommerceDatabaseState;
   }
 
-  /**
-   * Restores a backup snapshot atomically into this database instance while enforcing
-   * CRIT-04 Disaster-Recovery Security Invariants:
-   * 1. Maintains revoked/suspended/deleted staff accounts and rotated credentials/TOTP (`credentialVersion`,
-   *    `sessionVersion`, `lastUsedTotpStep`, `revokedSessionIds`) that occurred after the backup was taken.
-   * 2. Preserves the union of `processedIdempotencyKeys`, `usedReviewInvitationTokens`, `unsubscribedEmails`,
-   *    and delivered/cancelled email jobs so webhook retries or cron runs never repeat charges, guides, or emails.
-   * 3. Reconciles post-backup orders, payments, shipments, and inventory movements before resuming operations.
-   */
   async restoreBackupSnapshot(
     snapshot: CommerceDatabaseState,
     options?: {
@@ -869,7 +627,6 @@ export class TransactionalCommerceDB {
       ) as CommerceDatabaseState;
       const cloned = JSON.parse(JSON.stringify(snapshot)) as CommerceDatabaseState;
 
-      // Determine whether postState contains post-backup activity (audit logs, orders, movements, or revocations)
       const snapAuditIds = new Set((cloned.auditLogs ?? []).map((a) => a.id));
       const postAuditEntries = (postState.auditLogs ?? []).filter(
         (a) => !snapAuditIds.has(a.id),
@@ -884,7 +641,6 @@ export class TransactionalCommerceDB {
         (postState.inventoryMovements ?? []).length >
           (cloned.inventoryMovements ?? []).length;
 
-      // 1. Preserve union of revoked session JTIs
       const mergedRevokedJtis = Array.from(
         new Set([
           ...(cloned.revokedSessionIds ?? []),
@@ -893,7 +649,6 @@ export class TransactionalCommerceDB {
       );
       cloned.revokedSessionIds = mergedRevokedJtis;
 
-      // 2. Preserve union of payment idempotency keys, review invitation tokens, and unsubscribed emails
       cloned.processedIdempotencyKeys = Array.from(
         new Set([
           ...(cloned.processedIdempotencyKeys ?? []),
@@ -913,7 +668,6 @@ export class TransactionalCommerceDB {
         ]),
       );
 
-      // 3. Maintain revoked/deactivated/deleted staff accounts and rotated credentials after the backup
       const deletedStaffIdsAfterBackup = new Set(
         postAuditEntries
           .filter((a) => a.action === "STAFF_ACCOUNT_DELETED")
@@ -976,7 +730,6 @@ export class TransactionalCommerceDB {
               snapStaff.lockedUntil = postStaff.lockedUntil;
               snapStaff.failedLoginAttempts = postStaff.failedLoginAttempts;
             }
-            // If role was downgraded after backup, keep the post-backup role & customRoleId
             if (
               snapStaff.id !== "usr-super-admin" &&
               postStaff.role !== snapStaff.role
@@ -989,7 +742,6 @@ export class TransactionalCommerceDB {
         }
       }
 
-      // 4. Prevent re-sending abandoned-cart or order emails already delivered after the backup
       for (const snapCart of cloned.abandonedCarts ?? []) {
         const postCart = (postState.abandonedCarts ?? []).find((c) => c.id === snapCart.id);
         if (!postCart) continue;
@@ -1016,7 +768,6 @@ export class TransactionalCommerceDB {
         }
       }
 
-      // 5. Reconcile post-backup orders, payments, shipments, notifications, and inventory movements
       let reconciledPostBackupOrdersCount = 0;
       let reconciledMovementsCount = 0;
       const shouldReconcileDeltas =
@@ -1024,7 +775,6 @@ export class TransactionalCommerceDB {
 
       if (shouldReconcileDeltas) {
         const snapOrderIds = new Set((cloned.orders ?? []).map((o) => o.id));
-        // Update orders that existed in snapshot but received payment or shipment after snapshot
         for (let i = 0; i < (cloned.orders ?? []).length; i++) {
           const snapOrd = cloned.orders[i]!;
           const postOrd = (postState.orders ?? []).find((o) => o.id === snapOrd.id);
@@ -1032,7 +782,6 @@ export class TransactionalCommerceDB {
             cloned.orders[i] = postOrd;
           }
         }
-        // Prepend orders created after the backup
         const postNewOrders = (postState.orders ?? []).filter(
           (o) => !snapOrderIds.has(o.id),
         );
@@ -1041,7 +790,6 @@ export class TransactionalCommerceDB {
           reconciledPostBackupOrdersCount = postNewOrders.length;
         }
 
-        // Reconcile payments
         const snapPayIds = new Set((cloned.payments ?? []).map((p) => p.id));
         for (let i = 0; i < (cloned.payments ?? []).length; i++) {
           const snapPay = cloned.payments[i]!;
@@ -1057,7 +805,6 @@ export class TransactionalCommerceDB {
           cloned.payments = [...postNewPayments, ...(cloned.payments ?? [])];
         }
 
-        // Reconcile shipments (guides) so already-issued guides are never duplicated
         const snapShipIds = new Set((cloned.shipments ?? []).map((s) => s.id));
         for (let i = 0; i < (cloned.shipments ?? []).length; i++) {
           const snapShp = cloned.shipments[i]!;
@@ -1073,7 +820,6 @@ export class TransactionalCommerceDB {
           cloned.shipments = [...postNewShipments, ...(cloned.shipments ?? [])];
         }
 
-        // Reconcile inventory movements & apply post-backup inventory deltas if movements occurred after snapshot
         const snapMovIds = new Set((cloned.inventoryMovements ?? []).map((m) => m.id));
         const postNewMovements = (postState.inventoryMovements ?? []).filter(
           (m) => !snapMovIds.has(m.id),
@@ -1084,7 +830,6 @@ export class TransactionalCommerceDB {
             ...(cloned.inventoryMovements ?? []),
           ];
           reconciledMovementsCount = postNewMovements.length;
-          // Synchronize inventory levels for SKUs touched by post-backup movements/orders
           const touchedVariantWh = new Set(
             postNewMovements.map((m) => `${m.variantId}::${m.warehouseId}`),
           );
@@ -1102,7 +847,6 @@ export class TransactionalCommerceDB {
           }
         }
 
-        // Preserve notifications and audit logs
         const snapNotifKeys = new Set(
           (cloned.notifications ?? []).map((n) => n.idempotencyKey),
         );
@@ -1116,7 +860,6 @@ export class TransactionalCommerceDB {
           cloned.auditLogs = [...postAuditEntries, ...(cloned.auditLogs ?? [])];
         }
 
-        // Advance sequence counters to the maximum between snapshot and postState
         for (const [seqKey, postVal] of Object.entries(postState.sequences ?? {})) {
           const snapVal = cloned.sequences?.[seqKey] ?? 0;
           if (postVal > snapVal) {
@@ -1131,7 +874,7 @@ export class TransactionalCommerceDB {
       Object.assign(db, cloned);
 
       outbox.audit({
-        actorEmail: "system-recovery@videcol.co",
+        actorEmail: "system-recovery@sambapet.co",
         actorRole: "OWNER",
         action: "BACKUP_RESTORED_AND_RECONCILED",
         entityType: "CommerceDatabaseState",
@@ -1151,30 +894,18 @@ export class TransactionalCommerceDB {
   }
 
   private load(forceDiskReload = false): CommerceDatabaseState {
-    // 1. Authoritative PostgreSQL hydration path when PostgreSQL is active and circuit breaker is closed
     if (this.usePostgres && Date.now() >= this.pgCircuitOpenUntilMs) {
       const cacheFresh =
         this.state !== null &&
         !forceDiskReload &&
         Date.now() - this.lastPgSyncAtMs < 5000;
       if (cacheFresh && this.state) {
-        if (
-          this.state.products.some(
-            (p) =>
-              p.id === "prod-fil-002" ||
-              p.reference === "FIL-002" ||
-              p.title.toLowerCase().includes("titanio"),
-          )
-        ) {
-          this.state = normalizeHydratedState(this.state);
-        }
         return this.state;
       }
 
       const pgRes = fetchPostgresStateSync(this.pgTenantId);
       if (pgRes.ok && pgRes.found && pgRes.state && Array.isArray(pgRes.state.products)) {
         const normalized = normalizeHydratedState(pgRes.state);
-        this.historicalReviewsSynced = true;
         this.state = normalized;
         this.lastPgSyncAtMs = Date.now();
         this.persist(normalized);
@@ -1185,7 +916,6 @@ export class TransactionalCommerceDB {
       }
     }
 
-    // 2. Local disk cache / standalone file path
     if (this.state && !forceDiskReload) {
       let diskChanged = false;
       try {
@@ -1199,24 +929,6 @@ export class TransactionalCommerceDB {
         // Ignore stat error
       }
       if (!diskChanged) {
-        if (
-          this.state.products.some(
-            (p) =>
-              p.id === "prod-fil-002" ||
-              p.reference === "FIL-002" ||
-              p.title.toLowerCase().includes("titanio"),
-          )
-        ) {
-          this.state = normalizeHydratedState(this.state);
-          this.persist(this.state);
-        }
-        if (!this.historicalReviewsSynced) {
-          this.historicalReviewsSynced = true;
-          if (!Array.isArray(this.state.reviews) || this.state.reviews.length === 0) {
-            this.state.reviews = RESTORED_PUBLISHED_REVIEWS.map((r) => ({ ...r }));
-            this.persist(this.state);
-          }
-        }
         return this.state;
       }
     }
@@ -1227,7 +939,6 @@ export class TransactionalCommerceDB {
         const parsed = JSON.parse(raw) as CommerceDatabaseState;
         if (parsed && Array.isArray(parsed.products) && Array.isArray(parsed.inventoryLevels)) {
           const normalized = normalizeHydratedState(parsed);
-          this.historicalReviewsSynced = true;
           this.state = normalized;
           this.lastPgSyncAtMs = Date.now();
           this.persist(normalized);
@@ -1238,13 +949,7 @@ export class TransactionalCommerceDB {
       // Fallback to initial seed state if corrupted or unreadable
     }
 
-    const bundledSnap =
-      !process.env.NODE_TEST_CONTEXT && this.pgTenantId === "singleton"
-        ? loadBundledProductionSnapshot()
-        : null;
-    const seeded = normalizeHydratedState(
-      bundledSnap ?? createInitialSeedState(),
-    );
+    const seeded = normalizeHydratedState(createInitialSeedState());
     this.state = seeded;
     this.lastPgSyncAtMs = Date.now();
     this.persist(seeded);
@@ -1269,10 +974,6 @@ export class TransactionalCommerceDB {
     }
   }
 
-  /**
-   * Fast in-process async hydration from Neon PostgreSQL using the shared pg.Pool
-   * with in-flight promise deduplication so parallel SSR calls share a single query.
-   */
   async ensureHydrated(forceReload = false): Promise<CommerceDatabaseState> {
     if (!this.usePostgres || Date.now() < this.pgCircuitOpenUntilMs) {
       return this.state ?? this.load(forceReload);
@@ -1298,14 +999,12 @@ export class TransactionalCommerceDB {
           const normalized = normalizeHydratedState(
             res.rows[0].state_json as CommerceDatabaseState,
           );
-          this.historicalReviewsSynced = true;
           this.state = normalized;
           this.lastPgSyncAtMs = Date.now();
           this.persist(normalized);
           return this.state;
         }
       } catch {
-        // Trip circuit breaker for 60s if Neon PostgreSQL quota/connection fails so reads remain 0ms
         this.pgCircuitOpenUntilMs = Date.now() + 60_000;
       } finally {
         this.hydratingPromise = null;
@@ -1315,18 +1014,11 @@ export class TransactionalCommerceDB {
     return this.hydratingPromise;
   }
 
-  /**
-   * Read-only snapshot access
-   */
   read<T>(reader: (db: CommerceDatabaseState) => T): T {
     const db = this.load();
     return reader(db);
   }
 
-  /**
-   * Serialized ACID Transaction with automatic rollback on exception and
-   * post-commit Outbox event publication.
-   */
   async withTransaction<T>(
     mutator: (
       db: CommerceDatabaseState,
@@ -1368,7 +1060,6 @@ export class TransactionalCommerceDB {
           const pool = getPostgresPool();
           pgClient = await pool.connect();
         } catch {
-          // Neon PostgreSQL quota exceeded or unreachable: open circuit breaker for 60s and fall back to local transaction
           this.pgCircuitOpenUntilMs = Date.now() + 60_000;
           pgClient = null;
         }
@@ -1521,7 +1212,6 @@ export class TransactionalCommerceDB {
 
       releaseCrossProcessLock = await this.acquireCrossProcessLock();
       const current = this.load(true);
-      // Deep clone for atomic rollback guarantee
       const workingCopy = JSON.parse(JSON.stringify(current)) as CommerceDatabaseState;
       const pendingEvents: PendingEvent[] = [];
 
@@ -1577,7 +1267,6 @@ export class TransactionalCommerceDB {
 
       const result = await mutator(workingCopy, outbox);
 
-      // Persist durable outbox events together with the business change
       if (pendingEvents.length > 0) {
         if (!Array.isArray(workingCopy.outboxEvents)) {
           workingCopy.outboxEvents = [];
@@ -1596,11 +1285,9 @@ export class TransactionalCommerceDB {
         }
       }
 
-      // Commit transaction
       this.state = workingCopy;
       this.persist(workingCopy);
 
-      // Publish Outbox events ONLY after successful commit
       for (const evt of pendingEvents) {
         eventBus.publish(evt.event, evt.data);
       }
@@ -1614,9 +1301,6 @@ export class TransactionalCommerceDB {
     }
   }
 
-  /**
-   * Reset database to clean seed state (used by automated test suite; blocked on production singleton)
-   */
   async resetToSeed(): Promise<void> {
     if (
       this.usePostgres &&
@@ -1636,17 +1320,13 @@ export class TransactionalCommerceDB {
 }
 
 const globalForDb = globalThis as unknown as {
-  __quaviteCommerceDb?: TransactionalCommerceDB;
+  __sambaPetCommerceDb?: TransactionalCommerceDB;
 };
 
 export const commerceDb =
-  globalForDb.__quaviteCommerceDb ??
-  (globalForDb.__quaviteCommerceDb = new TransactionalCommerceDB());
+  globalForDb.__sambaPetCommerceDb ??
+  (globalForDb.__sambaPetCommerceDb = new TransactionalCommerceDB());
 
-/**
- * Generates a unique, consecutive business reference inside a transaction.
- * Never uses MAX(id) + 1.
- */
 export function nextSequenceRef(
   db: CommerceDatabaseState,
   prefix: "ORD" | "SHP" | "MOV" | "PO" | "TRF" | "RMA",

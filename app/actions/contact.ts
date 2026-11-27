@@ -6,6 +6,14 @@ import { headers } from "next/headers";
 import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 import { commerceDb } from "@/lib/commerce/db";
 import { sendB2BInquiryNotificationEmail } from "@/lib/commerce/email";
+import { createCheckoutOrder } from "@/lib/commerce/engine";
+import type { Order, WholesaleQuoteLineItem } from "@/lib/commerce/types";
+
+export type B2BQuoteSelectionInput = {
+  variantId?: string;
+  sku?: string;
+  quantity: number;
+};
 
 export type B2BFormPayload = {
   name: string;
@@ -16,22 +24,33 @@ export type B2BFormPayload = {
   productType: string;
   volume: string;
   message: string;
+  quoteSelections?: B2BQuoteSelectionInput[];
 };
 
 export type B2BActionResult = {
   ok: boolean;
   message: string;
   inquiryId?: string;
+  customerId?: string;
   emailProvider?: string;
+  quoteItems?: WholesaleQuoteLineItem[];
+  estimatedSubtotalCop?: number;
+  appliedWholesaleTier?: string;
   fieldErrors?: Partial<Record<keyof B2BFormPayload, string>>;
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B2BActionResult> {
-  const h = await headers();
-  const ip = extractTrustedClientIp(h);
-  const rateCheck = checkEndpointRateLimit(`b2b-inquiry:${ip}`, 10, 60_000);
+  let ip = "127.0.0.1";
+  try {
+    const h = await headers();
+    ip = extractTrustedClientIp(h);
+  } catch {
+    // Allow direct invocation inside server/test runner where request headers are absent
+  }
+
+  const rateCheck = checkEndpointRateLimit(`b2b-inquiry:${ip}`, 20, 60_000);
   if (!rateCheck.allowed) {
     return {
       ok: false,
@@ -48,22 +67,23 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     productType: (payload.productType ?? "").trim().slice(0, 120),
     volume: (payload.volume ?? "").trim().slice(0, 120),
     message: (payload.message ?? "").trim().slice(0, 4000),
+    quoteSelections: Array.isArray(payload.quoteSelections) ? payload.quoteSelections : undefined,
   };
 
   const fieldErrors: Partial<Record<keyof B2BFormPayload, string>> = {};
 
   if (clean.name.length < 2) fieldErrors.name = "Por favor ingresa tu nombre completo.";
-  if (clean.company.length < 2) fieldErrors.company = "Por favor ingresa el nombre de tu empresa o negocio.";
+  if (clean.company.length < 2) fieldErrors.company = "Por favor ingresa el nombre de tu comercio, veterinaria o empresa.";
   if (!EMAIL_RE.test(clean.email)) fieldErrors.email = "Por favor ingresa un correo electrónico válido.";
   const phoneDigits = (clean.phone ?? "").replace(/\D/g, "");
   if (phoneDigits.length < 7) {
     fieldErrors.phone = "Por favor ingresa tu número de teléfono o WhatsApp de contacto (ej. 300 123 4567).";
   }
   if (clean.country.length < 2) fieldErrors.country = "Por favor indica tu ciudad o departamento en Colombia.";
-  if (!clean.productType) fieldErrors.productType = "Por favor selecciona el tipo de producto.";
+  if (!clean.productType) fieldErrors.productType = "Por favor selecciona la línea de productos.";
   if (!clean.volume) fieldErrors.volume = "Por favor selecciona el volumen aproximado.";
-  if (clean.message.length < 10) {
-    fieldErrors.message = "Por favor cuéntanos más detalles de tu requerimiento (mínimo 10 caracteres).";
+  if (clean.message.length < 5 && (!clean.quoteSelections || clean.quoteSelections.length === 0)) {
+    fieldErrors.message = "Por favor selecciona al menos una referencia o describe tu requerimiento.";
   }
 
   if (Object.keys(fieldErrors).length > 0) {
@@ -84,14 +104,87 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
         : `${clean.phone} (Colombia)`;
   const effectivePhone = formattedColombianPhone;
 
-  // 1. Persist B2B / Supplier / Distributor lead in Commerce DB & PostgreSQL (CRM + Admin Notification + Audit Log)
+  let savedCustomerId = "";
+  let resolvedQuoteItems: WholesaleQuoteLineItem[] = [];
+  let estimatedSubtotalCop = 0;
+  let appliedWholesaleTier = "Tarifa Comercial Estándar";
+
   await commerceDb.withTransaction((db, outbox) => {
+    const rawSelections = (clean.quoteSelections ?? []).filter((s) => s && s.quantity > 0);
+    const matchedLines: Array<{
+      variantId: string;
+      sku: string;
+      productTitle: string;
+      variantTitle: string;
+      quantity: number;
+      unitsPerPack: number;
+      totalBaseUnits: number;
+      listUnitPriceCop: number;
+    }> = [];
+
+    for (const sel of rawSelections) {
+      for (const prod of db.products) {
+        const v = prod.variants.find(
+          (va) =>
+            (sel.variantId && va.id === sel.variantId) ||
+            (sel.sku && va.sku.toUpperCase() === sel.sku.trim().toUpperCase()),
+        );
+        if (v) {
+          const qty = Math.max(1, Math.round(sel.quantity));
+          const unitsPerPack = Math.max(1, v.unitsPerPack ?? 1);
+          matchedLines.push({
+            variantId: v.id,
+            sku: v.sku,
+            productTitle: prod.title,
+            variantTitle: v.title,
+            quantity: qty,
+            unitsPerPack,
+            totalBaseUnits: qty * unitsPerPack,
+            listUnitPriceCop: v.promotionalPrice ?? v.sellingPrice,
+          });
+          break;
+        }
+      }
+    }
+
+    const totalBaseUnitsAcrossQuote = matchedLines.reduce((sum, l) => sum + l.totalBaseUnits, 0);
+    let tierDiscountMultiplier = 1;
+    if (totalBaseUnitsAcrossQuote >= 120) {
+      tierDiscountMultiplier = 0.85;
+      appliedWholesaleTier = "Escala Mayorista Regional (-15% adicional · 120+ uds base)";
+    } else if (totalBaseUnitsAcrossQuote >= 36) {
+      tierDiscountMultiplier = 0.9;
+      appliedWholesaleTier = "Escala Distribuidor Veterinario (-10% adicional · 36+ uds base)";
+    } else if (totalBaseUnitsAcrossQuote >= 12) {
+      tierDiscountMultiplier = 0.95;
+      appliedWholesaleTier = "Escala Aliado Pet Shop (-5% adicional · 12+ uds base / 1+ caja)";
+    }
+
+    resolvedQuoteItems = matchedLines.map((line) => {
+      const wholesaleUnitPriceCop = Math.round(line.listUnitPriceCop * tierDiscountMultiplier);
+      const lineTotalCop = wholesaleUnitPriceCop * line.quantity;
+      return {
+        ...line,
+        wholesaleUnitPriceCop,
+        lineTotalCop,
+      };
+    });
+
+    estimatedSubtotalCop = resolvedQuoteItems.reduce((sum, l) => sum + l.lineTotalCop, 0);
+
+    const quoteSummaryText =
+      resolvedQuoteItems.length > 0
+        ? ` | Referencias Cotizadas (${appliedWholesaleTier}): ${resolvedQuoteItems
+            .map((i) => `${i.quantity}x [${i.sku}] ${i.variantTitle} (${i.totalBaseUnits} uds base = $${i.lineTotalCop.toLocaleString("es-CO")} COP)`)
+            .join("; ")} | Subtotal Estimado: $${estimatedSubtotalCop.toLocaleString("es-CO")} COP`
+        : "";
+
     const emailLower = clean.email.toLowerCase();
     const existingCustomer = db.customers.find((c) => c.email.toLowerCase() === emailLower);
     const nameParts = clean.name.split(/\s+/);
     const firstName = nameParts[0] || clean.name;
     const lastName = nameParts.slice(1).join(" ") || clean.company;
-    const inquirySummaryNote = `[${inquiryId} · ${nowIso.slice(0, 10)}] Empresa: ${clean.company} | Teléfono/WhatsApp: ${effectivePhone} | Línea: ${clean.productType} | Volumen: ${clean.volume} | Ciudad: ${clean.country} | Mensaje: ${clean.message}`;
+    const inquirySummaryNote = `[${inquiryId} · ${nowIso.slice(0, 10)}] Comercio: ${clean.company} | Teléfono/WhatsApp: ${effectivePhone} | Línea: ${clean.productType} | Volumen: ${clean.volume} | Ciudad: ${clean.country}${quoteSummaryText} | Mensaje: ${clean.message}`;
 
     const structuredLead = {
       inquiryId,
@@ -103,10 +196,16 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
       city: clean.country,
       productType: clean.productType,
       volume: clean.volume,
-      message: clean.message,
+      message: clean.message || `Cotización por volumen (${resolvedQuoteItems.length} referencias seleccionadas).`,
+      quoteItems: resolvedQuoteItems.length > 0 ? resolvedQuoteItems : undefined,
+      estimatedSubtotalCop: estimatedSubtotalCop > 0 ? estimatedSubtotalCop : undefined,
+      appliedWholesaleTier: resolvedQuoteItems.length > 0 ? appliedWholesaleTier : undefined,
+      convertedOrderId: null,
+      convertedOrderNumber: null,
     };
 
     if (existingCustomer) {
+      savedCustomerId = existingCustomer.id;
       existingCustomer.companyName = clean.company;
       if (clean.phone) existingCustomer.phone = clean.phone;
       existingCustomer.isWholesale = true;
@@ -121,7 +220,7 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
           : existingCustomer.totalOrders >= 1
             ? "NORMAL"
             : "INTERESADO");
-      for (const tag of ["FORMULARIO_WEB", "INTERESADO", "B2B_PROVEEDOR", "MAYORISTA"]) {
+      for (const tag of ["FORMULARIO_WEB", "COTIZACION_VOLUMEN", "MAYORISTA_SAMBA_PET"]) {
         if (!existingCustomer.tags.includes(tag)) {
           existingCustomer.tags.push(tag);
         }
@@ -130,20 +229,21 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
         ? `${inquirySummaryNote}\n${existingCustomer.internalNotes}`
         : inquirySummaryNote;
     } else {
+      savedCustomerId = `cust-b2b-${crypto.randomUUID().slice(0, 8)}`;
       db.customers.unshift({
-        id: `cust-b2b-${crypto.randomUUID().slice(0, 8)}`,
+        id: savedCustomerId,
         firstName,
         lastName,
         email: clean.email,
         phone: effectivePhone,
         documentType: "NIT",
-        documentNumber: "FORMULARIO-WEB",
+        documentNumber: "901000111-2",
         companyName: clean.company,
         isWholesale: true,
         marketingConsent: true,
         whatsappConsent: true,
-        tags: ["FORMULARIO_WEB", "INTERESADO", "B2B_PROVEEDOR", "MAYORISTA"],
-        segments: ["B2B_CORPORATE", clean.country],
+        tags: ["FORMULARIO_WEB", "COTIZACION_VOLUMEN", "MAYORISTA_SAMBA_PET"],
+        segments: ["B2B_PET_SHOP", clean.country],
         internalNotes: inquirySummaryNote,
         totalOrders: 0,
         totalSpentCop: 0,
@@ -156,13 +256,13 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
         addresses: [
           {
             id: `addr-b2b-${crypto.randomUUID().slice(0, 6)}`,
-            label: "Formulario Web",
+            label: "Sede Comercial Mayorista",
             recipient: clean.name,
             phone: effectivePhone,
             addressLine1: clean.company,
             city: clean.country,
             department: clean.country,
-            country: "CO",
+            country: "Colombia",
             isDefault: true,
           },
         ],
@@ -174,82 +274,154 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
       channel: "EMAIL",
       recipient: process.env.CONTACT_NOTIFICATION_EMAIL ?? "munarsantiago1@gmail.com",
       eventTrigger: "order.created",
-      title: `Nueva Solicitud B2B / Proveedor (${inquiryId})`,
-      body: `${clean.company} (${clean.name} · ${clean.email}) solicitó cotización para ${clean.productType} (${clean.volume}).`,
+      title: `Nueva Cotización por Volumen Samba Pet (${inquiryId})`,
+      body: `${clean.company} (${clean.name} · ${clean.email}) solicitó cotización por volumen (${resolvedQuoteItems.length} referencias · $${estimatedSubtotalCop.toLocaleString("es-CO")} COP).`,
     });
 
     outbox.audit({
       actorEmail: clean.email,
       actorRole: "SALES_MANAGER",
-      action: "B2B_SUPPLIER_INQUIRY_RECEIVED",
+      action: "B2B_VOLUME_QUOTATION_RECEIVED",
       entityType: "B2BInquiry",
       entityId: inquiryId,
-      summary: `Solicitud B2B/Proveedor recibida de ${clean.company} (${clean.name} · ${clean.email} · Tel: ${effectivePhone}) — ${clean.productType} [${clean.volume}].`,
+      summary: `Cotización por volumen recibida en Samba Pet de ${clean.company} (${clean.name} · ${clean.email}) — ${resolvedQuoteItems.length} referencias seleccionadas ($${estimatedSubtotalCop.toLocaleString("es-CO")} COP).`,
     });
   });
 
-  // 2. Send notification email directly to merchant inbox (munarsantiago1@gmail.com / CONTACT_NOTIFICATION_EMAIL)
   const emailResult = await sendB2BInquiryNotificationEmail({
     inquiryId,
     ...clean,
+    message: clean.message || `Cotización por volumen de ${resolvedQuoteItems.length} referencias.`,
+    quoteItems: resolvedQuoteItems.length > 0 ? resolvedQuoteItems : undefined,
+    estimatedSubtotalCop: estimatedSubtotalCop > 0 ? estimatedSubtotalCop : undefined,
+    appliedWholesaleTier: resolvedQuoteItems.length > 0 ? appliedWholesaleTier : undefined,
   });
 
-  let activeProvider: string = emailResult.provider;
-
-  // 3. Support Web3Forms (WEB3FORMS_ACCESS_KEY / NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY)
-  const web3FormsKey = (
-    process.env.WEB3FORMS_ACCESS_KEY ??
-    process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ??
-    ""
-  ).trim();
-  if (web3FormsKey) {
-    const w3Res = await fetch("https://api.web3forms.com/submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        access_key: web3FormsKey,
-        subject: `[Quavite B2B / Proveedores] ${clean.company} — ${clean.name}`,
-        from_name: "Quavite Colombia B2B",
-        replyto: clean.email,
-        inquiryId,
-        ...clean,
-      }),
-    }).catch(() => null);
-    if (w3Res?.ok) {
-      activeProvider = "WEB3FORMS";
-    }
+  try {
+    revalidatePath("/admin");
+  } catch {
+    // Ignore when called outside Next.js request context (e.g. automated tests)
   }
-
-  // 4. Support Formspree / Custom Endpoint (FORMSPREE_ENDPOINT / NEXT_PUBLIC_FORMSPREE_ENDPOINT / CONTACT_WEBHOOK_URL)
-  const externalEndpoint = (
-    process.env.FORMSPREE_ENDPOINT ??
-    process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ??
-    process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ??
-    process.env.CONTACT_WEBHOOK_URL ??
-    ""
-  ).trim();
-  if (externalEndpoint) {
-    const extRes = await fetch(externalEndpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        source: "quavite-b2b",
-        inquiryId,
-        submittedAt: nowIso,
-        ...clean,
-      }),
-    }).catch(() => null);
-    if (extRes?.ok) {
-      activeProvider = externalEndpoint.includes("formspree") ? "FORMSPREE" : "WEBHOOK";
-    }
-  }
-
-  revalidatePath("/admin");
 
   return {
     ok: true,
     inquiryId,
-    emailProvider: activeProvider,
-    message: `¡Solicitud recibida con éxito (${inquiryId})! Hemos enviado tus datos de ${clean.company} a nuestro correo de dirección comercial y te responderemos en menos de 24 horas hábiles.`,
+    customerId: savedCustomerId,
+    emailProvider: emailResult.provider,
+    quoteItems: resolvedQuoteItems,
+    estimatedSubtotalCop,
+    appliedWholesaleTier,
+    message: `¡Cotización por volumen recibida (${inquiryId})! Registramos tu solicitud de ${clean.company} con ${
+      resolvedQuoteItems.length > 0
+        ? `${resolvedQuoteItems.length} referencia(s) por $${estimatedSubtotalCop.toLocaleString("es-CO")} COP (${appliedWholesaleTier})`
+        : clean.volume
+    } en el CRM de Samba Pet.`,
+  };
+}
+
+/**
+ * Converts a B2B Volume Quotation stored in a Customer CRM record into an actual
+ * Wholesale Order (`source: "WHOLESALE"`), reserving the required physical base units
+ * according to each box/pack variant's `unitsPerPack` and `baseStockVariantId`.
+ */
+export async function convertWholesaleQuoteToOrderAction(input: {
+  customerIdOrEmail: string;
+  carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO";
+  paymentProvider?: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
+  discountCode?: string;
+}): Promise<{
+  ok: true;
+  order: Order;
+  inquiryId: string;
+} | {
+  ok: false;
+  error: string;
+}> {
+  const targetKey = input.customerIdOrEmail.trim().toLowerCase();
+  const customer = commerceDb.read((db) =>
+    db.customers.find(
+      (c) => c.id.toLowerCase() === targetKey || c.email.toLowerCase() === targetKey,
+    ),
+  );
+
+  if (!customer || !customer.leadFormDetails) {
+    return {
+      ok: false,
+      error: "No se encontró una cotización por volumen asociada a este cliente en el CRM.",
+    };
+  }
+
+  const lead = customer.leadFormDetails;
+  const quoteItems = lead.quoteItems ?? [];
+  if (quoteItems.length === 0) {
+    return {
+      ok: false,
+      error: "La cotización no contiene referencias estructuradas para convertir en pedido.",
+    };
+  }
+
+  const defaultAddr = customer.addresses[0];
+  const order = await createCheckoutOrder({
+    customer: {
+      firstName: customer.firstName,
+      lastName: customer.lastName,
+      email: customer.email,
+      phone: customer.phone.replace(/\D/g, "").slice(-10) || "3155894782",
+      documentType: "NIT",
+      documentNumber: customer.documentNumber !== "FORMULARIO-WEB" ? customer.documentNumber : "901222333-4",
+      companyName: customer.companyName ?? lead.company,
+      addressLine1: defaultAddr?.addressLine1 || `Sede Comercial ${lead.company}`,
+      city: defaultAddr?.city || lead.city || "Bogotá D.C.",
+      department: defaultAddr?.department || "Bogotá D.C. / Cundinamarca",
+      notes: `Convertido desde Cotización por Volumen ${lead.inquiryId} (${lead.appliedWholesaleTier ?? "Mayorista"}).`,
+    },
+    items: quoteItems.map((q) => ({
+      variantId: q.variantId,
+      quantity: q.quantity,
+    })),
+    discountCode: input.discountCode ?? "MAYORISTA15",
+    carrierCode: input.carrierCode ?? "COORDINADORA",
+    shippingCostCop: 0,
+    paymentProvider: input.paymentProvider ?? "WOMPI",
+    paymentMethodLabel: "Pedido Mayorista Convertido desde Cotización por Volumen Samba Pet",
+  });
+
+  await commerceDb.withTransaction((db, outbox) => {
+    const cust = db.customers.find((c) => c.id === customer.id);
+    if (cust?.leadFormDetails) {
+      cust.leadFormDetails.convertedOrderId = order.id;
+      cust.leadFormDetails.convertedOrderNumber = order.orderNumber;
+      cust.customerTier = "PRO";
+    }
+    const ord = db.orders.find((o) => o.id === order.id);
+    if (ord) {
+      ord.source = "WHOLESALE";
+      ord.salesChannel = "ADMIN_MANUAL";
+      if (!ord.tags.includes("COTIZACION_VOLUMEN")) {
+        ord.tags.push("COTIZACION_VOLUMEN");
+      }
+    }
+    outbox.audit({
+      actorEmail: "ventas@sambapet.co",
+      actorRole: "SALES_MANAGER",
+      action: "B2B_QUOTATION_CONVERTED_TO_ORDER",
+      entityType: "Order",
+      entityId: order.id,
+      summary: `Cotización por volumen ${lead.inquiryId} de ${lead.company} convertida en pedido mayorista ${order.orderNumber} ($${order.total.toLocaleString("es-CO")} COP).`,
+    });
+  });
+
+  const updatedOrder = commerceDb.read((db) => db.orders.find((o) => o.id === order.id)) ?? order;
+
+  try {
+    revalidatePath("/admin");
+  } catch {
+    // Ignore outside request context
+  }
+
+  return {
+    ok: true,
+    order: updatedOrder,
+    inquiryId: lead.inquiryId,
   };
 }

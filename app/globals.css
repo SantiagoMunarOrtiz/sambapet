@@ -1,23 +1,28 @@
 @import "tailwindcss";
 
 /* ------------------------------------------------------------------
-   VIDECOL — Unified Ecological & Water Purification Design System
-   Primary green: #047857 | Hover/pressed: #065F46 | Light green: #ECFDF5
+   SAMBA PET — Industrial Dog Nutrition & Products Design System
+   • Azul tinta (Navegación y títulos): #192B46
+   • Naranja quemado (Botón principal CTA con texto blanco): #B94417
+   • Marfil (#FFF8F0) y Blanco (#FFFFFF) para fondos y fichas
+   • Grafito (#273447) para texto de cuerpo
+   • Espresso (#4B2417) y Ocre Dorado (#E2A856) extraídos del logo oficial
 ------------------------------------------------------------------- */
 @theme {
-  --color-bone: #f6faf8;
-  --color-bone-2: #ecf5f0;
-  --color-ink: #0b1520;
-  --color-mute: #475569;
-  --color-char: #071913;
-  --color-char-2: #0c261d;
-  --color-sage: #10b981;
-  --color-sage-deep: #047857;
-  --color-sage-hover: #065f46;
-  --color-sage-light: #ecfdf5;
-  --color-sand: #34d399;
-  --color-line: rgb(11 21 32 / 0.11);
-  --color-line-dark: rgb(236 253 245 / 0.16);
+  --color-bone: #fff8f0;
+  --color-bone-2: #f5ebdd;
+  --color-ink: #192b46;
+  --color-mute: #273447;
+  --color-char: #192b46;
+  --color-char-2: #111e33;
+  --color-sage: #d4582a;
+  --color-sage-deep: #b94417;
+  --color-sage-hover: #963510;
+  --color-sage-light: #fff3e6;
+  --color-sand: #e2a856;
+  --color-espresso: #4b2417;
+  --color-line: rgb(25 43 70 / 0.13);
+  --color-line-dark: rgb(255 248 240 / 0.16);
 
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-inter-tight), var(--font-geist), ui-sans-serif, sans-serif;
@@ -42,8 +47,17 @@
 html,
 body {
   width: 100%;
-  max-width: 100%;
-  overflow-x: hidden;
+  max-width: 100vw;
+  overflow-x: clip;
+}
+
+/* Previene que iOS Safari (iPhone) haga auto-zoom al tocar cualquier input, select o textarea */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 html {
@@ -53,20 +67,29 @@ html {
 
 body {
   background: var(--color-bone);
-  color: var(--color-ink);
+  color: var(--color-mute);
   font-family: var(--font-sans);
   font-feature-settings: "ss01", "cv11";
   position: relative;
 }
 
-::selection {
-  background: #d1fae5;
-  color: #065f46;
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  color: var(--color-ink);
 }
 
-/* Visible, consistent keyboard focus in VIDECOL primary green */
+::selection {
+  background: #fde6d8;
+  color: #963510;
+}
+
+/* Visible, high-contrast keyboard focus in Samba Pet burnt orange */
 :focus-visible {
-  outline: 2px solid #047857;
+  outline: 2.5px solid #b94417;
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -129,7 +152,7 @@ body {
   max-width: 34rem;
 }
 
-/* ---------------- Unified VIDECOL Green Button System ---------------- */
+/* ---------------- Unified SAMBA PET Button System ---------------- */
 @utility btn {
   display: inline-flex;
   align-items: center;
@@ -164,65 +187,65 @@ body {
 }
 
 @utility btn-primary {
-  background-color: #047857;
-  border: 1.5px solid #047857;
+  background-color: #b94417;
+  border: 1.5px solid #b94417;
   color: #ffffff;
-  box-shadow: 0 1px 2px rgb(4 120 87 / 0.18);
+  box-shadow: 0 1px 2px rgb(185 68 23 / 0.22);
   &:hover {
-    background-color: #065f46;
-    border-color: #065f46;
+    background-color: #963510;
+    border-color: #963510;
     color: #ffffff;
   }
   &:active {
-    background-color: #065f46;
-    border-color: #065f46;
+    background-color: #7c2b0c;
+    border-color: #7c2b0c;
   }
 }
 
 @utility btn-secondary {
-  border: 1.5px solid #047857;
-  background-color: #ecfdf5;
-  color: #047857;
+  border: 1.5px solid #192b46;
+  background-color: #ffffff;
+  color: #192b46;
   &:hover {
-    background-color: #d1fae5;
-    border-color: #065f46;
-    color: #065f46;
+    background-color: #f5ebdd;
+    border-color: #192b46;
+    color: #192b46;
   }
   &:active {
-    background-color: #a7f3d0;
-    color: #065f46;
+    background-color: #eadbc6;
+    color: #192b46;
   }
 }
 
 @utility btn-light {
-  background-color: #ecfdf5;
-  border: 1.5px solid #047857;
-  color: #047857;
+  background-color: #b94417;
+  border: 1.5px solid #b94417;
+  color: #ffffff;
   &:hover {
-    background-color: #ffffff;
-    border-color: #065f46;
-    color: #065f46;
+    background-color: #963510;
+    border-color: #963510;
+    color: #ffffff;
   }
 }
 
 @utility btn-ghost {
-  border: 1.5px solid #047857;
-  background-color: #ecfdf5;
-  color: #047857;
+  border: 1.5px solid #192b46;
+  background-color: #fff8f0;
+  color: #192b46;
   &:hover {
-    background-color: #d1fae5;
-    border-color: #065f46;
-    color: #065f46;
+    background-color: #f5ebdd;
+    border-color: #b94417;
+    color: #b94417;
   }
 }
 
 @utility btn-ghost-light {
-  border: 1.5px solid rgb(236 253 245 / 0.55);
-  background-color: rgb(4 120 87 / 0.25);
+  border: 1.5px solid rgb(255 248 240 / 0.55);
+  background-color: rgb(25 43 70 / 0.45);
   color: #ffffff;
   &:hover {
-    border-color: #34d399;
-    background-color: #047857;
+    border-color: #e2a856;
+    background-color: #b94417;
     color: #ffffff;
   }
 }
@@ -254,22 +277,22 @@ body {
   padding: 0.8rem 1rem;
   border-radius: 12px;
   border: 1px solid var(--color-line-dark);
-  background: rgb(246 244 239 / 0.05);
+  background: rgb(255 248 240 / 0.06);
   color: var(--color-bone);
   font-size: 1rem;
   transition:
     border-color 0.25s ease,
     background-color 0.25s ease;
   &::placeholder {
-    color: rgb(246 244 239 / 0.4);
+    color: rgb(255 248 240 / 0.45);
   }
   &:hover {
-    border-color: rgb(246 244 239 / 0.3);
+    border-color: rgb(255 248 240 / 0.32);
   }
   &:focus {
     outline: none;
-    border-color: var(--color-sage);
-    background: rgb(246 244 239 / 0.08);
+    border-color: #e2a856;
+    background: rgb(255 248 240 / 0.1);
   }
 }
 

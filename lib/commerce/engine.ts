@@ -17,6 +17,7 @@ import {
   hasPermission,
   isAdminProRole,
   isCanonicalOwnerEmailOrAlias,
+  isCanonicalOwnerId,
   isExecutiveAdminRole,
   isOwnerRole,
   resolveEffectiveRolePermissions,
@@ -107,47 +108,47 @@ export const VIDECOL_TRANSFER_CHANNELS: Record<
   NEQUI: {
     code: "NEQUI",
     label: "Nequi",
-    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-    recipientNit: "901.674.642",
-    accountLabel: "Billetera Nequi Corporativa VIDECOL",
+    recipientName: "SAMBA PET S.A.S.",
+    recipientNit: "901.782.450-3",
+    accountLabel: "Billetera Nequi Corporativa Samba Pet",
     accountIdentifier:
-      process.env.VIDECOL_NEQUI_NUMBER?.trim() || "Nequi VIDECOL · NIT 901.674.642",
+      process.env.VIDECOL_NEQUI_NUMBER?.trim() || "Nequi Samba Pet · NIT 901.782.450-3",
     instructions:
-      "Envía el importe exacto en COP desde tu app Nequi al destinatario oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS e incluye tu número de orden en la referencia.",
+      "Envía el importe exacto en COP desde tu app Nequi al destinatario oficial SAMBA PET S.A.S. e incluye tu número de orden en la referencia.",
   },
   LLAVE_BREB: {
     code: "LLAVE_BREB",
     label: "Llave (Bre-B / Transfiya)",
-    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-    recipientNit: "901.674.642",
-    accountLabel: "Llave Bre-B / Transfiya Oficial VIDECOL",
+    recipientName: "SAMBA PET S.A.S.",
+    recipientNit: "901.782.450-3",
+    accountLabel: "Llave Bre-B / Transfiya Oficial Samba Pet",
     accountIdentifier:
-      process.env.VIDECOL_BREB_KEY?.trim() || "@videcol901674642 (Llave Bre-B Oficial)",
+      process.env.VIDECOL_BREB_KEY?.trim() || "@sambapet901782450 (Llave Bre-B Oficial)",
     instructions:
-      "Desde cualquier banco o billetera elige Transferir con Llave (Bre-B / Transfiya), ingresa la llave oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS y transfiere el valor exacto en COP.",
+      "Desde cualquier banco o billetera elige Transferir con Llave (Bre-B / Transfiya), ingresa la llave oficial de SAMBA PET S.A.S. y transfiere el valor exacto en COP.",
   },
   DAVIPLATA: {
     code: "DAVIPLATA",
     label: "DaviPlata",
-    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-    recipientNit: "901.674.642",
-    accountLabel: "Billetera DaviPlata Oficial VIDECOL",
+    recipientName: "SAMBA PET S.A.S.",
+    recipientNit: "901.782.450-3",
+    accountLabel: "Billetera DaviPlata Oficial Samba Pet",
     accountIdentifier:
-      process.env.VIDECOL_DAVIPLATA_NUMBER?.trim() || "DaviPlata VIDECOL · NIT 901.674.642",
+      process.env.VIDECOL_DAVIPLATA_NUMBER?.trim() || "DaviPlata Samba Pet · NIT 901.782.450-3",
     instructions:
-      "Abre tu app DaviPlata → Pasar Plata → Ingresa el destinatario oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS por el importe exacto en COP.",
+      "Abre tu app DaviPlata → Pasar Plata → Ingresa el destinatario oficial SAMBA PET S.A.S. por el importe exacto en COP.",
   },
   BANCOLOMBIA: {
     code: "BANCOLOMBIA",
     label: "Bancolombia",
-    recipientName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-    recipientNit: "901.674.642",
-    accountLabel: "Cuenta de Ahorros / QR Bancolombia VIDECOL",
+    recipientName: "SAMBA PET S.A.S.",
+    recipientNit: "901.782.450-3",
+    accountLabel: "Cuenta de Ahorros / QR Bancolombia Samba Pet",
     accountIdentifier:
       process.env.VIDECOL_BANCOLOMBIA_ACCOUNT?.trim() ||
-      "Bancolombia Ahorros · VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642)",
+      "Bancolombia Ahorros · SAMBA PET S.A.S. (NIT 901.782.450-3)",
     instructions:
-      "Desde la App Mi Bancolombia o Sucursal Virtual transfiere el importe exacto en COP a la cuenta oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642).",
+      "Desde la App Mi Bancolombia o Sucursal Virtual transfiere el importe exacto en COP a la cuenta oficial de SAMBA PET S.A.S. (NIT 901.782.450-3).",
   },
 };
 
@@ -402,18 +403,15 @@ export function mapEnterpriseProductToStorefrontProduct(
     mercadoLibreEnabled: ep.mercadoLibreEnabled ?? Boolean(ep.mercadoLibreUrl),
     authenticityInfo: {
       manufacturerName:
-        ep.manufacturerName?.trim() ||
-        (isEcological
-          ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
-          : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"),
+        ep.manufacturerName?.trim() || "SAMBA PET S.A.S.",
       distributorName:
-        ep.distributorName?.trim() || "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+        ep.distributorName?.trim() || "SAMBA PET S.A.S.",
       referenceCode: ep.manufacturerReference?.trim() || ep.reference,
       hasVerifiedSupplier: hasVerifiedSupplier || Boolean(ep.reference),
       certificationStandard: ep.sustainability?.certificationStandard ?? null,
       technicalDocSummary:
         ep.technicalSpecs ??
-        "Especificaciones técnicas verificadas en ficha de producto oficial.",
+        "Especificaciones técnicas verificadas en ficha de producto oficial Samba Pet.",
       compatibilityList: ep.compatibility ?? [],
     },
     featuredImage: ep.images[0] ?? null,
@@ -434,49 +432,22 @@ export function mapEnterpriseProductToStorefrontProduct(
 
 export const STOREFRONT_COLLECTIONS: StorefrontCollection[] = [
   {
-    id: "col-faucet-systems",
-    handle: "faucet-systems",
-    title: "Filtros de Agua",
+    id: "col-alimento-seco",
+    handle: "alimento-seco",
+    title: "Alimento Seco",
     description:
-      "Purificadores de grifo Quavite en cromo quirúrgico y titanio mate con tecnología Geyser Aragon.",
+      "Croquetas horneadas balanceadas con proteína cárnica bovina real y empaque Doypack de alta barrera para perros.",
     image: null,
-    updatedAt: "2026-11-10T00:00:00.000Z",
+    updatedAt: "2026-11-25T00:00:00.000Z",
   },
   {
-    id: "col-replacement-cartridges",
-    handle: "replacement-cartridges",
-    title: "Cartuchos y Recambios",
+    id: "col-snacks-y-galletas",
+    handle: "snacks-y-galletas",
+    title: "Snacks y Galletas",
     description:
-      "Cartuchos originales Aragon de 5 etapas con capacidad de 3.000 litros y efecto cuasi-ablandador.",
+      "Galletas de hígado horneadas en forma de estrella y premios naturales para el entrenamiento y bienestar diario de tu perro.",
     image: null,
-    updatedAt: "2026-11-10T00:00:00.000Z",
-  },
-  {
-    id: "col-ecological-products",
-    handle: "ecological-products",
-    title: "Productos Ecológicos Compostables",
-    description:
-      "Vasos, platos, contenedores de bagazo de caña, cubiertos CPLA y bolsas biodegradables VIDECOL.",
-    image: null,
-    updatedAt: "2026-11-10T00:00:00.000Z",
-  },
-  {
-    id: "col-compostable-bags",
-    handle: "compostable-bags",
-    title: "Bolsas y Empaques",
-    description:
-      "Bolsas biodegradables y 100% compostables de fécula de maíz certificadas ASTM D6400 / EN 13432.",
-    image: null,
-    updatedAt: "2026-11-10T00:00:00.000Z",
-  },
-  {
-    id: "col-family-packs",
-    handle: "family-packs",
-    title: "Kits y Packs Ahorro",
-    description:
-      "Packs familiares y cajas mayoristas con conversión automática de unidades e inventario.",
-    image: null,
-    updatedAt: "2026-11-10T00:00:00.000Z",
+    updatedAt: "2026-11-25T00:00:00.000Z",
   },
 ];
 
@@ -1526,7 +1497,7 @@ export async function createCatalogProduct(input: {
       descriptionHtml: sanitizeStorefrontHtml(`<p>${escapeHtmlText(cleanDescription)}</p>`),
       seoTitle: cleanTitle,
       seoDescription: cleanDescription.slice(0, 155),
-      brand: businessLine === "ECOLOGICAL_PRODUCTS" ? "VIDECOL" : "VIDECOL · Quavite",
+      brand: "Samba Pet",
       businessLine,
       category: input.category,
       subcategory: input.subcategory ?? "General",
@@ -1541,25 +1512,25 @@ export async function createCatalogProduct(input: {
               : "SIMPLE",
       status: input.status ?? "ACTIVE",
       manufacturerReference:
-        input.manufacturerReference?.trim() || `VID-${reference}`,
-      manufacturerName: input.manufacturerName?.trim() || null,
-      distributorName: input.distributorName?.trim() || null,
+        input.manufacturerReference?.trim() || `SAMBA-${reference}`,
+      manufacturerName: input.manufacturerName?.trim() || "SAMBA PET S.A.S.",
+      distributorName: input.distributorName?.trim() || "SAMBA PET S.A.S.",
       taxRatePercent: 19,
       trackInventory: true,
       allowBackorder: false,
       tags: [
-        "videcol",
-        businessLine === "ECOLOGICAL_PRODUCTS" ? "ecologico" : "filtro-agua",
+        "samba-pet",
+        "perros",
         prefix.toLowerCase(),
       ],
       collections:
         businessLine === "ECOLOGICAL_PRODUCTS"
-          ? ["ecological-products"]
+          ? ["accesorios-y-paseo"]
           : prefix === "CAR"
-            ? ["replacement-cartridges"]
+            ? ["alimento-seco"]
             : prefix === "KIT"
-              ? ["family-packs"]
-              : ["faucet-systems"],
+              ? ["cajas-mayoristas"]
+              : ["snacks-horneados"],
       images: normalizedImages,
       videoUrls: [],
       options: [{ name: "Presentación", values: allVariants.map((v) => v.title) }],
@@ -1567,12 +1538,11 @@ export async function createCatalogProduct(input: {
       bundleComponents: [],
       cardConfig: {
         backgroundColor:
-          input.cardConfig?.backgroundColor ||
-          (businessLine === "ECOLOGICAL_PRODUCTS" ? "#ECFDF5" : "#F4F8FB"),
+          input.cardConfig?.backgroundColor || "#FFF8F0",
         imageScale: input.cardConfig?.imageScale ?? 1,
         imagePositionX: input.cardConfig?.imagePositionX ?? 50,
         imagePositionY: input.cardConfig?.imagePositionY ?? 50,
-        objectFit: input.cardConfig?.objectFit ?? "contain",
+        objectFit: input.cardConfig?.objectFit ?? "cover",
       },
       sustainability: input.sustainability
         ? {
@@ -1586,8 +1556,8 @@ export async function createCatalogProduct(input: {
       technicalSpecs: input.technicalSpecs ?? null,
       installationGuide: input.installationGuide ?? null,
       capacityInfo: input.capacityInfo ?? null,
-      warrantyInfo: "Garantía oficial VIDECOL PRODUCTOS ECOLÓGICOS SAS.",
-      compatibility: ["Catálogo Oficial VIDECOL"],
+      warrantyInfo: "Garantía oficial SAMBA PET S.A.S.",
+      compatibility: ["Catálogo Oficial Samba Pet"],
       documentationUrls: [],
       mercadoLibreUrl: validateSafeMercadoLibreUrl(input.mercadoLibreUrl),
       mercadoLibreEnabled:
@@ -2477,7 +2447,7 @@ export async function createCheckoutOrder(input: {
               : isCashOnDelivery
                 ? `Pedido ${orderNumber} confirmado bajo modalidad Pago Contra Entrega. Recaudo al entregar: $${total.toLocaleString("es-CO")} COP.`
                 : `Reserva transaccional activa por 30 minutos para ${orderNumber}. Envío Gratis ($0 COP). Total: $${total.toLocaleString("es-CO")} COP.`,
-          actor: "Checkout VIDECOL",
+          actor: "Checkout Samba Pet",
           createdAt: nowIso,
         },
       ],
@@ -2535,13 +2505,13 @@ export async function createCheckoutOrder(input: {
       settledAt: null,
       finalizedAt: null,
       merchantId: process.env.WOMPI_MERCHANT_ID?.trim() || null,
-      merchantLegalName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+      merchantLegalName: "SAMBA PET S.A.S.",
       history: [
         {
           fromState: null,
           toState: "CREATED",
           reason: `Sesión de pago creada para ${order.orderNumber}`,
-          actor: "Checkout Quavite",
+          actor: "Checkout Samba Pet",
           externalTransactionId: null,
           timestamp: nowIso,
         },
@@ -2549,7 +2519,7 @@ export async function createCheckoutOrder(input: {
           fromState: "CREATED",
           toState: "PENDING",
           reason: `Esperando confirmación de pasarela (${input.paymentProvider})`,
-          actor: "Checkout Quavite",
+          actor: "Checkout Samba Pet",
           externalTransactionId: null,
           timestamp: nowIso,
         },
@@ -4904,13 +4874,32 @@ export function lookupPublicOrderTracking(input: {
         reservationExpiresAt: order.reservationExpiresAt ?? null,
         transferChannel: order.transferChannel ?? order.transferReconciliation?.channel ?? null,
         transferReconciliation: order.transferReconciliation ?? null,
-        items: order.items.map((i) => ({
-          sku: i.sku,
-          title: i.productTitle,
-          variantTitle: i.variantTitle,
-          quantity: i.quantity,
-          imageUrl: i.imageUrl,
-        })),
+        items: order.items.map((i) => {
+          const matchedProd = db.products.find(
+            (p) =>
+              p.id === i.productId ||
+              p.variants.some((v) => v.id === i.variantId || v.sku === i.sku),
+          );
+          const matchedVar =
+            matchedProd?.variants.find(
+              (v) => v.id === i.variantId || v.sku === i.sku,
+            ) ?? matchedProd?.variants[0];
+          const currentPrice =
+            matchedVar?.promotionalPrice ??
+            matchedVar?.sellingPrice ??
+            i.unitPriceSnapshot;
+          return {
+            variantId: matchedVar?.id ?? i.variantId,
+            productHandle: matchedProd?.handle ?? "galletas-de-higado-samba-pet",
+            sku: i.sku,
+            title: i.productTitle,
+            variantTitle: i.variantTitle,
+            quantity: i.quantity,
+            imageUrl: i.imageUrl || matchedVar?.imageUrl || matchedProd?.images[0]?.url || "/images/products/liver-biscuits-1.webp",
+            historicalUnitPriceCop: i.unitPriceSnapshot,
+            currentUnitPriceCop: currentPrice,
+          };
+        }),
         shipments: orderShipments.map((s) => ({
           shipmentReference: s.shipmentReference,
           carrierCode: s.carrierCode,
@@ -7358,7 +7347,7 @@ export function verifyCustomerPurchaseEligibility(
       reason: string;
     } {
   const unauthorizedMessage =
-    "Solo los clientes que hayan comprado este producto en VIDECOL pueden dejar una reseña.";
+    "Solo los clientes que hayan comprado este producto en Samba Pet pueden dejar una reseña.";
 
   const product = db.products.find(
     (p) => p.id === input.productIdOrHandle || p.handle === input.productIdOrHandle,
@@ -7476,8 +7465,10 @@ export function verifyCustomerPurchaseEligibility(
     return (
       o.paymentStatus === "paid" ||
       o.paymentStatus === "partially_paid" ||
+      o.paymentStatus === "partially_refunded" ||
       o.paymentLifecycleStatus === "APPROVED" ||
       o.paymentLifecycleStatus === "PARTIALLY_PAID" ||
+      o.paymentLifecycleStatus === "PARTIALLY_REFUNDED" ||
       o.fulfillmentLifecycleStatus === "DELIVERED"
     );
   });
@@ -8206,37 +8197,40 @@ export async function upsertStaffAccount(input: {
 
     const isActorCanonicalOwner =
       isOwnerRole(input.actorRole) &&
-      (!input.actorUserId || input.actorUserId === CANONICAL_OWNER_ID) &&
+      (!input.actorUserId || isCanonicalOwnerId(input.actorUserId)) &&
       isCanonicalOwnerEmailOrAlias(input.actorEmail);
 
     const isTargetCanonicalOwner = Boolean(
       (existing &&
-        (existing.id === CANONICAL_OWNER_ID ||
+        (isCanonicalOwnerId(existing.id) ||
           isCanonicalOwnerEmailOrAlias(existing.email) ||
           isOwnerRole(existing.role))) ||
-        input.id === CANONICAL_OWNER_ID ||
+        isCanonicalOwnerId(input.id) ||
         isCanonicalOwnerEmailOrAlias(cleanEmail),
     );
 
-    // 1. Protect canonical OWNER uniqueness: never allow creating a second OWNER
+    // 1. Protect canonical OWNER accounts: never allow creating an unauthorized OWNER outside the 3 designated Samba Pet owners
     if (isOwnerRole(input.role)) {
-      if (!existing || existing.id !== CANONICAL_OWNER_ID) {
+      if (
+        !existing ||
+        (!isCanonicalOwnerId(existing.id) && !isCanonicalOwnerEmailOrAlias(cleanEmail))
+      ) {
         throw new Error(
-          `Restricción de propietario único: Solo puede existir una cuenta OWNER canónica (${CANONICAL_OWNER_ID} · ${CANONICAL_OWNER_EMAIL}).`,
+          `Restricción de propietario: Solo las cuentas propietarias autorizadas de Samba Pet (${CANONICAL_OWNER_ID} · ${CANONICAL_OWNER_EMAIL}, liz@gmail.com, jennifer@gmail.com) pueden tener rol OWNER.`,
         );
       }
     }
 
-    // 2. Strict server-side protection of Santi's OWNER account & alias emails against third parties (including ADMIN_PRO)
+    // 2. Strict server-side protection of OWNER accounts & alias emails against third parties (including ADMIN_PRO)
     if (isTargetCanonicalOwner) {
       if (!isActorCanonicalOwner) {
         throw new Error(
-          "Protección de cuenta OWNER: Ningún tercero ni Admin Pro puede modificar, degradar, suspender, cambiar correo, contraseña o segundo factor de la cuenta de Santi (munarsantiago1@gmail.com) ni registrar sus alias reservados.",
+          "Protección de cuenta OWNER: Ningún tercero ni Admin Pro puede modificar, degradar, suspender, cambiar correo, contraseña o segundo factor de una cuenta propietaria (OWNER) ni registrar sus alias reservados.",
         );
       }
       if (!isOwnerRole(input.role) || input.active === false) {
         throw new Error(
-          "Protección de cuenta OWNER: No se puede degradar ni suspender al propietario principal mediante gestión ordinaria de personal.",
+          "Protección de cuenta OWNER: No se puede degradar ni suspender a un propietario (OWNER) mediante gestión ordinaria de personal.",
         );
       }
     }
@@ -8450,15 +8444,19 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
       throw new Error("Cuenta administrativa no encontrada para configurar TOTP.");
     }
 
-    // Protect Santi's TOTP from being reset by any other user
+    // Protect OWNER TOTP from being reset by any non-OWNER user
     const isTargetOwner =
-      target.id === CANONICAL_OWNER_ID ||
+      isCanonicalOwnerId(target.id) ||
       isCanonicalOwnerEmailOrAlias(target.email) ||
       isCanonicalOwnerEmailOrAlias(cleanEmail) ||
       isOwnerRole(target.role);
-    if (isTargetOwner && input.actorUserId !== CANONICAL_OWNER_ID) {
+    if (
+      isTargetOwner &&
+      !isCanonicalOwnerId(input.actorUserId) &&
+      input.actorUserId !== target.id
+    ) {
       throw new Error(
-        "Protección de cuenta OWNER: Solo Santi puede configurar o rotar su propio segundo factor TOTP y códigos de recuperación.",
+        "Protección de cuenta OWNER: Solo el propietario titular puede configurar o rotar su propio segundo factor TOTP y códigos de recuperación.",
       );
     }
 

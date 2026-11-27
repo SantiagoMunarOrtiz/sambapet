@@ -12,7 +12,7 @@ export interface ProductImageGalleryProps {
 }
 
 /**
- * Phase 4 — VIDECOL Premium Interactive Product Image Gallery:
+ * SAMBA PET Premium Interactive Product Image Gallery:
  * - Desktop: Primary large square hero stage (`object-contain`), prev/next controls,
  *   click-to-zoom fullscreen lightbox, keyboard navigation (`ArrowLeft`, `ArrowRight`, `Escape`),
  *   and interactive thumbnail rail below.
@@ -31,7 +31,7 @@ export function ProductImageGallery({
       ? images
       : [
           {
-            url: "/images/products/quavite-chrome-1.webp",
+            url: "/images/products/liver-biscuits-1.webp",
             altText: productTitle,
             width: 860,
             height: 860,

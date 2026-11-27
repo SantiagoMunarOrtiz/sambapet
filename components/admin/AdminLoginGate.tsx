@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -13,6 +14,7 @@ import {
   EnterpriseAdminClient,
 } from "@/components/admin/EnterpriseAdminClient";
 import { generateLocalQrSvgDataUri } from "@/lib/commerce/qr-svg";
+import { site } from "@/lib/utils/site";
 
 type Snapshot = Awaited<ReturnType<typeof getAdminDashboardSnapshotAction>>;
 
@@ -33,7 +35,6 @@ export function AdminLoginGate({
   const [error, setError] = useState<string | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
 
-  // 2-Step Verification State
   const [step2State, setStep2State] = useState<
     | null
     | {
@@ -59,7 +60,6 @@ export function AdminLoginGate({
   const [authenticatedSnapshot, setAuthenticatedSnapshot] =
     useState<Snapshot | null>(null);
 
-  // Only open the Admin Dashboard AFTER Step 2 TOTP is verified and recovery codes (if any) are acknowledged
   if (authenticatedSnapshot && !generatedRecoveryCodes) {
     return (
       <EnterpriseAdminClient
@@ -71,13 +71,13 @@ export function AdminLoginGate({
 
   if (!hostAllowed) {
     return (
-      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
-        <div className="max-w-lg rounded-2xl border border-red-500/40 bg-slate-900 p-8 text-center shadow-2xl">
+      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#192B46] px-4 text-white">
+        <div className="max-w-lg rounded-2xl border border-red-500/40 bg-[#111E33] p-8 text-center shadow-2xl">
           <div className="mx-auto inline-flex rounded-full bg-red-500/20 px-3.5 py-1 font-mono text-xs font-bold text-red-300">
             403 · AISLAMIENTO DE INSTANCIA ACTIVO
           </div>
           <h1 className="mt-4 text-xl font-bold text-white">
-            Panel Administrativo Aislado en este Dominio Público
+            Panel Administrativo de Samba Pet Aislado en este Dominio Público
           </h1>
           <p className="mt-3 text-xs leading-relaxed text-slate-300 sm:text-sm">
             {hostBlockedReason}
@@ -85,9 +85,9 @@ export function AdminLoginGate({
           <div className="mt-6">
             <Link
               href="/"
-              className="inline-block rounded-xl bg-[#047857] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#065F46]"
+              className="inline-block rounded-xl bg-[#B94417] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#963510]"
             >
-              ← Volver a la tienda
+              ← Volver a la tienda Samba Pet
             </Link>
           </div>
         </div>
@@ -95,32 +95,31 @@ export function AdminLoginGate({
     );
   }
 
-  // Screen after first-time TOTP confirmation: Display 8 single-use recovery codes once
   if (generatedRecoveryCodes && authenticatedSnapshot) {
     return (
-      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
-        <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-slate-900 p-7 shadow-2xl sm:p-8">
+      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#192B46] px-4 text-white">
+        <div className="w-full max-w-lg rounded-2xl border border-[#E2A856]/40 bg-[#111E33] p-7 shadow-2xl sm:p-8">
           <div className="flex items-center justify-between gap-2">
-            <span className="rounded bg-[#10B981]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
+            <span className="rounded bg-[#E2A856]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#E2A856]">
               ✓ PASO 2 COMPLETADO · MICROSOFT AUTHENTICATOR VINCULADO
             </span>
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="font-mono text-[11px] text-slate-300">
               {authenticatedSnapshot.session.email}
             </span>
           </div>
 
-          <h2 className="mt-4 text-lg font-bold text-emerald-400">
-            Guarda tus 8 Códigos Personales de Recuperación
+          <h2 className="mt-4 text-lg font-bold text-[#E2A856]">
+            Guarda tus 8 Códigos Personales de Recuperación · Samba Pet
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-            Tu cuenta ya quedó protegida con <strong>Microsoft Authenticator (TOTP RFC 6238)</strong>. Estos <strong>8 códigos de un solo uso</strong> se muestran una única vez y quedaron protegidos con hash <code className="font-mono">scrypt</code> en PostgreSQL por si algún día cambias o pierdes tu celular.
+            Tu cuenta administrativa de <strong>Samba Pet</strong> quedó protegida con <strong>Microsoft Authenticator (TOTP RFC 6238)</strong>. Estos <strong>8 códigos de un solo uso</strong> se muestran una única vez.
           </p>
 
-          <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-emerald-500/30 bg-slate-950 p-4 font-mono text-xs font-bold text-emerald-300">
+          <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-[#E2A856]/30 bg-[#192B46] p-4 font-mono text-xs font-bold text-[#FFF8F0]">
             {generatedRecoveryCodes.map((code) => (
               <div
                 key={code}
-                className="select-all rounded bg-slate-900 px-2.5 py-1.5 text-center"
+                className="select-all rounded bg-[#111E33] px-2.5 py-1.5 text-center"
               >
                 {code}
               </div>
@@ -133,16 +132,15 @@ export function AdminLoginGate({
               setGeneratedRecoveryCodes(null);
               router.refresh();
             }}
-            className="mt-5 w-full rounded-xl bg-[#047857] py-3 text-xs font-bold text-white hover:bg-[#065F46]"
+            className="mt-5 w-full rounded-xl bg-[#B94417] py-3 text-xs font-bold text-white hover:bg-[#963510]"
           >
-            He guardado mis códigos · Entrar al Panel Administrativo →
+            He guardado mis códigos · Entrar al Panel Administrativo Samba Pet →
           </button>
         </div>
       </div>
     );
   }
 
-  // STEP 2 SCREEN: Microsoft Authenticator QR Enrollment (first time) OR 6-Digit TOTP Code Entry
   if (step2State) {
     const handleStep2Submit = (e: React.FormEvent) => {
       e.preventDefault();
@@ -178,11 +176,11 @@ export function AdminLoginGate({
     };
 
     return (
-      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
-        <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-slate-900 p-7 shadow-2xl sm:p-8">
+      <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#192B46] px-4 text-white">
+        <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#111E33] p-7 shadow-2xl sm:p-8">
           <div className="flex items-center justify-between gap-2">
-            <span className="rounded bg-[#10B981]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
-              PASO 2 DE 2 · VERIFICACIÓN MICROSOFT AUTHENTICATOR
+            <span className="rounded bg-[#E2A856]/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#E2A856]">
+              PASO 2 DE 2 · VERIFICACIÓN 2FA SAMBA PET
             </span>
             <span className="font-mono text-[11px] text-slate-300">
               {step2State.email} ({step2State.role})
@@ -196,11 +194,11 @@ export function AdminLoginGate({
                   Vincula tu Celular con Microsoft Authenticator
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                  Para proteger tu cuenta <strong>{step2State.name}</strong>, escanea este código QR con <strong>Microsoft Authenticator</strong> (o Google Authenticator) e ingresa el código de <strong>6 dígitos</strong> que aparece en tu celular.
+                  Para proteger tu cuenta <strong>{step2State.name}</strong> en Samba Pet, escanea este código QR con <strong>Microsoft Authenticator</strong> e ingresa el código de <strong>6 dígitos</strong>.
                 </p>
               </div>
 
-              <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 text-xs">
+              <div className="rounded-xl border border-white/15 bg-[#192B46] p-4 text-xs">
                 <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
                   <div className="shrink-0 rounded-xl bg-white p-2.5 shadow-md">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -213,20 +211,20 @@ export function AdminLoginGate({
                     />
                   </div>
                   <div className="min-w-0 flex-1 space-y-2">
-                    <p className="font-bold text-emerald-400">
+                    <p className="font-bold text-[#E2A856]">
                       ¿Cómo agregarlo en Microsoft Authenticator?
                     </p>
-                    <p className="text-[11px] leading-relaxed text-slate-300">
+                    <p className="text-[11px] leading-relaxed text-slate-200">
                       1. Abre <strong>Microsoft Authenticator</strong> en tu celular.
                       <br />
-                      2. Toca <strong>+</strong> arriba a la derecha → <strong>Otra cuenta (Google, Facebook, etc.)</strong>.
+                      2. Toca <strong>+</strong> → <strong>Otra cuenta (Google, Facebook, etc.)</strong>.
                       <br />
-                      3. Escanea el código QR (o si estás en este mismo celular, toca el botón verde):
+                      3. Escanea el código QR o copia la clave manual:
                     </p>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <a
                         href={step2State.otpauthUri}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#047857] px-3 py-2 text-[11px] font-bold text-white shadow-xs hover:bg-[#065F46]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#B94417] px-3 py-2 text-[11px] font-bold text-white shadow-xs hover:bg-[#963510]"
                       >
                         📲 Abrir directo en Microsoft Authenticator
                       </a>
@@ -237,7 +235,7 @@ export function AdminLoginGate({
                           setCopiedSecret(true);
                           setTimeout(() => setCopiedSecret(false), 2500);
                         }}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
+                        className="rounded-lg border border-white/20 bg-[#111E33] px-3 py-2 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
                       >
                         {copiedSecret ? "✓ Clave Copiada" : "📋 Copiar Clave Manual"}
                       </button>
@@ -245,7 +243,7 @@ export function AdminLoginGate({
                   </div>
                 </div>
 
-                <p className="mt-3 select-all rounded-lg bg-slate-900 px-3 py-2 font-mono text-xs font-bold tracking-wider text-white">
+                <p className="mt-3 select-all rounded-lg bg-[#111E33] px-3 py-2 font-mono text-xs font-bold tracking-wider text-white">
                   Clave Manual Base32: {step2State.secret}
                 </p>
               </div>
@@ -256,14 +254,14 @@ export function AdminLoginGate({
                 Ingresa el Código de tu Microsoft Authenticator
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                Abre <strong>Microsoft Authenticator</strong> en tu celular e ingresa el código temporal de <strong>6 dígitos</strong> de la cuenta <strong>VIDECOL ({step2State.email})</strong>, o uno de tus códigos de recuperación <code className="font-mono">VIDE-XXXX-XXXX</code>.
+                Abre <strong>Microsoft Authenticator</strong> en tu celular e ingresa el código temporal de <strong>6 dígitos</strong> de la cuenta <strong>Samba Pet ({step2State.email})</strong>.
               </p>
             </div>
           )}
 
           <form onSubmit={handleStep2Submit} className="mt-4 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-emerald-300">
+              <label className="block text-xs font-semibold text-[#E2A856]">
                 Código de 6 dígitos de Microsoft Authenticator *
               </label>
               <input
@@ -274,7 +272,7 @@ export function AdminLoginGate({
                 value={totpCodeInput}
                 onChange={(e) => setTotpCodeInput(e.target.value)}
                 placeholder="Ej. 482910"
-                className="mt-1.5 w-full rounded-xl border border-emerald-500/50 bg-slate-950 px-4 py-3 text-center font-mono text-base font-bold tracking-[0.25em] text-white focus:border-[#10B981] focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border border-[#E2A856]/50 bg-[#192B46] px-4 py-3 text-center font-mono text-base font-bold tracking-[0.25em] text-white focus:border-[#B94417] focus:outline-none"
               />
             </div>
 
@@ -295,14 +293,14 @@ export function AdminLoginGate({
                   setTotpCodeInput("");
                   setError(null);
                 }}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+                className="rounded-xl border border-white/20 bg-[#192B46] px-4 py-3 text-xs font-semibold text-slate-200 hover:bg-white/10"
               >
                 ← Volver al Paso 1
               </button>
               <button
                 type="submit"
                 disabled={isPending}
-                className="flex-1 rounded-xl bg-[#047857] py-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-60"
+                className="flex-1 rounded-xl bg-[#B94417] py-3 text-xs font-bold text-white transition-colors hover:bg-[#963510] disabled:opacity-60"
               >
                 {isPending
                   ? "Verificando Código 2FA..."
@@ -315,7 +313,6 @@ export function AdminLoginGate({
     );
   }
 
-  // STEP 1 SCREEN: Email + Password
   const handleStep1Submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -355,36 +352,47 @@ export function AdminLoginGate({
   };
 
   return (
-    <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#0F172A] px-4 text-white">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/95 p-7 shadow-2xl sm:p-9">
-        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3.5">
+    <div data-admin-view="true" className="flex min-h-dvh items-center justify-center bg-[#192B46] px-4 text-white">
+      <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#111E33] p-7 shadow-2xl sm:p-9">
+        <div className="mb-4 flex items-center justify-between border-b border-white/15 pb-3.5">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#192B46] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
           >
-            ← Volver a la tienda
+            ← Volver a la tienda Samba Pet
           </Link>
-          <span className="font-mono text-[11px] text-slate-400">
+          <span className="font-mono text-[11px] text-[#E2A856]">
             TOTP + SCRYPT
           </span>
         </div>
 
-        <div className="flex items-center justify-between">
-          <span className="rounded bg-[#10B981]/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
-            PASO 1 DE 2 · ZERO-TRUST 2FA GATE
+        <div className="flex items-center gap-3">
+          <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1">
+            <Image
+              src={site.logo}
+              alt="Logo oficial Samba Pet"
+              width={44}
+              height={44}
+              className="h-full w-full object-contain"
+            />
           </span>
+          <div>
+            <span className="rounded bg-[#E2A856]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-[#E2A856]">
+              PASO 1 DE 2 · ZERO-TRUST 2FA
+            </span>
+            <h1 className="mt-1 text-xl font-bold tracking-tight text-white">
+              Centro de Operaciones Samba Pet
+            </h1>
+          </div>
         </div>
 
-        <h1 className="mt-4 text-xl font-bold tracking-tight text-white">
-          Centro de Operaciones VIDECOL
-        </h1>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-          Ingresa tu correo corporativo y contraseña personal. En el <strong>Paso 2</strong> se solicitará el código de <strong>6 dígitos de Microsoft Authenticator</strong>.
+        <p className="mt-3 text-xs leading-relaxed text-slate-300">
+          Gestión de catálogo canino, inventario unificado (unidad/caja), pedidos, cotizaciones mayoristas y posventa de <strong>{site.legalName}</strong>.
         </p>
 
         <form onSubmit={handleStep1Submit} className="mt-6 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300">
+            <label className="block text-xs font-medium text-slate-200">
               1. Correo Corporativo Autorizado
             </label>
             <input
@@ -393,20 +401,20 @@ export function AdminLoginGate({
               autoComplete="off"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="Ingresa tu correo autorizado"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#10B981] focus:outline-none"
+              placeholder="munarsantiago1@gmail.com o admin@sambapet.co"
+              className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2.5 text-xs text-white focus:border-[#B94417] focus:outline-none"
             />
           </div>
 
           <div>
             <div className="flex items-center justify-between">
-              <label className="block text-xs font-medium text-slate-300">
+              <label className="block text-xs font-medium text-slate-200">
                 2. Contraseña Personal
               </label>
               <button
                 type="button"
                 onClick={() => setShowSecrets((v) => !v)}
-                className="text-[11px] font-medium text-[#10B981] hover:underline"
+                className="text-[11px] font-medium text-[#E2A856] hover:underline"
               >
                 {showSecrets ? "Ocultar" : "Mostrar contraseña"}
               </button>
@@ -417,7 +425,7 @@ export function AdminLoginGate({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••••••"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white focus:border-[#10B981] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2.5 text-xs text-white focus:border-[#B94417] focus:outline-none"
             />
           </div>
 
@@ -433,7 +441,7 @@ export function AdminLoginGate({
           <button
             type="submit"
             disabled={isPending}
-            className="w-full rounded-xl bg-[#047857] py-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-60"
+            className="w-full rounded-xl bg-[#B94417] py-3 text-xs font-bold text-white transition-colors hover:bg-[#963510] disabled:opacity-60"
           >
             {isPending
               ? "Verificando Credenciales..."

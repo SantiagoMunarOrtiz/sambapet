@@ -140,8 +140,8 @@ export async function GET(req: NextRequest) {
     {
       ok: true,
       status: "active",
-      service: "VIDECOL Payment Webhooks Receiver (Wompi & Mercado Pago)",
-      endpoint: "https://www.videcol.com/api/v1/webhooks/payments",
+      service: "SAMBA PET Payment Webhooks Receiver (Wompi & Mercado Pago)",
+      endpoint: "/api/v1/webhooks/payments",
       supportedMethods: ["POST", "GET"],
       signatureVerification: "SHA-256 (x-event-checksum / signature.properties) & HMAC-SHA256 (x-signature)",
       checkedAt: new Date().toISOString(),

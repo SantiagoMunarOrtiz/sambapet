@@ -10,10 +10,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const rootDir = ${JSON.stringify(process.cwd())};
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "next/cache" || specifier === "next/headers" || specifier === "next/navigation" || specifier === "next/server") {
+    return nextResolve(specifier + ".js", context);
+  }
   if (specifier.startsWith("@/")) {
     const target = path.join(rootDir, specifier.slice(2));
     if (fs.existsSync(target + ".ts")) {
       return nextResolve(pathToFileURL(target + ".ts").href, context);
+    }
+    if (fs.existsSync(target + ".tsx")) {
+      return nextResolve(pathToFileURL(target + ".tsx").href, context);
     }
     if (fs.existsSync(path.join(target, "index.ts"))) {
       return nextResolve(pathToFileURL(path.join(target, "index.ts")).href, context);

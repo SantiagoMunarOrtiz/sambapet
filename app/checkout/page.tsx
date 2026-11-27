@@ -18,7 +18,7 @@ import type {
 import { formatMoney } from "@/lib/utils";
 import { site } from "@/lib/utils/site";
 
-const CHECKOUT_DRAFT_STORAGE_KEY = "videcol_checkout_draft_v2";
+const CHECKOUT_DRAFT_STORAGE_KEY = "sambapet_checkout_draft_v1";
 
 const COLOMBIAN_DEPARTMENTS: Record<string, string[]> = {
   "Bogotá D.C. / Cundinamarca": [
@@ -110,27 +110,20 @@ export default function CheckoutPage() {
   const [neighborhood, setNeighborhood] = useState("");
   const [notes, setNotes] = useState("");
 
-  // Mobile expandable summary toggle
   const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
 
-  // Discount state
   const [discountInput, setDiscountInput] = useState("");
   const [appliedDiscountCode, setAppliedDiscountCode] = useState("");
   const [discountAmountCop, setDiscountAmountCop] = useState(0);
   const [discountTitle, setDiscountTitle] = useState<string | null>(null);
   const [discountError, setDiscountError] = useState<string | null>(null);
 
-  // Carrier quotes & COD settings
   const [quotes, setQuotes] = useState<CarrierQuoteResult[]>([]);
   const [selectedCarrier, setSelectedCarrier] = useState<
     "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO"
   >("COORDINADORA");
-  const [codSettings, setCodSettings] = useState<CodWorkflowSettings | null>(null);
+  const [, setCodSettings] = useState<CodWorkflowSettings | null>(null);
 
-  // Unified Payment Choice:
-  // - ONLINE_WOMPI: 100% Online via Wompi -> Free Shipping ($0 COP)
-  // - ONLINE_MP: 100% Online via Mercado Pago -> Free Shipping ($0 COP)
-  // - COD_SHIPPING_PREPAID: "Paga el envío ahora y los productos al recibir" (Coordinadora)
   const [paymentChoice, setPaymentChoice] = useState<
     | "ONLINE_WOMPI"
     | "ONLINE_MP"
@@ -141,15 +134,12 @@ export default function CheckoutPage() {
     "MERCADO_PAGO",
   );
   const [legacyCodDraftDetected, setLegacyCodDraftDetected] = useState(false);
-  // Consentimiento comercial opcional, desmarcado por defecto (Ley 1581 de 2012 y Ley 2300 de 2023)
   const [marketingConsent, setMarketingConsent] = useState(false);
-  // Recordatorio configurable de reposición de cartucho Aragon (90, 180 o 365 días)
   const [cartridgeReplenishmentReminderDays, setCartridgeReplenishmentReminderDays] = useState<
     90 | 180 | 365 | null
-  >(180);
+  >(90);
   const idempotencyNonceRef = useRef<string>("");
 
-  // Inline field errors
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -169,14 +159,8 @@ export default function CheckoutPage() {
 
   const [completedOrder, setCompletedOrder] = useState<CompletedCheckoutOrderView | null>(null);
 
-  // Restore saved draft from sessionStorage so customer never loses progress after errors/redirects
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
-      try {
-        window.sessionStorage.removeItem("videcol_pending_transfer_order_v1");
-      } catch {
-        // Ignore storage error
-      }
       try {
         const raw = window.sessionStorage.getItem(CHECKOUT_DRAFT_STORAGE_KEY);
         if (!raw) return;
@@ -199,18 +183,15 @@ export default function CheckoutPage() {
         if (draft.notes) setNotes(draft.notes);
         if (draft.paymentChoice) {
           if (draft.paymentChoice === "COD_FULL_ON_DELIVERY") {
-            setPaymentChoice("COD_FULL_ON_DELIVERY");
             setLegacyCodDraftDetected(true);
+            setPaymentChoice("COD_SHIPPING_PREPAID");
+            setSelectedCarrier("COORDINADORA");
           } else if (
             draft.paymentChoice === "ONLINE_WOMPI" ||
             draft.paymentChoice === "ONLINE_MP" ||
             draft.paymentChoice === "COD_SHIPPING_PREPAID"
           ) {
             setPaymentChoice(draft.paymentChoice);
-            setLegacyCodDraftDetected(false);
-          } else {
-            setPaymentChoice("ONLINE_WOMPI");
-            setLegacyCodDraftDetected(false);
           }
         }
       } catch {
@@ -220,7 +201,6 @@ export default function CheckoutPage() {
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  // Save draft to sessionStorage whenever fields change
   useEffect(() => {
     try {
       const draft: CheckoutDraft = {
@@ -238,7 +218,10 @@ export default function CheckoutPage() {
         notes,
         paymentChoice,
       };
-      window.sessionStorage.setItem(CHECKOUT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      window.sessionStorage.setItem(
+        CHECKOUT_DRAFT_STORAGE_KEY,
+        JSON.stringify(draft),
+      );
     } catch {
       // Ignore storage error
     }
@@ -259,35 +242,6 @@ export default function CheckoutPage() {
   ]);
 
   const subtotalCop = Number(cart.cost.subtotalAmount.amount) || 0;
-
-  // Auto-apply saved VIDECOL5 coupon from sessionStorage ONLY when cart contains the Water Filter (var-fil-001-ind)
-  useEffect(() => {
-    if (cart.lines.length === 0) return;
-    const rafId = window.requestAnimationFrame(() => {
-      try {
-        const hasFilterInCart = cart.lines.some(
-          (l) => l.merchandise.id === "var-fil-001-ind",
-        );
-        const savedCoupon = window.sessionStorage.getItem("videcol_active_coupon_v1");
-        const cleanCode = (savedCoupon ?? "").trim().toUpperCase();
-        if (hasFilterInCart) {
-          const codeToUse = cleanCode || "VIDECOL5";
-          setDiscountInput((prev) => prev || codeToUse);
-          setAppliedDiscountCode((prev) => prev || codeToUse);
-        } else {
-          setDiscountInput((prev) => (prev === "VIDECOL5" ? "" : prev));
-          setAppliedDiscountCode((prev) => (prev === "VIDECOL5" ? "" : prev));
-          if (cleanCode && cleanCode !== "VIDECOL5") {
-            setDiscountInput((prev) => prev || cleanCode);
-            setAppliedDiscountCode((prev) => prev || cleanCode);
-          }
-        }
-      } catch {
-        // Ignore storage error
-      }
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [cart.lines]);
 
   useEffect(() => {
     let active = true;
@@ -334,7 +288,6 @@ export default function CheckoutPage() {
     paymentChoice,
   ]);
 
-  // Persist checkout cart session for abandoned-cart recovery when email is valid
   useEffect(() => {
     const cleanEmail = email.trim();
     if (!cleanEmail.includes("@") || cart.lines.length === 0) return;
@@ -353,9 +306,6 @@ export default function CheckoutPage() {
     return () => window.clearTimeout(timer);
   }, [email, firstName, lastName, phone, marketingConsent, cart.lines]);
 
-  // Financial & Shipping Calculations:
-  // - Every order that is NOT Cash on Delivery (ONLINE_WOMPI | ONLINE_MP): FREE SHIPPING ($0 COP) always!
-  // - Cash on Delivery Orders (COD_SHIPPING_PREPAID): Disclosed carrier rate (Coordinadora preferred).
   const isFullPrepaidOnline =
     paymentChoice === "ONLINE_WOMPI" ||
     paymentChoice === "ONLINE_MP";
@@ -367,12 +317,10 @@ export default function CheckoutPage() {
     quotes.find((q) => q.carrierCode === selectedCarrier) ?? quotes[0];
   const carrierQuotedShippingCop = Math.max(9800, selectedQuote?.shippingCostCop ?? 12500);
 
-  // Requirement 5: Free shipping ($0 COP) for orders paid fully online
   const customerShippingChargeCop = isFullPrepaidOnline ? 0 : carrierQuotedShippingCop;
   const totalCop = netMerchandise + customerShippingChargeCop;
   const includedIvaCop = Math.round(netMerchandise - netMerchandise / 1.19);
 
-  // Requirement 4 & 6: Amount due now vs. Remaining balance on delivery
   const amountDueNowCop = isFullPrepaidOnline
     ? totalCop
     : isCodShippingPrepaid
@@ -429,7 +377,7 @@ export default function CheckoutPage() {
 
     if (legacyCodDraftDetected || paymentChoice === "COD_FULL_ON_DELIVERY") {
       setFormError(
-        "La modalidad antigua de Pago Contra Entrega Total al Recibir ya no está activa. Por favor elige una de las 3 opciones activas de pago antes de confirmar.",
+        "Por favor elige una de las opciones activas de pago antes de confirmar tu pedido en Samba Pet.",
       );
       return;
     }
@@ -458,11 +406,11 @@ export default function CheckoutPage() {
 
     const resolvedMethodLabel =
       paymentChoice === "ONLINE_WOMPI"
-        ? "Pago 100% Online Wompi (Envío Gratis)"
+        ? "Pago 100% Online Wompi · Samba Pet (Envío Gratis)"
         : paymentChoice === "ONLINE_MP"
-          ? "Pago 100% Online Mercado Pago (Envío Gratis)"
+          ? "Pago 100% Online Mercado Pago · Samba Pet (Envío Gratis)"
           : paymentChoice === "COD_SHIPPING_PREPAID"
-            ? `Contra Entrega Coordinadora · Anticipo de Envío (${codAdvanceGateway === "MERCADO_PAGO" ? "Mercado Pago" : "Wompi Bancolombia"}) y Productos al Recibir`
+            ? `Contra Entrega Coordinadora · Anticipo de Flete (${codAdvanceGateway === "MERCADO_PAGO" ? "Mercado Pago" : "Wompi Bancolombia"}) y Productos al Recibir`
             : "Contra Entrega Coordinadora · Pago total al recibir";
 
     const normalizedDepartment =
@@ -537,59 +485,58 @@ export default function CheckoutPage() {
 
   if (completedOrder) {
     return (
-      <div className="bg-bone pb-24 pt-[calc(var(--header-h)+2.5rem)] text-ink">
+      <div className="bg-[#FFF8F0] pb-24 pt-[calc(var(--header-h)+2.5rem)] text-[#192B46]">
         <div className="container-x max-w-3xl">
-          <div className="rounded-3xl border border-emerald-900/15 bg-white p-6 shadow-lg sm:p-10">
+          <div className="rounded-3xl border border-[#192B46]/15 bg-white p-6 shadow-lg sm:p-10">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5">
-              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-[#047857]">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-900">
                 <CheckIcon size={15} />
                 <span>
                   {completedOrder.paymentStatus === "paid"
                     ? "Pago 100% Confirmado · Envío Gratis"
                     : completedOrder.paymentStatus === "partially_paid"
-                      ? "Envío Prepagado Confirmado · Saldo Contra Entrega"
+                      ? "Flete Prepagado Confirmado · Saldo Contra Entrega"
                       : "Pedido Contra Entrega Registrado · En Confirmación"}
                 </span>
               </div>
-              <span className="font-mono text-xs font-semibold text-mute">
-                {site.legalName}
+              <span className="font-mono text-xs font-semibold text-[#273447]">
+                {site.legalName} · NIT {site.nit}
               </span>
             </div>
 
-            <h1 className="display-m mt-5 text-ink">
-              ¡Gracias por tu compra en VIDECOL{firstName ? `, ${firstName}` : ""}!
+            <h1 className="display-m mt-5 text-[#192B46]">
+              ¡Gracias por tu compra en Samba Pet{firstName ? `, ${firstName}` : ""}!
             </h1>
-            <p className="mt-2 text-sm text-mute sm:text-base">
-              Tu pedido ha quedado registrado con el número{" "}
-              <strong className="font-mono text-ink">
+            <p className="mt-2 text-sm text-[#273447] sm:text-base">
+              Tu pedido para tu perro ha quedado registrado con el número{" "}
+              <strong className="font-mono text-[#192B46]">
                 {completedOrder.orderNumber}
               </strong>
               .
             </p>
 
-            {/* Desglose Financiero Transparente en Confirmación: Pagas hoy vs Pagas al recibir */}
-            <div className="mt-6 rounded-2xl border border-line bg-bone/60 p-5 text-xs sm:text-sm">
-              <div className="flex justify-between py-1 text-mute">
-                <span>Envío a {city}</span>
-                <span className="font-semibold text-ink">
+            <div className="mt-6 rounded-2xl border border-line bg-[#FFF8F0] p-5 text-xs sm:text-sm">
+              <div className="flex justify-between py-1 text-[#273447]">
+                <span>Flete / Envío a {city}</span>
+                <span className="font-semibold text-[#192B46]">
                   {completedOrder.shippingCostCop === 0
                     ? "Envío gratis ($0 COP)"
                     : `$${completedOrder.shippingCostCop.toLocaleString("es-CO")} COP`}
                 </span>
               </div>
-              <div className="flex justify-between py-1 text-mute">
+              <div className="flex justify-between py-1 text-[#273447]">
                 <span>Total del pedido</span>
-                <span className="font-bold text-ink">
+                <span className="font-bold text-[#192B46]">
                   ${completedOrder.totalCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
-              <div className="mt-2 flex justify-between border-t border-line pt-2.5 font-bold text-ink">
+              <div className="mt-2 flex justify-between border-t border-line pt-2.5 font-bold text-[#192B46]">
                 <span>Pagas hoy</span>
-                <span className="font-mono text-base text-[#047857]">
+                <span className="font-mono text-base text-[#B94417]">
                   ${completedOrder.amountDueNowCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
-              <div className="mt-1.5 flex justify-between font-semibold text-[#047857]">
+              <div className="mt-1.5 flex justify-between font-semibold text-[#192B46]">
                 <span>Pagas al recibir{addressLine1 ? ` en ${addressLine1}` : ""}</span>
                 <span className="font-mono text-base">
                   ${completedOrder.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
@@ -597,19 +544,16 @@ export default function CheckoutPage() {
               </div>
             </div>
 
-            <div className="mt-5 rounded-2xl border border-emerald-700/25 bg-emerald-50/70 p-5 text-xs leading-relaxed text-emerald-950 sm:text-sm">
-              <p className="font-bold text-[#047857]">
-                🛡️ Certificado de Doble Garantía Activo en tu Pedido {completedOrder.orderNumber}:
+            <div className="mt-5 rounded-2xl border border-[#192B46]/15 bg-[#FFF8F0] p-5 text-xs leading-relaxed text-[#192B46] sm:text-sm">
+              <p className="font-bold text-[#B94417]">
+                🐾 Garantía Oficial Activa en tu Pedido {completedOrder.orderNumber} ({site.legalName}):
               </p>
-              <ul className="mt-2 space-y-1.5">
+              <ul className="mt-2 space-y-1.5 text-[#273447]">
                 <li>
-                  • <strong>1 Mes (30 días) de Garantía de Devolución Sin Riesgo:</strong> Pruébalo en casa con total tranquilidad; si no le sirve a tu grifo o no estás satisfecho, puedes devolver el producto durante el primer mes.
+                  • <strong>Garantía de Frescura y Sellado Hermético:</strong> Tus productos salen de nuestra planta con doble riel hermético y lote trazable.
                 </li>
                 <li>
-                  • <strong>1 Año (12 meses) de Garantía Oficial de Fabricante:</strong> Cobertura directa sobre defectos de fabricación, carcasa cromada, válvula desviadora y sellos hidrostáticos.
-                </li>
-                <li>
-                  • <strong>Despacho y Rastreo en Tiempo Real:</strong> Tu pedido ya cuenta con stock reservado en nuestra bodega asignada y puedes consultar su guía a continuación.
+                  • <strong>Despacho y Rastreo en Tiempo Real:</strong> Tu pedido ya cuenta con stock reservado en la bodega asignada de Samba Pet y puedes consultar su guía a continuación.
                 </li>
               </ul>
             </div>
@@ -617,12 +561,12 @@ export default function CheckoutPage() {
             <div className="mt-7 flex flex-col gap-3 sm:flex-row">
               <Link
                 href={completedOrder.trackingPath}
-                className="btn bg-[#047857] text-white hover:bg-[#065f46]"
+                className="btn btn-primary"
               >
                 Rastrear mi Pedido ({completedOrder.orderNumber})
               </Link>
-              <Link href="/products" className="btn btn-ghost">
-                Volver al Catálogo VIDECOL
+              <Link href="/products" className="btn btn-secondary">
+                Ver productos para perros
               </Link>
             </div>
           </div>
@@ -633,21 +577,30 @@ export default function CheckoutPage() {
 
   if (cart.lines.length === 0) {
     return (
-      <div className="bg-bone pb-24 pt-[calc(var(--header-h)+3rem)] text-ink">
+      <div className="bg-[#FFF8F0] pb-24 pt-[calc(var(--header-h)+3rem)] text-[#192B46]">
         <div className="container-x max-w-xl text-center">
           <div className="rounded-3xl border border-line bg-white p-8 shadow-xs sm:p-10">
-            <h1 className="display-m text-ink">Tu carrito está vacío</h1>
-            <p className="mt-3 text-sm text-mute">
-              Explora nuestras líneas de Filtros de agua Geyser Aragon y Productos ecológicos 100% compostables VIDECOL.
+            <div className="mx-auto grid size-16 place-items-center overflow-hidden rounded-full border border-line bg-[#FFF8F0] p-1.5">
+              <Image
+                src={site.logo}
+                alt="Logo Samba Pet"
+                width={56}
+                height={56}
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <h1 className="display-m mt-4 text-[#192B46]">Tu carrito está vacío</h1>
+            <p className="mt-3 text-sm text-[#273447]">
+              Explora nuestras galletas de hígado horneadas, alimento seco balanceado y accesorios dispensadores para perros en Samba Pet.
             </p>
             <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
               <Link
                 href="/products"
-                className="btn bg-[#047857] text-white hover:bg-[#065f46]"
+                className="btn btn-primary"
               >
-                Ver Catálogo VIDECOL
+                Ver productos para perros
               </Link>
-              <Link href="/rastrear" className="btn btn-ghost">
+              <Link href="/rastrear" className="btn btn-secondary">
                 Rastrear un Pedido
               </Link>
             </div>
@@ -658,33 +611,33 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="bg-bone pb-32 pt-[calc(var(--header-h)+1.5rem)] text-ink sm:pb-28 sm:pt-[calc(var(--header-h)+2.25rem)]">
+    <div className="bg-[#FFF8F0] pb-32 pt-[calc(var(--header-h)+1.5rem)] text-[#192B46] sm:pb-28 sm:pt-[calc(var(--header-h)+2.25rem)]">
       <div className="container-x max-w-6xl">
-        {/* Cabecera Compacta VIDECOL */}
+        {/* Cabecera Compacta SAMBA PET */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4 sm:mb-7">
           <div className="flex items-center gap-3">
-            <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-0.5 shadow-2xs ring-1 ring-emerald-700/20">
+            <span className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1 shadow-2xs ring-1 ring-[#192B46]/15">
               <Image
                 src={site.logo}
-                alt={site.name}
-                width={38}
-                height={38}
+                alt="Logo oficial Samba Pet"
+                width={40}
+                height={40}
                 className="h-full w-full object-contain"
               />
             </span>
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                Checkout Rápido y Seguro · {site.name}
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#B94417]">
+                Checkout Rápido y Seguro · {site.legalName} (NIT {site.nit})
               </p>
-              <h1 className="text-xl font-bold text-ink sm:text-2xl">
-                Finalizar Compra en Colombia
+              <h1 className="text-xl font-bold text-[#192B46] sm:text-2xl">
+                Finalizar Compra en Samba Pet
               </h1>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/cart"
-              className="text-xs font-semibold text-[#047857] underline hover:text-ink"
+              className="text-xs font-semibold text-[#B94417] underline hover:text-[#192B46]"
             >
               Editar carrito ({cart.totalQuantity})
             </Link>
@@ -692,7 +645,7 @@ export default function CheckoutPage() {
         </div>
 
         {/* Resumen Desplegable Móvil (< 1024px) */}
-        <div className="mb-5 rounded-2xl border border-emerald-800/20 bg-white shadow-xs lg:hidden">
+        <div className="mb-5 rounded-2xl border border-[#192B46]/15 bg-white shadow-xs lg:hidden">
           <button
             type="button"
             onClick={() => setMobileSummaryOpen((v) => !v)}
@@ -700,21 +653,21 @@ export default function CheckoutPage() {
             className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
           >
             <div className="flex items-center gap-2">
-              <span className="inline-flex size-6 items-center justify-center rounded-full bg-emerald-50 text-xs font-bold text-[#047857]">
+              <span className="inline-flex size-6 items-center justify-center rounded-full bg-[#FFF8F0] text-xs font-bold text-[#B94417]">
                 {cart.totalQuantity}
               </span>
-              <span className="text-xs font-semibold text-ink">
+              <span className="text-xs font-bold text-[#192B46]">
                 {mobileSummaryOpen
-                  ? "Ocultar resumen del pedido"
-                  : "Ver resumen del pedido y código de descuento"}
+                  ? "Ocultar presentación, flete y total"
+                  : "Ver presentación elegida, flete y total"}
               </span>
             </div>
             <div className="text-right">
-              <span className="block font-mono text-sm font-bold text-ink">
+              <span className="block font-mono text-sm font-bold text-[#192B46]">
                 ${totalCop.toLocaleString("es-CO")} COP
               </span>
-              <span className="block text-[10px] font-semibold text-[#047857]">
-                {isFullPrepaidOnline ? "Envío gratis" : "Contra Entrega"}
+              <span className="block text-[10px] font-semibold text-[#B94417]">
+                {isFullPrepaidOnline ? "Flete: Envío gratis ($0)" : `Flete: $${customerShippingChargeCop.toLocaleString("es-CO")}`}
               </span>
             </div>
           </button>
@@ -724,39 +677,38 @@ export default function CheckoutPage() {
               <ul className="divide-y divide-line">
                 {cart.lines.map((line) => (
                   <li key={line.id} className="flex items-center gap-3 py-2.5">
-                    <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-line bg-bone/50">
+                    <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-line bg-[#FFF8F0]">
                       {line.merchandise.image && (
                         <Image
                           src={line.merchandise.image.url}
                           alt={line.merchandise.product.title}
                           fill
                           sizes="48px"
-                          className="object-contain p-1"
+                          className="object-cover"
                         />
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-1 text-xs font-semibold text-ink">
+                      <p className="line-clamp-1 text-xs font-bold text-[#192B46]">
                         {line.merchandise.product.title}
                       </p>
-                      <p className="text-[11px] text-mute">
-                        {line.merchandise.title} × {line.quantity}
+                      <p className="text-[11px] font-semibold text-[#B94417]">
+                        Presentación: {line.merchandise.title} × {line.quantity}
                       </p>
                     </div>
-                    <p className="shrink-0 font-mono text-xs font-semibold text-ink">
+                    <p className="shrink-0 font-mono text-xs font-bold text-[#192B46]">
                       {formatMoney(line.cost.totalAmount)}
                     </p>
                   </li>
                 ))}
               </ul>
 
-              {/* Código promocional en móvil */}
               <div className="mt-3 flex gap-2 border-t border-line pt-3">
                 <input
                   value={discountInput}
                   onChange={(e) => setDiscountInput(e.target.value.toUpperCase())}
-                  placeholder="Código de descuento"
-                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-bone/40 px-3 text-base uppercase text-ink focus:border-[#047857] focus:outline-none sm:text-xs"
+                  placeholder="Código promocional (ej. SAMBAPET10)"
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-[#FFF8F0] px-3 text-base uppercase text-[#192B46] focus:border-[#B94417] focus:outline-none sm:text-xs"
                 />
                 <button
                   type="button"
@@ -770,39 +722,39 @@ export default function CheckoutPage() {
                 <p className="mt-1 text-xs text-red-600">{discountError}</p>
               )}
               {discountTitle && !discountError && (
-                <p className="mt-1 text-xs font-semibold text-[#047857]">
+                <p className="mt-1 text-xs font-semibold text-emerald-800">
                   ✓ {discountTitle} (-${discountAmountCop.toLocaleString("es-CO")} COP)
                 </p>
               )}
 
               <div className="mt-3 space-y-1.5 border-t border-line pt-3 text-xs">
-                <div className="flex justify-between text-mute">
-                  <span>Productos ({cart.totalQuantity})</span>
+                <div className="flex justify-between text-[#273447]">
+                  <span>Subtotal productos ({cart.totalQuantity})</span>
                   <span>${subtotalCop.toLocaleString("es-CO")} COP</span>
                 </div>
                 {discountAmountCop > 0 && (
-                  <div className="flex justify-between text-[#047857]">
+                  <div className="flex justify-between text-emerald-800">
                     <span>Descuento</span>
                     <span>-${discountAmountCop.toLocaleString("es-CO")} COP</span>
                   </div>
                 )}
-                <div className="flex justify-between text-mute">
-                  <span>IVA incluido (19%)</span>
-                  <span>${includedIvaCop.toLocaleString("es-CO")} COP</span>
-                </div>
-                <div className="flex justify-between text-mute">
-                  <span>Envío a {city}</span>
-                  <span className="font-semibold text-[#047857]">
+                <div className="flex justify-between text-[#273447]">
+                  <span>Flete / Envío a {city}</span>
+                  <span className="font-semibold text-[#192B46]">
                     {customerShippingChargeCop === 0
                       ? "Envío gratis ($0 COP)"
                       : `$${customerShippingChargeCop.toLocaleString("es-CO")} COP`}
                   </span>
                 </div>
-                <div className="flex justify-between border-t border-line pt-2 font-bold text-ink">
+                <div className="flex justify-between border-t border-line pt-2 font-bold text-[#192B46]">
+                  <span>Total del pedido</span>
+                  <span>${totalCop.toLocaleString("es-CO")} COP</span>
+                </div>
+                <div className="flex justify-between font-bold text-[#B94417]">
                   <span>Pagas hoy</span>
                   <span>${amountDueNowCop.toLocaleString("es-CO")} COP</span>
                 </div>
-                <div className="flex justify-between font-semibold text-[#047857]">
+                <div className="flex justify-between font-semibold text-[#192B46]">
                   <span>Pagas al recibir</span>
                   <span>
                     ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
@@ -818,16 +770,16 @@ export default function CheckoutPage() {
           noValidate
           className="grid items-start gap-7 lg:grid-cols-12 lg:gap-10"
         >
-          {/* Columna Principal del Checkout (1 Columna en Móvil) */}
+          {/* Columna Principal del Checkout */}
           <div className="space-y-6 lg:col-span-7">
-            {/* Paso 1: Método de Pago (Con Envío Gratis destacado en Pagos Online y Control Contra Entrega) */}
+            {/* Paso 1: Método de Pago */}
             <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-ink sm:text-lg">
-                  1. Elige tu Método de Pago y Envío
+                <h2 className="text-base font-bold text-[#192B46] sm:text-lg">
+                  1. Elige tu Método de Pago y Flete
                 </h2>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
-                  🚚 Todo envío que no sea Contra Entrega es GRATIS ($0 COP)
+                <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 text-[11px] font-bold text-[#B94417]">
+                  Beneficiario Oficial: {site.legalName}
                 </span>
               </div>
 
@@ -836,7 +788,7 @@ export default function CheckoutPage() {
                   role="alert"
                   className="mt-3 rounded-xl border border-amber-400 bg-amber-50 p-3 text-xs font-semibold text-amber-950"
                 >
-                  Tu navegador tenía guardada una opción anterior de pago total contra entrega que ya no está habilitada. Por favor selecciona una de las 3 opciones activas de pago abajo antes de confirmar tu pedido.
+                  Por favor selecciona una de las opciones activas de pago abajo antes de confirmar tu pedido.
                 </div>
               )}
 
@@ -845,8 +797,8 @@ export default function CheckoutPage() {
                 <label
                   className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
                     paymentChoice === "ONLINE_WOMPI"
-                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
-                      : "border-line bg-white hover:border-emerald-700/40"
+                      ? "border-[#192B46] bg-[#FFF8F0] shadow-xs"
+                      : "border-line bg-white hover:border-[#B94417]/40"
                   }`}
                 >
                   <input
@@ -857,23 +809,23 @@ export default function CheckoutPage() {
                       setPaymentChoice("ONLINE_WOMPI");
                       setLegacyCodDraftDetected(false);
                     }}
-                    className="mt-1 size-4 accent-[#047857]"
+                    className="mt-1 size-4 accent-[#B94417]"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-ink">
+                      <span className="text-sm font-bold text-[#192B46]">
                         Pago en Línea con Wompi Bancolombia
                       </span>
-                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
-                        ENVÍO GRATIS ($0 COP)
+                      <span className="rounded-full bg-[#B94417] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        FLETE GRATIS ($0 COP)
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-mute">
-                      PSE, Nequi, Botón Bancolombia o Tarjetas Débito/Crédito. Ahorras{" "}
+                    <p className="mt-1 text-xs text-[#273447]">
+                      PSE, Nequi, Botón Bancolombia o Tarjetas Débito/Crédito a favor de <strong>{site.legalName}</strong>. Ahorras{" "}
                       <strong>
                         ${carrierQuotedShippingCop.toLocaleString("es-CO")} COP
                       </strong>{" "}
-                      de envío.
+                      de flete.
                     </p>
                   </div>
                 </label>
@@ -882,8 +834,8 @@ export default function CheckoutPage() {
                 <label
                   className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
                     paymentChoice === "ONLINE_MP"
-                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
-                      : "border-line bg-white hover:border-emerald-700/40"
+                      ? "border-[#192B46] bg-[#FFF8F0] shadow-xs"
+                      : "border-line bg-white hover:border-[#B94417]/40"
                   }`}
                 >
                   <input
@@ -894,29 +846,29 @@ export default function CheckoutPage() {
                       setPaymentChoice("ONLINE_MP");
                       setLegacyCodDraftDetected(false);
                     }}
-                    className="mt-1 size-4 accent-[#047857]"
+                    className="mt-1 size-4 accent-[#B94417]"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-ink">
+                      <span className="text-sm font-bold text-[#192B46]">
                         Pago en Línea con Mercado Pago
                       </span>
-                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-bold text-white">
-                        ENVÍO GRATIS ($0 COP)
+                      <span className="rounded-full bg-[#B94417] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        FLETE GRATIS ($0 COP)
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-mute">
-                      Cuenta Mercado Pago, Tarjetas hasta 12 cuotas, PSE o Efecty con envío 100% gratis.
+                    <p className="mt-1 text-xs text-[#273447]">
+                      Cuenta Mercado Pago, Tarjetas hasta 12 cuotas, PSE o Efecty con flete 100% gratis.
                     </p>
                   </div>
                 </label>
 
-                {/* Opción C: Contra Entrega con Anticipo de Envío ("Paga el envío ahora y los productos al recibir") */}
+                {/* Opción C: Contra Entrega con Anticipo de Flete */}
                 <label
                   className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 transition-all ${
                     paymentChoice === "COD_SHIPPING_PREPAID"
-                      ? "border-[#047857] bg-emerald-50/60 shadow-xs"
-                      : "border-line bg-white hover:border-emerald-700/40"
+                      ? "border-[#192B46] bg-[#FFF8F0] shadow-xs"
+                      : "border-line bg-white hover:border-[#B94417]/40"
                   }`}
                 >
                   <input
@@ -928,29 +880,29 @@ export default function CheckoutPage() {
                       setSelectedCarrier("COORDINADORA");
                       setLegacyCodDraftDetected(false);
                     }}
-                    className="mt-1 size-4 accent-[#047857]"
+                    className="mt-1 size-4 accent-[#B94417]"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-ink">
-                        📦 Paga el envío ahora y los productos al recibir
+                      <span className="text-sm font-bold text-[#192B46]">
+                        📦 Contra Entrega · Paga el flete hoy y los productos al recibir
                       </span>
-                      <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                        Despacho Prioritario · Coordinadora
+                      <span className="rounded-full bg-[#192B46] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        Coordinadora Mercantil
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-mute">
-                      Pagas ahora solo el envío (
+                    <p className="mt-1 text-xs text-[#273447]">
+                      Pagas hoy únicamente el flete (
                       <strong>
                         ${carrierQuotedShippingCop.toLocaleString("es-CO")} COP
                       </strong>
-                      ) para confirmar tu despacho inmediato y pagas los productos (
-                      <strong>${netMerchandise.toLocaleString("es-CO")} COP</strong>) en efectivo al recibir.
+                      ) para confirmar el despacho y pagas los productos (
+                      <strong>${netMerchandise.toLocaleString("es-CO")} COP</strong>) al recibir en casa.
                     </p>
                     {paymentChoice === "COD_SHIPPING_PREPAID" && (
-                      <div className="mt-3 rounded-xl border border-emerald-800/20 bg-white p-2.5">
-                        <p className="text-[11px] font-bold text-ink">
-                          ¿Con qué pasarela deseas pagar el anticipo del envío (${carrierQuotedShippingCop.toLocaleString("es-CO")} COP)?
+                      <div className="mt-3 rounded-xl border border-[#192B46]/15 bg-white p-2.5">
+                        <p className="text-[11px] font-bold text-[#192B46]">
+                          ¿Con qué pasarela deseas pagar el anticipo del flete (${carrierQuotedShippingCop.toLocaleString("es-CO")} COP)?
                         </p>
                         <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <button
@@ -961,8 +913,8 @@ export default function CheckoutPage() {
                             }}
                             className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-all ${
                               codAdvanceGateway === "MERCADO_PAGO"
-                                ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
-                                : "border-line bg-bone/50 text-ink hover:border-emerald-700/40"
+                                ? "border-[#192B46] bg-[#192B46] text-white shadow-2xs"
+                                : "border-line bg-[#FFF8F0] text-[#192B46]"
                             }`}
                           >
                             ✓ Mercado Pago (PSE, Tarjetas, Efecty)
@@ -975,8 +927,8 @@ export default function CheckoutPage() {
                             }}
                             className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-all ${
                               codAdvanceGateway === "WOMPI"
-                                ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
-                                : "border-line bg-bone/50 text-ink hover:border-emerald-700/40"
+                                ? "border-[#192B46] bg-[#192B46] text-white shadow-2xs"
+                                : "border-line bg-[#FFF8F0] text-[#192B46]"
                             }`}
                           >
                             ✓ Wompi Bancolombia (Nequi, PSE, Tarjetas)
@@ -989,20 +941,20 @@ export default function CheckoutPage() {
               </div>
             </section>
 
-            {/* Paso 2: Datos Esenciales de Contacto */}
+            {/* Paso 2: Datos de Contacto */}
             <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
-              <h2 className="text-base font-bold text-ink sm:text-lg">
+              <h2 className="text-base font-bold text-[#192B46] sm:text-lg">
                 2. Tus Datos de Contacto
               </h2>
-              <p className="mt-0.5 text-xs text-mute">
-                Compra rápida como invitado sin necesidad de crear contraseña.
+              <p className="mt-0.5 text-xs text-[#273447]">
+                Compra rápida sin necesidad de crear contraseña. Teclado optimizado para móvil.
               </p>
 
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="co-firstName"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Nombre *
                   </label>
@@ -1017,10 +969,10 @@ export default function CheckoutPage() {
                       clearFieldError("firstName");
                     }}
                     placeholder="Ej. Carolina"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.firstName
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.firstName && (
@@ -1033,7 +985,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-lastName"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Apellidos *
                   </label>
@@ -1048,10 +1000,10 @@ export default function CheckoutPage() {
                       clearFieldError("lastName");
                     }}
                     placeholder="Ej. Gómez Restrepo"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.lastName
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.lastName && (
@@ -1064,14 +1016,14 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-phone"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Celular / WhatsApp en Colombia *
                   </label>
                   <input
                     id="co-phone"
                     type="tel"
-                    inputMode="tel"
+                    inputMode="numeric"
                     autoComplete="tel"
                     required
                     value={phone}
@@ -1080,10 +1032,10 @@ export default function CheckoutPage() {
                       clearFieldError("phone");
                     }}
                     placeholder="310 123 4567"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.phone
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.phone && (
@@ -1096,7 +1048,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-email"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Correo electrónico *
                   </label>
@@ -1112,10 +1064,10 @@ export default function CheckoutPage() {
                       clearFieldError("email");
                     }}
                     placeholder="tucorreo@ejemplo.com"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.email
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.email && (
@@ -1128,7 +1080,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-docType"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Tipo de documento *
                   </label>
@@ -1140,10 +1092,10 @@ export default function CheckoutPage() {
                         e.target.value as "CC" | "NIT" | "CE" | "Pasaporte",
                       )
                     }
-                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   >
                     <option value="CC">Cédula de Ciudadanía (CC)</option>
-                    <option value="NIT">NIT Empresarial</option>
+                    <option value="NIT">NIT Empresarial / Veterinaria</option>
                     <option value="CE">Cédula de Extranjería (CE)</option>
                     <option value="Pasaporte">Pasaporte</option>
                   </select>
@@ -1152,7 +1104,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-docNumber"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Número de documento / NIT *
                   </label>
@@ -1167,10 +1119,10 @@ export default function CheckoutPage() {
                       clearFieldError("documentNumber");
                     }}
                     placeholder="Ej. 1020765432"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.documentNumber
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.documentNumber && (
@@ -1184,9 +1136,9 @@ export default function CheckoutPage() {
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="co-company"
-                      className="block text-xs font-semibold text-ink"
+                      className="block text-xs font-semibold text-[#192B46]"
                     >
-                      Razón social de la empresa
+                      Razón social del comercio o veterinaria
                     </label>
                     <input
                       id="co-company"
@@ -1194,28 +1146,28 @@ export default function CheckoutPage() {
                       autoComplete="organization"
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="Ej. Inversiones Gastronómicas S.A.S."
-                      className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                      placeholder="Ej. Clínica Veterinaria & Pet Shop S.A.S."
+                      className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                     />
                   </div>
                 )}
               </div>
             </section>
 
-            {/* Paso 3: Dirección de Entrega en Colombia */}
+            {/* Paso 3: Dirección de Entrega */}
             <section className="rounded-2xl border border-line bg-white p-5 shadow-2xs sm:p-7">
-              <h2 className="text-base font-bold text-ink sm:text-lg">
+              <h2 className="text-base font-bold text-[#192B46] sm:text-lg">
                 3. Dirección de Entrega en Colombia
               </h2>
-              <p className="mt-0.5 text-xs text-mute">
-                Selecciona tu departamento y municipio para calcular el tiempo de entrega desde nuestra bodega más cercana.
+              <p className="mt-0.5 text-xs text-[#273447]">
+                Selecciona tu departamento y municipio para calcular el flete y tiempo de entrega desde nuestra planta y CEDI.
               </p>
 
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
                   <label
                     htmlFor="co-department"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Departamento *
                   </label>
@@ -1229,7 +1181,7 @@ export default function CheckoutPage() {
                         COLOMBIAN_DEPARTMENTS[dep]?.[0] ?? "Bogotá D.C.";
                       setCity(firstCity);
                     }}
-                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   >
                     {Object.keys(COLOMBIAN_DEPARTMENTS).map((dep) => (
                       <option key={dep} value={dep}>
@@ -1242,7 +1194,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-city"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Municipio / Ciudad *
                   </label>
@@ -1250,7 +1202,7 @@ export default function CheckoutPage() {
                     id="co-city"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   >
                     {(COLOMBIAN_DEPARTMENTS[department] ?? ["Bogotá D.C."]).map(
                       (c) => (
@@ -1265,7 +1217,7 @@ export default function CheckoutPage() {
                 <div className="sm:col-span-2">
                   <label
                     htmlFor="co-address"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Dirección exacta (Calle/Carrera, Número, Apto/Casa/Conjunto) *
                   </label>
@@ -1280,10 +1232,10 @@ export default function CheckoutPage() {
                       clearFieldError("addressLine1");
                     }}
                     placeholder="Ej. Carrera 15 # 93-40 Apto 502"
-                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-ink focus:outline-none ${
+                    className={`mt-1.5 h-12 w-full rounded-xl border px-3.5 text-base text-[#192B46] focus:outline-none ${
                       fieldErrors.addressLine1
                         ? "border-red-500 bg-red-50/40"
-                        : "border-line bg-bone/30 focus:border-[#047857] focus:bg-white"
+                        : "border-line bg-[#FFF8F0] focus:border-[#B94417] focus:bg-white"
                     }`}
                   />
                   {fieldErrors.addressLine1 && (
@@ -1296,7 +1248,7 @@ export default function CheckoutPage() {
                 <div>
                   <label
                     htmlFor="co-neighborhood"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Barrio / Sector
                   </label>
@@ -1306,14 +1258,14 @@ export default function CheckoutPage() {
                     value={neighborhood}
                     onChange={(e) => setNeighborhood(e.target.value)}
                     placeholder="Ej. Chicó / El Poblado"
-                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="co-notes"
-                    className="block text-xs font-semibold text-ink"
+                    className="block text-xs font-semibold text-[#192B46]"
                   >
                     Referencia o indicación de entrega
                   </label>
@@ -1323,37 +1275,36 @@ export default function CheckoutPage() {
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Ej. Dejar en portería / Casa portón blanco"
-                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/30 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 text-base text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Resumen del Método de Envío Aplicado (Sin opciones de envío cobradas en Pago Online) */}
-              <div className="mt-5 rounded-2xl border border-emerald-700/20 bg-emerald-50/60 p-4 text-xs">
+              <div className="mt-5 rounded-2xl border border-[#192B46]/15 bg-[#FFF8F0] p-4 text-xs">
                 {isFullPrepaidOnline ? (
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="font-bold text-[#047857]">
-                        ✓ Envío Gratis Aplicado Automáticamente ($0 COP)
+                      <p className="font-bold text-[#192B46]">
+                        ✓ Flete Gratis Aplicado Automáticamente ($0 COP)
                       </p>
-                      <p className="mt-0.5 text-mute">
-                        Por elegir pago 100% en línea, tu envío asegurado a {city} (
+                      <p className="mt-0.5 text-[#273447]">
+                        Por elegir pago 100% en línea, tu flete asegurado a {city} (
                         {selectedQuote?.estimatedDaysMin ?? 1}–
                         {selectedQuote?.estimatedDaysMax ?? 3} días hábiles) es totalmente gratis.
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-[#047857] px-3 py-1 font-mono text-xs font-bold text-white">
-                      Envío gratis
+                    <span className="shrink-0 rounded-full bg-[#B94417] px-3 py-1 font-mono text-xs font-bold text-white">
+                      Flete: $0 COP
                     </span>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="font-bold text-ink">
+                      <p className="font-bold text-[#192B46]">
                         🚚 Transportadora Contra Entrega: Coordinadora Mercantil
                       </p>
-                      <p className="mt-0.5 text-mute">
-                        Tarifa oficial de envío y recaudo a {city}:{" "}
+                      <p className="mt-0.5 text-[#273447]">
+                        Tarifa oficial de flete y recaudo a {city}:{" "}
                         <strong>
                           ${customerShippingChargeCop.toLocaleString("es-CO")} COP
                         </strong>{" "}
@@ -1361,25 +1312,24 @@ export default function CheckoutPage() {
                         {selectedQuote?.estimatedDaysMax ?? 3} días hábiles).
                       </p>
                     </div>
-                    <span className="shrink-0 font-mono text-sm font-bold text-ink">
+                    <span className="shrink-0 font-mono text-sm font-bold text-[#192B46]">
                       ${customerShippingChargeCop.toLocaleString("es-CO")} COP
                     </span>
                   </div>
                 )}
               </div>
 
-              <div className="mt-4 space-y-2.5 rounded-xl border border-line bg-bone/40 p-3.5 text-xs text-mute">
-                <p className="text-[11px] font-medium text-ink">
-                  ✓ Recibirás en tu correo los avisos operativos del estado de tu pedido y guía de transporte.
+              <div className="mt-4 space-y-2.5 rounded-xl border border-line bg-[#FFF8F0]/60 p-3.5 text-xs text-[#273447]">
+                <p className="text-[11px] font-medium text-[#192B46]">
+                  ✓ Recibirás en tu correo la confirmación de {site.legalName} y el enlace de rastreo de tu guía.
                 </p>
 
-                {/* Selector de Recordatorio de Reposición de Cartucho Aragon (90 / 180 / 365 días) */}
-                <div className="rounded-xl border border-emerald-800/15 bg-white p-3">
+                <div className="rounded-xl border border-[#192B46]/15 bg-white p-3">
                   <label
                     htmlFor="co-replenishment"
-                    className="block text-xs font-bold text-ink"
+                    className="block text-xs font-bold text-[#192B46]"
                   >
-                    🔄 ¿Cuándo quieres que te recordemos cambiar tu cartucho Aragon (Ref. 30050)?
+                    🐾 ¿Cuándo quieres que te recordemos reabastecer los snacks y alimento de tu perro?
                   </label>
                   <select
                     id="co-replenishment"
@@ -1396,12 +1346,12 @@ export default function CheckoutPage() {
                               : null,
                       );
                     }}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-line bg-bone/30 px-3 text-xs font-semibold text-ink focus:border-[#047857] focus:bg-white focus:outline-none"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-line bg-[#FFF8F0] px-3 text-xs font-semibold text-[#192B46] focus:border-[#B94417] focus:bg-white focus:outline-none"
                   >
-                    <option value="180">En 6 meses (180 días · recomendado para hogar promedio)</option>
-                    <option value="90">En 3 meses (90 días · uso familiar intensivo)</option>
-                    <option value="365">En 12 meses (365 días · si compraste Pack x3 o Familiar)</option>
-                    <option value="NONE">No deseo recordatorio de reposición</option>
+                    <option value="90">En 3 meses (90 días · reabastecimiento trimestral)</option>
+                    <option value="180">En 6 meses (180 días · si compraste Pack o Caja)</option>
+                    <option value="365">En 12 meses (365 días · plan anual)</option>
+                    <option value="NONE">No deseo recordatorio de reabastecimiento</option>
                   </select>
                 </div>
 
@@ -1411,45 +1361,48 @@ export default function CheckoutPage() {
                     type="checkbox"
                     checked={marketingConsent}
                     onChange={(e) => setMarketingConsent(e.target.checked)}
-                    className="mt-0.5 size-4 shrink-0 accent-[#047857]"
+                    className="mt-0.5 size-4 shrink-0 accent-[#B94417]"
                   />
-                  <label htmlFor="marketing-consent" className="leading-snug text-ink">
-                    Quiero que VIDECOL me recuerde por correo los productos que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.
+                  <label htmlFor="marketing-consent" className="leading-snug text-[#192B46]">
+                    Quiero que Samba Pet me recuerde por correo los productos para mi perro que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.
                   </label>
                 </div>
               </div>
             </section>
           </div>
 
-          {/* Columna Lateral de Resumen del Pedido y Desglose Financiero */}
+          {/* Columna Lateral de Resumen del Pedido: Muestra Presentación, Flete y Total */}
           <aside className="rounded-2xl border border-line bg-white p-5 shadow-xs sm:p-7 lg:sticky lg:top-24 lg:col-span-5">
-            <h2 className="text-base font-bold text-ink sm:text-lg">
-              Resumen de tu Pedido
+            <h2 className="text-base font-bold text-[#192B46] sm:text-lg">
+              Resumen de tu Pedido · Samba Pet
             </h2>
+            <p className="mt-0.5 text-xs text-[#273447]">
+              Verifica la presentación elegida, el flete y el total antes de pagar:
+            </p>
 
             <ul className="mt-4 divide-y divide-line border-y border-line">
               {cart.lines.map((line) => (
                 <li key={line.id} className="flex items-center gap-3 py-3">
-                  <div className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-bone/50">
+                  <div className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-[#FFF8F0]">
                     {line.merchandise.image && (
                       <Image
                         src={line.merchandise.image.url}
                         alt={line.merchandise.product.title}
                         fill
                         sizes="56px"
-                        className="object-contain p-1.5"
+                        className="object-cover"
                       />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-xs font-semibold text-ink">
+                    <p className="line-clamp-2 text-xs font-bold text-[#192B46]">
                       {line.merchandise.product.title}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-mute">
-                      {line.merchandise.title} · Cant: {line.quantity}
+                    <p className="mt-0.5 text-[11px] font-semibold text-[#B94417]">
+                      Presentación: {line.merchandise.title} · Cant: {line.quantity}
                     </p>
                   </div>
-                  <p className="shrink-0 font-mono text-xs font-semibold tabular-nums text-ink">
+                  <p className="shrink-0 font-mono text-xs font-bold tabular-nums text-[#192B46]">
                     {formatMoney(line.cost.totalAmount)}
                   </p>
                 </li>
@@ -1458,30 +1411,21 @@ export default function CheckoutPage() {
 
             {/* Código de Descuento */}
             <div className="mt-4">
-              <label className="block text-xs font-semibold text-ink">
+              <label className="block text-xs font-semibold text-[#192B46]">
                 Código promocional
               </label>
               <div className="mt-1.5 flex gap-2">
                 <input
                   value={discountInput}
                   onChange={(e) => setDiscountInput(e.target.value.toUpperCase())}
-                  placeholder="Ej. VIDECOL5"
-                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-bone/40 px-3 text-base uppercase text-ink focus:border-[#047857] focus:outline-none sm:text-xs"
+                  placeholder="Ej. SAMBAPET10"
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-[#FFF8F0] px-3 text-base uppercase text-[#192B46] focus:border-[#B94417] focus:outline-none sm:text-xs"
                 />
                 <button
                   type="button"
                   onClick={() => {
                     const code = discountInput.trim().toUpperCase();
                     setAppliedDiscountCode(code);
-                    try {
-                      if (code) {
-                        window.sessionStorage.setItem("videcol_active_coupon_v1", code);
-                      } else {
-                        window.sessionStorage.removeItem("videcol_active_coupon_v1");
-                      }
-                    } catch {
-                      // Ignore storage error
-                    }
                   }}
                   className="btn btn-ghost min-h-10 shrink-0 px-4 text-xs"
                 >
@@ -1492,23 +1436,23 @@ export default function CheckoutPage() {
                 <p className="mt-1 text-xs text-red-600">{discountError}</p>
               )}
               {discountTitle && !discountError && (
-                <p className="mt-1 text-xs font-semibold text-[#047857]">
+                <p className="mt-1 text-xs font-semibold text-emerald-800">
                   ✓ {discountTitle} (-${discountAmountCop.toLocaleString("es-CO")} COP)
                 </p>
               )}
             </div>
 
-            {/* Desglose Claro: Productos, Descuento, IVA, Envío, Valor a pagar ahora y Saldo al recibir */}
+            {/* Desglose Claro: Subtotal, Flete y Total */}
             <div className="mt-5 space-y-2.5 border-t border-line pt-4 text-xs sm:text-sm">
-              <div className="flex justify-between text-mute">
+              <div className="flex justify-between text-[#273447]">
                 <span>Subtotal productos ({cart.totalQuantity})</span>
-                <span className="font-mono tabular-nums text-ink">
+                <span className="font-mono tabular-nums text-[#192B46]">
                   ${subtotalCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
 
               {discountAmountCop > 0 && (
-                <div className="flex justify-between font-medium text-[#047857]">
+                <div className="flex justify-between font-medium text-emerald-800">
                   <span>Descuento ({appliedDiscountCode})</span>
                   <span className="font-mono tabular-nums">
                     -${discountAmountCop.toLocaleString("es-CO")} COP
@@ -1516,42 +1460,41 @@ export default function CheckoutPage() {
                 </div>
               )}
 
-              <div className="flex justify-between text-[11px] text-mute">
-                <span>Impuestos aplicables (IVA 19% incluido)</span>
+              <div className="flex justify-between text-[11px] text-[#273447]">
+                <span>Impuestos incluidos</span>
                 <span className="font-mono tabular-nums">
                   ${includedIvaCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
 
-              <div className="flex justify-between text-mute">
+              <div className="flex justify-between text-[#273447]">
                 <span>
-                  Envío ({isFullPrepaidOnline ? "Pago en línea" : "Coordinadora COD"})
+                  Flete / Envío a {city} ({isFullPrepaidOnline ? "Pago en línea" : "Coordinadora COD"})
                 </span>
-                <span className="font-mono font-semibold tabular-nums text-[#047857]">
+                <span className="font-mono font-bold tabular-nums text-[#192B46]">
                   {customerShippingChargeCop === 0
-                    ? "Envío gratis"
+                    ? "Envío gratis ($0 COP)"
                     : `$${customerShippingChargeCop.toLocaleString("es-CO")} COP`}
                 </span>
               </div>
 
-              <div className="flex items-baseline justify-between border-t border-line pt-3 text-base font-bold text-ink">
+              <div className="flex items-baseline justify-between border-t border-line pt-3 text-base font-bold text-[#192B46]">
                 <span>Total del pedido</span>
-                <span className="font-mono tabular-nums">
+                <span className="font-mono tabular-nums text-[#B94417]">
                   ${totalCop.toLocaleString("es-CO")} COP
                 </span>
               </div>
 
-              {/* Caja destacada de Pagas hoy vs Pagas al recibir */}
-              <div className="mt-3 space-y-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/70 p-3.5 text-xs">
-                <div className="flex items-center justify-between font-bold text-ink">
+              <div className="mt-3 space-y-1.5 rounded-xl border border-[#192B46]/15 bg-[#FFF8F0] p-3.5 text-xs">
+                <div className="flex items-center justify-between font-bold text-[#192B46]">
                   <span>Pagas hoy</span>
-                  <span className="font-mono text-sm text-[#047857]">
+                  <span className="font-mono text-sm text-[#B94417]">
                     ${amountDueNowCop.toLocaleString("es-CO")} COP
                   </span>
                 </div>
-                <div className="flex items-center justify-between font-semibold text-mute">
+                <div className="flex items-center justify-between font-semibold text-[#273447]">
                   <span>Pagas al recibir</span>
-                  <span className="font-mono text-sm text-ink">
+                  <span className="font-mono text-sm text-[#192B46]">
                     ${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
                   </span>
                 </div>
@@ -1567,55 +1510,54 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Recordatorio Estratégico de Garantía antes de Pagar */}
-            <div className="mt-4 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] p-3 text-xs leading-snug text-emerald-950">
+            <div className="mt-4 rounded-xl border border-[#192B46]/15 bg-[#FFF8F0] p-3 text-xs leading-snug text-[#192B46]">
               <div className="flex flex-wrap items-center justify-between gap-1">
-                <p className="font-bold text-[#047857]">
-                  🛡️ Compra 100 % Sin Riesgo en VIDECOL:
+                <p className="font-bold text-[#B94417]">
+                  🐾 Compra Protegida en Samba Pet:
                 </p>
-                <span className="rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                  ★ +5 Años de Trayectoria
+                <span className="rounded-full bg-[#192B46] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                  Planta Propia
                 </span>
               </div>
-              <p className="mt-1 text-[11px]">
-                Respaldo de <strong>+5 años de trayectoria en Colombia</strong>: tienes <strong>1 Mes (30 días) para devolver el producto</strong> si no le sirve a tu grifo o no estás satisfecho, más <strong>1 Año de Garantía Oficial de Fabricante</strong>.
+              <p className="mt-1 text-[11px] text-[#273447]">
+                Cobro procesado a favor de <strong>{site.legalName} (NIT {site.nit})</strong> con garantía de sellado hermético, inocuidad de lote y rastreo en tiempo real.
               </p>
             </div>
 
             <button
               type="submit"
               disabled={isPending}
-              className="btn mt-5 h-auto min-h-12 w-full whitespace-normal bg-[#047857] px-4 py-3 text-center text-xs font-bold leading-snug text-white shadow-md hover:bg-[#065f46] disabled:opacity-50 sm:text-sm"
+              className="btn btn-primary mt-5 h-auto min-h-12 w-full whitespace-normal px-4 py-3 text-center text-xs font-bold leading-snug shadow-md disabled:opacity-50 sm:text-sm"
             >
               {isPending
                 ? "Procesando tu pedido de forma segura…"
                 : isFullPrepaidOnline
-                  ? `Pagar Ahora con Envío Gratis · $${amountDueNowCop.toLocaleString("es-CO")} COP`
+                  ? `Pagar Ahora con Flete Gratis · $${amountDueNowCop.toLocaleString("es-CO")} COP`
                   : isCodShippingPrepaid
-                    ? `Pagar Envío Ahora · $${amountDueNowCop.toLocaleString("es-CO")} COP`
+                    ? `Pagar Flete Ahora · $${amountDueNowCop.toLocaleString("es-CO")} COP`
                     : `Confirmar Pedido Contra Entrega · $${totalCop.toLocaleString("es-CO")} COP`}
             </button>
 
-            <div className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-mute">
-              <VerifiedBadgeIcon size={13} className="text-[#047857]" />
+            <div className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-[#273447]">
+              <VerifiedBadgeIcon size={13} className="text-[#B94417]" />
               <span>
-                Transacción protegida · {site.legalName} (NIT {site.nit})
+                Beneficiario verificado · {site.legalName} (NIT {site.nit})
               </span>
             </div>
           </aside>
 
-          {/* Barra Inferior Fija para Móvil con Safe-Area y Sin Superposición de WhatsApp */}
+          {/* Barra Inferior Fija para Móvil */}
           <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2.5 shadow-2xl backdrop-blur-md lg:hidden">
             <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="block truncate text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                <span className="block truncate text-[10px] font-bold uppercase tracking-wider text-[#B94417]">
                   {isFullPrepaidOnline
-                    ? "Pagar ahora · Envío gratis"
+                    ? "Pagar ahora · Flete gratis ($0)"
                     : isCodShippingPrepaid
-                      ? `Pagar envío ahora · Saldo $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")}`
+                      ? `Pagar flete hoy · Saldo $${remainingBalanceOnDeliveryCop.toLocaleString("es-CO")}`
                       : "Pagar al recibir en casa"}
                 </span>
-                <span className="font-mono text-base font-bold text-ink">
+                <span className="font-mono text-base font-bold text-[#192B46]">
                   $
                   {(isCodFullOnDelivery
                     ? remainingBalanceOnDeliveryCop
@@ -1627,14 +1569,14 @@ export default function CheckoutPage() {
               <button
                 type="submit"
                 disabled={isPending}
-                className="btn min-h-11 shrink-0 bg-[#047857] px-5 text-xs font-bold text-white hover:bg-[#065f46] disabled:opacity-50"
+                className="btn btn-primary min-h-11 shrink-0 px-5 text-xs font-bold disabled:opacity-50"
               >
                 {isPending
                   ? "Procesando…"
                   : isFullPrepaidOnline
-                    ? "Pagar con Envío Gratis"
+                    ? "Pagar Ahora"
                     : isCodShippingPrepaid
-                      ? "Pagar Envío Ahora"
+                      ? "Pagar Flete Ahora"
                       : "Confirmar Pedido"}
               </button>
             </div>

@@ -6,9 +6,9 @@ import { AdminLoginGate } from "@/components/admin/AdminLoginGate";
 import { EnterpriseAdminClient } from "@/components/admin/EnterpriseAdminClient";
 
 export const metadata: Metadata = {
-  title: "Envíos y Logística · Panel Admin Quavite",
+  title: "Envíos y Logística · Panel Admin Samba Pet",
   description:
-    "Gestión de despachos, generación de rótulos 10x15cm y seguimiento de transportadoras en Colombia.",
+    "Gestión de despachos, generación de rótulos 10x15cm en blanco y negro y seguimiento de transportadoras de Samba Pet en Colombia.",
   robots: { index: false, follow: false },
 };
 
@@ -35,8 +35,8 @@ export default function AdminShippingPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh bg-[#0F172A] pt-28 text-center text-sm text-slate-300">
-          Verificando seguridad Zero-Trust del Módulo Logístico...
+        <div className="min-h-dvh bg-[#192B46] pt-28 text-center text-sm text-[#FFF8F0]">
+          Verificando seguridad Zero-Trust del Módulo Logístico Samba Pet...
         </div>
       }
     >

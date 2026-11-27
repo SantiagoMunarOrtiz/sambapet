@@ -33,10 +33,11 @@ export function truncate(text: string, max = 160): string {
 }
 
 /**
- * Canonical VIDECOL display priority so that even when new products are added,
- * the flagship Faucet Water Filter (Purificador de Grifo VIDECOL) is ALWAYS #1 first,
- * followed by Replacement Cartridges (#2) and any other Water Filters (#3), before
- * Ecological disposable products (#4).
+ * Canonical SAMBA PET display priority:
+ * 1. Galletas de Hígado Horneadas (SNK-001 / prod-fil-001) -> #1
+ * 2. Alimento Seco Balanceado Horneado (ALI-001 / prod-car-001) -> #2
+ * 3. Pouch Dispensador Hermético de Paseo (ACC-001 / prod-eco-001) -> #3
+ * 4. Kit Completo Paseo y Nutrición Canina (KIT-001 / prod-kit-001) -> #4
  */
 export function getWaterFilterFirstPriorityScore(p: {
   id?: string;
@@ -51,46 +52,43 @@ export function getWaterFilterFirstPriorityScore(p: {
   const ref = (p.reference ?? "").toUpperCase();
   const handle = (p.handle ?? "").toLowerCase();
   const title = (p.title ?? "").toLowerCase();
-  const category = `${p.category ?? ""} ${p.productType ?? ""}`.toLowerCase();
 
-  // 1. Flagship Purificador de Grifo VIDECOL (Tecnología Geyser Euro) -> ALWAYS #1 (Score 0)
   if (
     id === "prod-fil-001" ||
-    ref === "FIL-001" ||
-    handle === "quavite-chrome-pro" ||
-    handle === "purificador-grifo-videcol" ||
-    (title.includes("purificador") && title.includes("grifo"))
+    ref === "SNK-001" ||
+    handle === "galletas-de-higado-samba-pet" ||
+    title.includes("galletas de hígado")
   ) {
     return 0;
   }
 
-  // 2. Cartucho Purificador Aragon 5 Etapas -> ALWAYS #2 (Score 1)
   if (
     id === "prod-car-001" ||
-    ref === "CAR-001" ||
-    handle === "cartucho-aragon-multietapa" ||
-    (title.includes("cartucho") && title.includes("aragon"))
+    ref === "ALI-001" ||
+    handle === "alimento-seco-horneado-perros-samba-pet" ||
+    title.includes("alimento seco")
   ) {
     return 1;
   }
 
-  // 3. Any other Water Filter / Cartridge product added in the future -> Score 2 (before Ecological products)
   if (
-    p.businessLine === "WATER_FILTERS" ||
-    ref.startsWith("FIL-") ||
-    ref.startsWith("CAR-") ||
-    title.includes("filtro") ||
-    title.includes("purificador") ||
-    title.includes("cartucho") ||
-    category.includes("filtro") ||
-    category.includes("purificador") ||
-    category.includes("cartucho")
+    id === "prod-eco-001" ||
+    ref === "ACC-001" ||
+    handle === "pouch-dispensador-hermetico-paseo-samba-pet" ||
+    title.includes("pouch dispensador")
   ) {
     return 2;
   }
 
-  // 4. All other products (Ecological disposables, etc.) -> Score 3
-  return 3;
+  if (
+    id === "prod-kit-001" ||
+    ref === "KIT-001" ||
+    handle === "kit-entrenamiento-y-nutricion-perros-samba-pet"
+  ) {
+    return 3;
+  }
+
+  return 4;
 }
 
 export function sortProductsWaterFilterFirst<
@@ -110,4 +108,3 @@ export function sortProductsWaterFilterFirst<
     return scoreA - scoreB;
   });
 }
-

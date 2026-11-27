@@ -5,11 +5,11 @@ export type FrameSource = {
   url: (index: number) => string;
 };
 
-/** Builds a FrameSource for zero-padded files like `/sequence/desktop/frame_001.webp?v=quavite-geyser`. */
+/** Builds a FrameSource for zero-padded files like `/sequence/desktop/frame_001.webp?v=samba-pet`. */
 export function paddedFrames(base: string, count: number, pad = 3, ext = "webp"): FrameSource {
   return {
     count,
-    url: (i) => `${base}/frame_${String(i + 1).padStart(pad, "0")}.${ext}?v=quavite-geyser`,
+    url: (i) => `${base}/frame_${String(i + 1).padStart(pad, "0")}.${ext}?v=samba-pet`,
   };
 }
 
@@ -17,7 +17,6 @@ export function paddedFrames(base: string, count: number, pad = 3, ext = "webp")
  * Progressive-refinement load order: coarse keyframes first (every 16th),
  * then every 8th, 4th, 2nd and finally all — so any scroll position quickly has
  * a nearby frame to show, without downloading everything up-front in order.
- * The `focus` index (current scroll position) is prioritised within each pass.
  */
 export function refinementOrder(count: number, focus = 0): number[] {
   const seen = new Uint8Array(count);
@@ -38,10 +37,7 @@ export function refinementOrder(count: number, focus = 0): number[] {
 
 /**
  * Responsive cover-fit draw for Mobile, Tablet, and Desktop:
- * - On landscape Desktop viewports (`cr >= 1.15`), performs full-bleed cover.
- * - On portrait Mobile (`cr < 0.68`) and portrait Tablet (`0.68 <= cr < 1.15`),
- *   prevents 3.5x horizontal over-cropping of the 16:9 3D product frames by fitting
- *   the product stage proportionally in the viewport and blending seamlessly into `#071913`.
+ * Blends seamlessly into Samba Pet's Azul Tinta (`#192B46`).
  */
 export function drawCover(
   ctx: CanvasRenderingContext2D,
@@ -53,7 +49,7 @@ export function drawCover(
   const ir = img.naturalWidth / img.naturalHeight;
   const cr = cw / ch;
 
-  ctx.fillStyle = "#071913";
+  ctx.fillStyle = "#192B46";
   ctx.fillRect(0, 0, cw, ch);
 
   let dw: number;
@@ -61,11 +57,10 @@ export function drawCover(
   let dy: number;
 
   if (cr < 1.1) {
-    // Mobile (<0.68) and Tablet Portrait (0.68..1.1): keep the 3D purifier & cartridge visible without extreme side cropping
-    const heightRatio = cr < 0.68 ? 0.64 : 0.78;
+    const heightRatio = cr < 0.68 ? 0.68 : 0.8;
     dh = ch * heightRatio;
     dw = Math.max(cw, dh * ir);
-    dy = (ch - dh) * (cr < 0.68 ? 0.58 : 0.52);
+    dy = (ch - dh) * (cr < 0.68 ? 0.54 : 0.5);
   } else if (ir > cr) {
     dh = ch;
     dw = ch * ir;

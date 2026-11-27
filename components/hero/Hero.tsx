@@ -3,11 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRef } from "react";
+import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 
 export function Hero() {
   const root = useRef<HTMLElement>(null);
+  const { openFoodFinder } = useSambaPetExperience();
 
   useGSAP(
     () => {
@@ -84,13 +86,13 @@ export function Hero() {
     <section
       ref={root}
       aria-labelledby="hero-title"
-      className="relative isolate h-[100svh] min-h-[600px] overflow-hidden bg-char text-bone"
+      className="relative isolate h-[100svh] min-h-[600px] overflow-hidden bg-[#192B46] text-[#FFF8F0]"
     >
       <div data-hero-parallax className="absolute inset-0 -z-10 origin-bottom will-change-transform">
         <div data-hero-media className="absolute inset-0">
           <Image
             src="/images/hero.webp"
-            alt="Purificador de grifo VIDECOL en acabado cromo quirúrgico de alta precisión"
+            alt="Bolsa Doypack de Galletas de Hígado Samba Pet junto a perro Golden Retriever en jardín"
             fill
             priority
             fetchPriority="high"
@@ -103,46 +105,53 @@ export function Hero() {
 
       <div
         aria-hidden
-        className="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgb(8_13_19/0.92)_0%,rgb(8_13_19/0.55)_65%,transparent_100%)]"
+        className="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgb(25_43_70/0.88)_0%,rgb(25_43_70/0.52)_65%,transparent_100%)]"
       />
       <div
         aria-hidden
-        className="absolute inset-x-0 bottom-0 -z-10 h-44 bg-gradient-to-t from-char/90 via-char/35 to-transparent"
+        className="absolute inset-x-0 bottom-0 -z-10 h-44 bg-gradient-to-t from-[#192B46]/90 via-[#192B46]/35 to-transparent"
       />
 
       <div
         data-hero-content
         className="container-x flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(1.25rem,5vh,4rem))] text-center will-change-transform"
       >
-        <p data-hero-line className="eyebrow text-sand">
-          Purificación Europea · Pago Contra Entrega
+        <p data-hero-line className="eyebrow text-[#E2A856]">
+          Samba Pet · Industria Colombiana de Productos para Perros
         </p>
-        <h1 id="hero-title" className="display-xl mt-3 max-w-[14ch] text-bone">
+        <h1 id="hero-title" className="display-xl mt-3 max-w-[15ch] text-white">
           <span className="block overflow-hidden pb-1">
             <span data-hero-mask-line className="block will-change-transform">
-              Agua Pura al Instante
+              Nutrición y Premios
             </span>
           </span>
           <span className="block overflow-hidden pb-1.5">
             <span data-hero-mask-line className="block will-change-transform">
-              Directo de tu Grifo.
+              Reales Para Tu Perro.
             </span>
           </span>
         </h1>
-        <p data-hero-line className="lede mt-4 max-w-[32rem] text-bone/85">
-          Elimina el 99.9% de cloro, metales pesados y microplásticos. Instala en 3 minutos y olvídate de los botellones.
+        <p data-hero-line className="lede mt-4 max-w-[34rem] text-[#FFF8F0]/90">
+          Alimento seco horneado y galletas de hígado con proteína bovina real, peso exacto por empaque, precio por kilo transparente y envío a toda Colombia.
         </p>
         <div data-hero-line className="mt-6 flex w-full flex-col gap-3 md:w-auto md:flex-row">
-          <Link id="hero-cta-products" href="/products" className="btn btn-light arrow-link w-full md:w-auto">
-            Comprar Purificador Ahora <ArrowRight />
-          </Link>
           <Link
-            id="hero-cta-process"
-            href="/#manufacturing"
-            className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
+            id="hero-cta-products"
+            data-testid="hero-primary-cta"
+            href="/products"
+            className="btn btn-primary arrow-link w-full md:w-auto"
           >
-            Ver Cómo Funciona
+            Ver productos <ArrowRight />
           </Link>
+          <button
+            type="button"
+            id="hero-cta-food-finder"
+            data-testid="hero-food-finder-cta"
+            onClick={openFoodFinder}
+            className="btn btn-ghost-light w-full bg-[#192B46]/65 backdrop-blur-md md:w-auto"
+          >
+            🐾 Encuentra su alimento
+          </button>
         </div>
       </div>
     </section>

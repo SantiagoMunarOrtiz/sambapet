@@ -8,6 +8,10 @@ import { trackStorefrontTelemetryAction } from "@/app/actions/commerce";
 import { useCart } from "@/components/cart/CartProvider";
 import { ProductImageGallery } from "@/components/products/ProductImageGallery";
 import {
+  SAMBA_PET_FOOD_FINDER_CATALOG,
+  useSambaPetExperience,
+} from "@/components/storefront/SambaPetExperienceProvider";
+import {
   CheckIcon,
   MinusIcon,
   PlusIcon,
@@ -16,6 +20,7 @@ import {
 } from "@/components/ui/Icons";
 import type { Product, ProductVariant } from "@/lib/shopify/types";
 import { cn, formatMoney } from "@/lib/utils";
+import { site } from "@/lib/utils/site";
 
 export interface ProductDetailInteractiveProps {
   product: Product;
@@ -34,18 +39,16 @@ export interface ProductDetailInteractiveProps {
 }
 
 /**
- * Phase 5 — Complete Product Detail Experience:
- * - Synchronizes variant selection across the image gallery, price, compare-at price,
- *   savings badge, SKU, real-time stock count, and cart/checkout actions.
- * - Includes a horizontal Product Switcher Slide Rail for Mobile, Tablet, and Desktop.
- * - Uses a balanced 2-column grid on Tablet (md) and Desktop (lg) and a clean single-column
- *   stack with a sticky mobile purchase bar on Mobile (<768px).
+ * SAMBA PET — Ficha Interactiva de Producto para Perros:
+ * - Muestra fotos autorizadas, SKU, precio COP, existencias en tiempo real, variantes y unidades por presentación.
+ * - Explica qué medir en el perro (en cm y kg) si el artículo tiene talla o porción.
+ * - Indica cuántas unidades contiene cuando se vende por caja.
+ * - Inicia en 0 reseñas para cada SKU nuevo hasta recibir opiniones de sus compradores.
  */
 export function ProductDetailInteractive({
   product: initialProduct,
   lineProducts = [],
   businessLineLabel,
-  isEcological,
   cardBg: initialCardBg,
   ratingSummary: initialRatingSummary,
   crossSellProduct,
@@ -53,6 +56,8 @@ export function ProductDetailInteractive({
 }: ProductDetailInteractiveProps) {
   const router = useRouter();
   const { addItem } = useCart();
+  const { openReviewsPanel, openDistributorForm, reviews: globalReviews } =
+    useSambaPetExperience();
   const switcherRailRef = useRef<HTMLDivElement>(null);
 
   const [optimisticSwitch, setOptimisticSwitch] = useState<{
@@ -63,10 +68,7 @@ export function ProductDetailInteractive({
     optimisticSwitch && optimisticSwitch.fromHandle === initialProduct.handle
       ? optimisticSwitch.target
       : initialProduct;
-  const cardBg =
-    product.cardConfig?.backgroundColor ||
-    initialCardBg ||
-    (isEcological ? "#ECFDF5" : "#F4F8FB");
+  const cardBg = product.cardConfig?.backgroundColor || initialCardBg || "#FFF8F0";
   const ratingSummary =
     product.handle === initialProduct.handle && initialRatingSummary.count > 0
       ? initialRatingSummary
@@ -122,6 +124,43 @@ export function ProductDetailInteractive({
     ? Math.round((savingsCop / compareAtNum) * 100)
     : 0;
 
+  const unitsPerPack = selectedVariant?.unitsPerPack ?? 1;
+  const totalPhysicalUnitsSelected = quantity * unitsPerPack;
+
+  const catalogFinderMeta = SAMBA_PET_FOOD_FINDER_CATALOG.find(
+    (c) => c.handle === product.handle,
+  );
+  const variantFinderMeta =
+    catalogFinderMeta?.variants.find(
+      (v) => v.id === selectedVariant?.id || v.sku === selectedVariant?.sku,
+    ) ?? catalogFinderMeta?.variants[0];
+
+  const packageWeightLabel =
+    variantFinderMeta?.weightLabel ??
+    (product.handle.includes("galletas")
+      ? `${200 * unitsPerPack} g`
+      : `${unitsPerPack} kg`);
+  const pricePerKiloCop =
+    variantFinderMeta?.pricePerKiloCop ??
+    Math.round(
+      unitPriceNum /
+        (product.handle.includes("galletas") ? 0.2 * unitsPerPack : unitsPerPack),
+    );
+
+  const productReviewsCount = globalReviews.filter(
+    (r) => r.productHandle === product.handle,
+  ).length;
+  const effectiveVerifiedCount = Math.max(
+    ratingSummary.verifiedCount ?? 0,
+    productReviewsCount,
+  );
+  const effectiveRating =
+    effectiveVerifiedCount > 0 && ratingSummary.rating > 0
+      ? ratingSummary.rating
+      : effectiveVerifiedCount > 0
+        ? 5.0
+        : 0;
+
   const currencyCode =
     selectedVariant?.price.currencyCode ??
     product.priceRange.minVariantPrice.currencyCode ??
@@ -142,10 +181,10 @@ export function ProductDetailInteractive({
   ) => {
     try {
       if (typeof window === "undefined") return;
-      let sid = window.sessionStorage.getItem("videcol_pseudo_session");
+      let sid = window.sessionStorage.getItem("sambapet_pseudo_session");
       if (!sid) {
         sid = `s-${Math.random().toString(36).slice(2, 11)}-${Date.now()}`;
-        window.sessionStorage.setItem("videcol_pseudo_session", sid);
+        window.sessionStorage.setItem("sambapet_pseudo_session", sid);
       }
       const params = new URLSearchParams(window.location.search);
       const w = window.innerWidth;
@@ -197,19 +236,19 @@ export function ProductDetailInteractive({
 
   return (
     <>
-      {/* Riel Deslizable de Selección Rápida de Producto (Mobile, Tablet y Desktop) */}
+      {/* Riel Deslizable de Selección Rápida de Producto */}
       {lineProducts.length > 1 && (
         <div
           data-testid="product-switcher-slide"
-          className="mt-4 rounded-2xl border border-[#047857]/20 bg-white p-3 shadow-2xs sm:mt-5 sm:p-3.5"
+          className="mt-4 rounded-2xl border border-[#192B46]/15 bg-white p-3 shadow-2xs sm:mt-5 sm:p-3.5"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#ECFDF5] text-xs">
-                {isEcological ? "🌱" : "💧"}
+              <span className="inline-flex size-5 items-center justify-center rounded-full bg-[#FFF8F0] text-xs">
+                🐾
               </span>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                Escoge tu producto en {businessLineLabel} ({lineProducts.length}):
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#192B46]">
+                Catálogo Samba Pet ({lineProducts.length} referencias):
               </span>
             </div>
             <div className="hidden items-center gap-1.5 sm:flex">
@@ -217,7 +256,7 @@ export function ProductDetailInteractive({
                 type="button"
                 onClick={() => scrollSwitcherRail(-1)}
                 aria-label="Deslizar productos a la izquierda"
-                className="grid size-7 place-items-center rounded-full border border-emerald-950/15 bg-bone text-xs font-bold text-ink transition-colors hover:border-[#047857] hover:bg-[#047857] hover:text-white"
+                className="grid size-7 place-items-center rounded-full border border-[#192B46]/15 bg-[#FFF8F0] text-xs font-bold text-[#192B46] transition-colors hover:border-[#B94417] hover:bg-[#B94417] hover:text-white"
               >
                 ‹
               </button>
@@ -225,7 +264,7 @@ export function ProductDetailInteractive({
                 type="button"
                 onClick={() => scrollSwitcherRail(1)}
                 aria-label="Deslizar productos a la derecha"
-                className="grid size-7 place-items-center rounded-full border border-emerald-950/15 bg-bone text-xs font-bold text-ink transition-colors hover:border-[#047857] hover:bg-[#047857] hover:text-white"
+                className="grid size-7 place-items-center rounded-full border border-[#192B46]/15 bg-[#FFF8F0] text-xs font-bold text-[#192B46] transition-colors hover:border-[#B94417] hover:bg-[#B94417] hover:text-white"
               >
                 ›
               </button>
@@ -236,14 +275,14 @@ export function ProductDetailInteractive({
             ref={switcherRailRef}
             className="no-scrollbar flex snap-x snap-mandatory items-stretch gap-2.5 overflow-x-auto pb-1"
             role="navigation"
-            aria-label={`Cambiar entre productos de ${businessLineLabel}`}
+            aria-label="Cambiar entre productos de Samba Pet"
           >
             {lineProducts.map((item) => {
               const isCurrentProduct = item.handle === product.handle;
               const thumbUrl =
                 item.featuredImage?.url ??
                 item.images[0]?.url ??
-                "/images/products/quavite-chrome-1.webp";
+                "/images/products/liver-biscuits-1.webp";
               return (
                 <Link
                   key={item.id}
@@ -273,29 +312,29 @@ export function ProductDetailInteractive({
                   className={cn(
                     "flex w-[225px] shrink-0 snap-start items-center gap-2.5 rounded-xl border p-2 transition-all sm:w-[250px] md:w-[260px]",
                     isCurrentProduct
-                      ? "border-[#047857] bg-[#ECFDF5] ring-2 ring-[#047857]/20 shadow-2xs"
-                      : "border-emerald-950/12 bg-bone/50 hover:border-[#047857]/45 hover:bg-white",
+                      ? "border-[#192B46] bg-[#FFF8F0] ring-2 ring-[#192B46]/15 shadow-2xs"
+                      : "border-[#192B46]/12 bg-white hover:border-[#B94417]/45",
                   )}
                 >
-                  <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-emerald-950/10 bg-white">
+                  <div className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-[#192B46]/10 bg-[#FFF8F0]">
                     <Image
                       src={thumbUrl}
                       alt={item.title}
                       fill
                       sizes="48px"
-                      className="object-contain p-1"
+                      className="object-cover"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p
                       className={cn(
                         "line-clamp-2 text-xs font-bold leading-tight",
-                        isCurrentProduct ? "text-[#047857]" : "text-ink",
+                        isCurrentProduct ? "text-[#B94417]" : "text-[#192B46]",
                       )}
                     >
                       {item.title}
                     </p>
-                    <p className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-mute">
+                    <p className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[#273447]">
                       {formatMoney(item.priceRange.minVariantPrice)}
                     </p>
                   </div>
@@ -306,9 +345,9 @@ export function ProductDetailInteractive({
         </div>
       )}
 
-      {/* Layout Principal de 2 Columnas desde Tablet (md >= 768px) y Escritorio (lg >= 1024px) */}
+      {/* Layout Principal de 2 Columnas */}
       <div className="mt-5 grid items-start gap-6 sm:mt-6 md:grid-cols-12 md:gap-7 lg:mt-8 lg:gap-12">
-        {/* Columna Izquierda: Galería Interactiva Profesional */}
+        {/* Columna Izquierda: Galería Fotográfica Real */}
         <div className="w-full min-w-0 md:sticky md:top-24 md:col-span-6 lg:static lg:col-span-7">
           <ProductImageGallery
             images={product.images}
@@ -318,72 +357,51 @@ export function ProductDetailInteractive({
           />
         </div>
 
-        {/* Columna Derecha: Jerarquía de Compra y Confianza */}
+        {/* Columna Derecha: Ficha de Compra, SKU, Variantes, Caja/Unidad y Guía Canina */}
         <div className="w-full min-w-0 md:col-span-6 lg:sticky lg:top-28 lg:col-span-5">
-          {/* Insignias Superiores Unificadas en Verde VIDECOL */}
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold ${
-                isEcological
-                  ? "border-[#047857] bg-[#047857] text-white"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857]"
-              }`}
-            >
-              <span aria-hidden>{isEcological ? "🌱" : "💧"}</span>
-              <span>{businessLineLabel}</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#192B46] px-3 py-1 text-xs font-bold text-white">
+              <span aria-hidden>🐾</span>
+              <span>{product.category || businessLineLabel}</span>
             </span>
 
-            {product.category && (
-              <span className="rounded-full border border-emerald-950/15 bg-white px-2.5 py-0.5 text-xs font-semibold text-ink">
-                {product.category}
-              </span>
-            )}
+            <span className="rounded-full border border-[#192B46]/20 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#192B46]">
+              SKU: {selectedVariant?.sku ?? product.reference ?? "SAMBA"}
+            </span>
 
-            <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#047857]">
-              SKU: {selectedVariant?.sku ?? product.reference ?? "VIDECOL"}
+            <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 text-xs font-bold text-[#B94417]">
+              {unitsPerPack > 1
+                ? `Caja / Pack · Contiene ${unitsPerPack} unidades`
+                : "Presentación · 1 unidad"}
             </span>
           </div>
 
-          <h1 className="display-m mt-3 text-ink">{product.title}</h1>
+          <h1 className="display-m mt-3 text-[#192B46]">{product.title}</h1>
 
-          {/* Calificación de Compradores Verificados y Estado de Stock en Vivo */}
+          {/* Botón Flotante Contextual «★ Reseñas» y Existencias en Vivo */}
           <div className="mt-3 flex flex-wrap items-center gap-2.5">
-            <a
-              href="#reviews"
+            <button
+              type="button"
               data-testid="pdp-verified-rating-summary"
-              className="inline-flex items-center gap-2 rounded-full border border-emerald-950/12 bg-white px-3.5 py-1.5 text-xs transition-colors hover:border-[#047857]"
+              onClick={() => openReviewsPanel(product.handle, product.title)}
+              className="inline-flex items-center gap-2 rounded-full border border-[#192B46]/20 bg-white px-3.5 py-1.5 text-xs font-bold text-[#192B46] shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#B94417] hover:text-[#B94417]"
             >
-              {(ratingSummary.verifiedCount ?? 0) > 0 ? (
-                <>
-                  <span className="flex items-center gap-0.5 text-[#EAB308]">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <StarIcon
-                        key={n}
-                        size={13}
-                        filled={n <= Math.round(ratingSummary.rating)}
-                      />
-                    ))}
-                  </span>
-                  <strong className="font-bold text-ink">
-                    {ratingSummary.rating.toFixed(1)}
-                  </strong>
-                  <span className="text-[#047857] font-semibold">
-                    ✓ ({ratingSummary.verifiedCount}{" "}
-                    {ratingSummary.verifiedCount === 1
-                      ? "opinión verificada"
-                      : "opiniones verificadas"}
-                    ) · <span className="underline">Ver opiniones</span>
-                  </span>
-                </>
-              ) : (
-                <span className="font-medium text-mute">
-                  Aún no hay reseñas de este producto ·{" "}
-                  <span className="font-semibold text-[#047857] underline">
-                    Ver opiniones
-                  </span>
-                </span>
-              )}
-            </a>
+              <span className="flex items-center gap-0.5 text-[#EAB308]">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <StarIcon
+                    key={n}
+                    size={13}
+                    filled={n <= Math.round(effectiveRating || 5)}
+                  />
+                ))}
+              </span>
+              <strong className="font-bold text-[#192B46]">★ Reseñas</strong>
+              <span className="rounded-full bg-[#FFF8F0] px-2 py-0.5 font-mono text-[11px] font-bold text-[#B94417]">
+                {effectiveVerifiedCount > 0
+                  ? `${effectiveRating.toFixed(1)} (${effectiveVerifiedCount})`
+                  : "Ver opiniones"}
+              </span>
+            </button>
 
             <span
               data-testid="pdp-stock-badge"
@@ -392,7 +410,7 @@ export function ProductDetailInteractive({
                   ? "bg-red-100 text-red-800"
                   : availableQty <= 15
                     ? "bg-amber-100 text-amber-900"
-                    : "bg-[#ECFDF5] text-[#047857]"
+                    : "bg-emerald-50 text-emerald-900"
               }`}
             >
               <span
@@ -401,40 +419,42 @@ export function ProductDetailInteractive({
                     ? "bg-red-600"
                     : availableQty <= 15
                       ? "bg-amber-600"
-                      : "bg-[#047857]"
+                      : "bg-emerald-600"
                 }`}
               />
               <span>
                 {!isAvailable
                   ? "Agotado temporalmente"
-                  : availableQty <= 15
-                    ? `¡Últimas ${availableQty} unidades disponibles!`
-                    : `Disponible · ${availableQty} unidades en bodega`}
+                  : `Existencias: ${availableQty} ${
+                      unitsPerPack > 1 ? `cajas/packs (${availableQty * unitsPerPack} uds base)` : "unidades disponibles"
+                    }`}
               </span>
             </span>
           </div>
 
-          {/* Formulario de Compra Sincronizado */}
+          {/* Formulario de Compra */}
           <form onSubmit={handleAddToCart} className="mt-5 space-y-5 border-t border-line pt-5">
-            {/* Bloque Profesional de Oferta (Antes y Después) y Ahorro */}
-            <div className="rounded-2xl border border-[#047857]/25 bg-white p-4 shadow-2xs">
+            {/* Bloque de Precio, Unidades por Presentación y Equivalencia */}
+            <div className="rounded-2xl border border-[#192B46]/15 bg-white p-4 shadow-2xs">
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                      {hasSavings ? "🔥 Precio en Oferta Oficial (IVA incluido)" : "Precio Oficial (IVA incluido)"}
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#B94417]">
+                      {unitsPerPack > 1
+                        ? `Presentación por Caja / Pack (${unitsPerPack} unidades)`
+                        : "Precio Presentación Individual (IVA incl.)"}
                     </span>
                     {hasSavings && (
-                      <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                      <span className="rounded-full bg-[#B94417] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
                         -{savingsPercent}% OFF
                       </span>
                     )}
                   </div>
 
                   {hasSavings && selectedVariant?.compareAtPrice && (
-                    <p className="mt-1.5 text-xs font-medium text-mute">
-                      Precio Antes:{" "}
-                      <span className="font-mono font-semibold text-mute line-through tabular-nums">
+                    <p className="mt-1.5 text-xs font-medium text-[#273447]">
+                      Precio lista:{" "}
+                      <span className="font-mono font-semibold line-through tabular-nums">
                         {formatMoney(selectedVariant.compareAtPrice)}
                       </span>
                     </p>
@@ -443,7 +463,7 @@ export function ProductDetailInteractive({
                   <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
                     <p
                       data-testid="pdp-active-price"
-                      className="display-m tabular-nums text-ink"
+                      className="display-m tabular-nums text-[#192B46] transition-all duration-300"
                     >
                       {formatMoney(
                         selectedVariant?.price ?? product.priceRange.minVariantPrice,
@@ -452,32 +472,31 @@ export function ProductDetailInteractive({
                   </div>
                 </div>
 
-                {hasSavings && (
-                  <div className="rounded-xl border border-[#047857]/25 bg-[#ECFDF5] px-3 py-2 text-right">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#047857]">
-                      Tu ahorro directo
-                    </span>
-                    <span className="font-mono text-xs font-extrabold text-[#047857] sm:text-sm">
-                      {formatMoney({ amount: String(savingsCop), currencyCode })} (-
-                      {savingsPercent}%)
-                    </span>
-                  </div>
-                )}
+                <div className="rounded-xl border border-[#192B46]/15 bg-[#FFF8F0] px-3 py-2 text-right transition-all duration-300">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-[#192B46]">
+                    Peso: {packageWeightLabel}
+                  </span>
+                  <span
+                    data-testid="pdp-price-per-kilo"
+                    className="font-mono text-xs font-extrabold text-[#B94417] sm:text-sm"
+                  >
+                    ${pricePerKiloCop.toLocaleString("es-CO")} COP / kg
+                  </span>
+                </div>
               </div>
 
-              {selectedVariant?.unitsPerPack && selectedVariant.unitsPerPack > 1 && (
-                <p className="mt-2.5 rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-xs font-semibold text-[#047857]">
-                  📦 Presentación por paca/kit: equivale a {selectedVariant.unitsPerPack}{" "}
-                  unidades base de inventario.
-                </p>
-              )}
+              <p className="mt-2.5 rounded-lg bg-[#FFF8F0] px-3 py-1.5 text-xs font-semibold text-[#192B46]">
+                {unitsPerPack > 1
+                  ? `📦 Esta presentación (${packageWeightLabel}) contiene ${unitsPerPack} unidades individuales y descuenta ${totalPhysicalUnitsSelected} unidades del inventario físico.`
+                  : `🐾 Presentación individual de ${packageWeightLabel} ($${pricePerKiloCop.toLocaleString("es-CO")} COP/kg). También disponible en pack y caja mayorista.`}
+              </p>
             </div>
 
-            {/* Selector de Presentación / Variante (Legible 100% en Mobile, Tablet y Desktop sin cortar texto) */}
+            {/* Selector de Variantes (Unidad vs. Pack vs. Caja Mayorista) */}
             {product.variants.length > 1 && (
               <fieldset className="space-y-2.5">
-                <legend className="text-xs font-bold uppercase tracking-wider text-mute">
-                  Selecciona tu presentación ({product.variants.length} opciones):
+                <legend className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
+                  Elige variante o presentación ({product.variants.length} opciones):
                 </legend>
                 <div className="grid grid-cols-1 gap-2.5 pt-1">
                   {product.variants.map((variant) => {
@@ -485,6 +504,7 @@ export function ProductDetailInteractive({
                     const varQty =
                       variant.availableQuantity ?? product.totalAvailableStock ?? 0;
                     const varAvail = variant.availableForSale && varQty > 0;
+                    const varPack = variant.unitsPerPack ?? 1;
                     return (
                       <button
                         key={variant.id}
@@ -493,10 +513,10 @@ export function ProductDetailInteractive({
                         onClick={() => setSelectedVariantId(variant.id)}
                         aria-pressed={active}
                         className={cn(
-                          "flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#047857]",
+                          "flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all",
                           active
-                            ? "border-[#047857] bg-[#047857] text-white ring-2 ring-[#047857]/20 shadow-xs"
-                            : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]",
+                            ? "border-[#192B46] bg-[#192B46] text-white ring-2 ring-[#192B46]/20 shadow-xs"
+                            : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417]",
                           !varAvail && "cursor-not-allowed opacity-45 line-through",
                         )}
                       >
@@ -506,8 +526,8 @@ export function ProductDetailInteractive({
                             className={cn(
                               "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border text-[10px] font-bold",
                               active
-                                ? "border-white bg-white text-[#047857]"
-                                : "border-[#047857] bg-white/80 text-transparent",
+                                ? "border-white bg-white text-[#192B46]"
+                                : "border-[#192B46] bg-white text-transparent",
                             )}
                           >
                             ●
@@ -516,15 +536,14 @@ export function ProductDetailInteractive({
                             <span className="block text-xs font-bold leading-snug sm:text-sm">
                               {variant.title}
                             </span>
-                            {variant.sku && (
-                              <span
-                                className={`mt-0.5 block font-mono text-[11px] ${
-                                  active ? "text-emerald-100" : "text-[#047857]/80"
-                                }`}
-                              >
-                                SKU: {variant.sku} · {varQty} disp.
-                              </span>
-                            )}
+                            <span
+                              className={`mt-0.5 block font-mono text-[11px] ${
+                                active ? "text-[#E2A856]" : "text-[#273447]"
+                              }`}
+                            >
+                              SKU: {variant.sku} ·{" "}
+                              {varPack > 1 ? `Contiene ${varPack} uds` : "1 unidad"} · {varQty} disp.
+                            </span>
                           </div>
                         </div>
                         <div className="shrink-0 text-right">
@@ -537,7 +556,7 @@ export function ProductDetailInteractive({
                               <span
                                 className={cn(
                                   "block font-mono text-[10px] line-through tabular-nums",
-                                  active ? "text-emerald-200" : "text-mute",
+                                  active ? "text-white/70" : "text-[#273447]",
                                 )}
                               >
                                 {formatMoney(variant.compareAtPrice)}
@@ -551,20 +570,20 @@ export function ProductDetailInteractive({
               </fieldset>
             )}
 
-            {/* Controles de Cantidad + Botones de Compra */}
+            {/* Cantidad + Botones de Compra + Cotizar por Volumen */}
             <div className="space-y-2.5">
               <div className="flex flex-col gap-2.5 sm:flex-row">
-                <div className="inline-flex h-12 items-center justify-between rounded-full border border-emerald-950/15 bg-white px-2 sm:w-36">
+                <div className="inline-flex h-12 items-center justify-between rounded-full border border-[#192B46]/20 bg-white px-2 sm:w-36">
                   <button
                     type="button"
                     onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                    className="grid size-9 place-items-center rounded-full text-ink hover:bg-emerald-950/5"
+                    className="grid size-9 place-items-center rounded-full text-[#192B46] hover:bg-[#192B46]/5"
                     aria-label="Disminuir cantidad"
                   >
                     <MinusIcon />
                   </button>
                   <span
-                    className="w-8 text-center text-sm font-bold tabular-nums text-ink"
+                    className="w-8 text-center text-sm font-bold tabular-nums text-[#192B46]"
                     aria-live="polite"
                   >
                     {quantity}
@@ -574,7 +593,7 @@ export function ProductDetailInteractive({
                     onClick={() =>
                       setQuantity((q) => Math.min(Math.max(1, availableQty), q + 1))
                     }
-                    className="grid size-9 place-items-center rounded-full text-ink hover:bg-emerald-950/5"
+                    className="grid size-9 place-items-center rounded-full text-[#192B46] hover:bg-[#192B46]/5"
                     aria-label="Aumentar cantidad"
                   >
                     <PlusIcon />
@@ -601,248 +620,91 @@ export function ProductDetailInteractive({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleBuyNow}
-                disabled={!isAvailable || adding || buyingNow}
-                className="btn btn-secondary h-12 w-full justify-center text-sm font-bold"
-              >
-                {buyingNow
-                  ? "Redirigiendo al checkout…"
-                  : `Comprar ahora (${quantity} ${quantity === 1 ? "unidad" : "unidades"}) →`}
-              </button>
-
-              {added && (
-                <div
-                  role="status"
-                  className="rounded-xl border-2 border-[#047857] bg-[#ECFDF5] p-3 text-xs font-semibold text-emerald-950 shadow-xs"
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={handleBuyNow}
+                  disabled={!isAvailable || adding || buyingNow}
+                  className="btn btn-secondary h-11 w-full justify-center text-xs font-bold"
                 >
-                  🛡️ <strong className="text-[#047857]">¡Producto agregado con Doble Garantía Activa!</strong> Recuerda que tienes{" "}
-                  <strong>1 Mes (30 días) para devolver el producto</strong> si no te convence o no se adapta a tu grifo, más{" "}
-                  <strong>1 Año de Garantía Oficial de Fabricante</strong>.
-                </div>
-              )}
+                  {buyingNow
+                    ? "Redirigiendo al pago…"
+                    : `Ir a pagar (${totalPhysicalUnitsSelected} ${totalPhysicalUnitsSelected === 1 ? "ud" : "uds"}) →`}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openDistributorForm}
+                  className="btn btn-ghost h-11 w-full justify-center text-xs font-bold"
+                >
+                  Quiero ser distribuidor
+                </button>
+              </div>
             </div>
 
-            {/* Tarjeta de Beneficios Verificados, Garantía de 1 Año, Devolución de 1 Mes y Envío */}
-            <div className="space-y-2.5 rounded-2xl border border-[#047857]/25 bg-[#ECFDF5] p-4 text-xs text-ink">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-[#047857]">
-                <span className="inline-flex items-center gap-2">
+            {/* Resumen de Flete, Presentación y Garantía Documentada Samba Pet */}
+            <div className="space-y-2 rounded-2xl border border-[#192B46]/15 bg-[#FFF8F0] p-4 text-xs text-[#192B46]">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-[#B94417]">
+                <span className="inline-flex items-center gap-1.5">
                   <VerifiedBadgeIcon size={15} />
-                  <span>Garantía Oficial 1 Año + 1 Mes de Devolución Sin Riesgo</span>
+                  <span>Garantía Oficial de Planta · {site.legalName}</span>
                 </span>
-                <span className="rounded-full bg-[#047857] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
-                  ★ +5 Años de Trayectoria
+                <span className="rounded-full bg-[#192B46] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                  NIT {site.nit}
                 </span>
               </div>
-              <ul className="space-y-1.5 text-ink/85">
+              <ul className="space-y-1.5 text-[#273447]">
                 <li>
-                  • <strong>🏢 +5 Años de Trayectoria en Colombia:</strong> Respaldo directo de{" "}
-                  <strong>VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901.674.642)</strong> con bodegas y soporte técnico propio.
+                  • <strong>Presentación elegida:</strong> {selectedVariant?.title} (
+                  {unitsPerPack > 1
+                    ? `contiene ${unitsPerPack} unidades por caja/pack`
+                    : "1 unidad individual"}
+                  ).
                 </li>
                 <li>
-                  • <strong>🛡️ 1 Mes (30 Días) para Devolver el Producto:</strong> Pruébalo en casa con total tranquilidad; si no le sirve a tu grifo o no estás 100 % satisfecho, puedes devolverlo durante el primer mes.
+                  • <strong>Flete y envío a toda Colombia:</strong> Envío gratis ($0 COP) pagando en línea con Wompi o Mercado Pago, o Pago Contra Entrega con Coordinadora.
                 </li>
                 <li>
-                  • <strong>🏆 1 Año (12 Meses) de Garantía Oficial de Fabricante:</strong> Cobertura directa sobre defectos de fabricación, cuerpo cromado, válvula desviadora y sellos hidrostáticos.
-                </li>
-                <li>
-                  • <strong>Envío Gratis ($0 COP)</strong> a toda Colombia pagando 100% en línea
-                  con Wompi Bancolombia (PSE, Nequi, Tarjetas) o Mercado Pago.
+                  • <strong>Garantía documentada:</strong> Sellado hermético de doble riel, trazabilidad de lote y reposición o reembolso directo con Samba Pet.
                 </li>
               </ul>
             </div>
-
-            {/* Bloque Estratégico de Reseñas y Fotos Reales Arriba en la Ficha (Genera Seguridad Inmediata sin Bajar toda la Página) */}
-            {(ratingSummary.verifiedCount ?? 0) > 0 && (
-              <div className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-50/80 via-white to-[#ECFDF5]/60 p-4 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="flex items-center gap-0.5 text-[#EAB308]">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <StarIcon key={`top-star-${n}`} size={13} filled />
-                      ))}
-                    </span>
-                    <span className="font-mono text-xs font-black text-ink">
-                      {ratingSummary.rating.toFixed(1)} / 5
-                    </span>
-                    <span className="rounded-full bg-[#047857] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                      ✓ {ratingSummary.verifiedCount} Compras Verificadas
-                    </span>
-                  </div>
-                  <a
-                    href="#reviews"
-                    className="text-xs font-extrabold text-[#047857] underline hover:text-ink"
-                  >
-                    Ver todas las opiniones ↓
-                  </a>
-                </div>
-
-                {!isEcological && (
-                  <div className="mt-3 flex items-center gap-3">
-                    <div className="flex -space-x-2 overflow-hidden">
-                      {[
-                        "/images/resenas/foto1-resena.jpeg",
-                        "/images/resenas/foto-resena4.jpeg",
-                        "/images/resenas/foto-resena3.jpeg",
-                        "/images/resenas/foto-resena5.jpeg",
-                      ].map((imgSrc) => (
-                        <a
-                          key={imgSrc}
-                          href="#reviews"
-                          className="relative inline-block size-11 shrink-0 overflow-hidden rounded-xl border-2 border-white bg-bone shadow-2xs"
-                        >
-                          <Image
-                            src={imgSrc}
-                            alt="Foto real de cliente en Colombia"
-                            fill
-                            sizes="44px"
-                            className="object-cover"
-                          />
-                        </a>
-                      ))}
-                    </div>
-                    <p className="text-[11px] leading-snug text-ink/85">
-                      <strong>&ldquo;Me gustó el filtro la verdad: el agua antes salía medio amarilla y ahora sale clarita y elimina las bacterias.&rdquo;</strong>{" "}
-                      <span className="text-[#047857] font-semibold">
-                        — Camila R., Medellín (✓ Compra verificada)
-                      </span>
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
           </form>
 
-          {/* Integración Oficial con Publicación Externa en Mercado Libre (Sección 2) */}
-          {product.mercadoLibreEnabled !== false && product.mercadoLibreUrl && (
-            <div
-              data-testid="mercadolibre-integration-card"
-              className="mt-5 rounded-2xl border border-amber-400/60 bg-amber-50/70 p-4 shadow-2xs"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFE600] px-2.5 py-0.5 text-[11px] font-extrabold text-slate-900 shadow-2xs">
-                    <span>🤝</span>
-                    <span>Marketplace Externo · Mercado Libre Colombia</span>
-                  </span>
-                  <h2 className="mt-2 text-sm font-bold text-ink">
-                    También puedes consultar este producto en Mercado Libre
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-ink/80">
-                    Compra directamente aquí en la tienda oficial <strong>VIDECOL</strong> con
-                    Wompi Bancolombia (Envío Gratis) o Contra Entrega, o consulta la publicación
-                    de referencia en el marketplace externo de Mercado Libre.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <a
-                  href={product.mercadoLibreUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => emitTelemetry("MERCADOLIBRE_CLICK")}
-                  data-testid="mercadolibre-external-link"
-                  className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-900/15 bg-[#FFE600] px-4 py-2.5 text-xs font-extrabold text-slate-900 shadow-2xs transition-all hover:bg-[#f5dc00] focus-visible:outline-2 focus-visible:outline-slate-900 sm:w-auto"
-                >
-                  <span>Ver publicación en Mercado Libre</span>
-                  <span aria-hidden className="text-sm leading-none">
-                    ↗
-                  </span>
-                </a>
-                <span className="text-[11px] text-mute">
-                  Se abre en una nueva pestaña externa (mercadolibre.com.co)
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Sección Independiente de Autenticidad Técnica y Trazabilidad del Producto (Sección 6) */}
-          {product.authenticityInfo && (
-            <div
-              data-testid="product-authenticity-section"
-              className="mt-5 rounded-2xl border border-emerald-950/12 bg-white p-4 text-xs shadow-2xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#047857]">
-                  <VerifiedBadgeIcon size={14} />
-                  <span>Autenticidad Técnica y Origen del Producto</span>
-                </span>
-                {product.authenticityInfo.hasVerifiedSupplier && (
-                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
-                    Ref: {product.authenticityInfo.referenceCode}
-                  </span>
-                )}
-              </div>
-              <dl className="mt-2.5 grid grid-cols-1 gap-1.5 text-ink/85 sm:grid-cols-2">
-                <div>
-                  <dt className="text-[10px] font-bold uppercase tracking-wider text-mute">
-                    Fabricante / Tecnología
-                  </dt>
-                  <dd className="font-semibold text-ink">
-                    {product.authenticityInfo.manufacturerName}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] font-bold uppercase tracking-wider text-mute">
-                    Comercializador en Colombia
-                  </dt>
-                  <dd className="font-semibold text-ink">
-                    {product.authenticityInfo.distributorName}
-                  </dd>
-                </div>
-              </dl>
-              {product.authenticityInfo.certificationStandard && (
-                <p className="mt-2 rounded-lg bg-bone px-2.5 py-1.5 text-[11px] font-medium text-ink">
-                  • <strong>Especificación / Norma Documentada:</strong>{" "}
-                  {product.authenticityInfo.certificationStandard}
-                </p>
-              )}
-              <p className="mt-2 text-[11px] leading-relaxed text-mute">
-                Nota de transparencia: Esta sección verifica la ficha técnica y el origen de
-                suministro del producto (independiente de la insignia{" "}
-                <strong>✓ Compra verificada</strong> de las opiniones de clientes). Los enlaces a
-                Mercado Libre son informativos y no implican certificación ni aval por parte de
-                dicho marketplace.
-              </p>
-            </div>
-          )}
-
-          {/* Recomendación Cruzada (Cross-Sell) del Cartucho o Producto Complementario */}
+          {/* Recomendación Cruzada de Producto Complementario para Perros */}
           {crossSellProduct && (
-            <div className="mt-6 rounded-2xl border border-emerald-950/12 bg-white p-4 shadow-2xs">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#047857]">
-                💡 Recomendado para tu compra
+            <div className="mt-6 rounded-2xl border border-[#192B46]/15 bg-white p-4 shadow-2xs">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#B94417]">
+                🐾 Complementa el pedido de tu perro
               </p>
               <div className="mt-2.5 flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
                   {crossSellProduct.featuredImage && (
-                    <div className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-emerald-950/10 bg-[#F4F8FB]">
+                    <div className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-[#192B46]/10 bg-[#FFF8F0]">
                       <Image
                         src={crossSellProduct.featuredImage.url}
                         alt={crossSellProduct.title}
                         fill
                         sizes="56px"
-                        className="object-contain p-1"
+                        className="object-cover"
                       />
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
                     <Link
                       href={`/products/${crossSellProduct.handle}`}
-                      className="line-clamp-2 text-xs font-bold leading-snug text-ink hover:text-[#047857]"
+                      className="line-clamp-2 text-xs font-bold leading-snug text-[#192B46] hover:text-[#B94417]"
                     >
                       {crossSellProduct.title}
                     </Link>
-                    <span className="mt-0.5 block font-mono text-xs font-bold text-[#047857]">
+                    <span className="mt-0.5 block font-mono text-xs font-bold text-[#B94417]">
                       {formatMoney(crossSellProduct.priceRange.minVariantPrice)}
                     </span>
                   </div>
                 </div>
                 <Link
                   href={`/products/${crossSellProduct.handle}`}
-                  className="shrink-0 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-bold text-[#047857] transition-colors hover:bg-[#047857] hover:text-white"
+                  className="shrink-0 rounded-xl border border-[#192B46]/25 bg-[#FFF8F0] px-3 py-2 text-xs font-bold text-[#192B46] transition-colors hover:bg-[#192B46] hover:text-white"
                 >
                   Ver →
                 </Link>
@@ -854,33 +716,35 @@ export function ProductDetailInteractive({
         </div>
       </div>
 
-      {/* Barra Fija Inferior de Compra Rápida en Móvil (Sticky Mobile Purchase Bar) */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-950/15 bg-white/95 px-3.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2.5 shadow-lg backdrop-blur-md sm:hidden">
+      {/* Barra Fija Inferior de Compra Rápida en Celular (Siempre visible en móvil) */}
+      <div
+        data-testid="mobile-sticky-purchase-bar"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#192B46]/15 bg-white/95 px-3.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-8px_24px_rgba(25,43,70,0.12)] backdrop-blur-md lg:hidden"
+      >
         <div className="mx-auto flex max-w-lg items-center justify-between gap-2.5">
           <div className="min-w-0 flex-1">
-            <p className="line-clamp-1 text-[11px] font-bold leading-tight text-ink">
+            <p className="line-clamp-1 text-[11px] font-bold leading-tight text-[#192B46]">
               {selectedVariant?.title ?? product.title}
             </p>
-            <p className="font-mono text-sm font-extrabold tabular-nums text-[#047857]">
-              {formatMoney(totalLineMoney)}
+            <p className="font-mono text-xs font-extrabold tabular-nums text-[#B94417] sm:text-sm">
+              {formatMoney(totalLineMoney)} · {packageWeightLabel}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openReviewsPanel(product.handle, product.title)}
+              className="rounded-full border border-[#192B46]/20 bg-[#FFF8F0] px-2.5 py-2 text-[11px] font-bold text-[#192B46]"
+            >
+              ★ Reseñas
+            </button>
             <button
               type="button"
               onClick={() => void handleAddToCart()}
               disabled={!isAvailable || adding || buyingNow}
               className="btn btn-primary h-10 px-3.5 text-xs"
             >
-              {added ? "¡Agregado!" : adding ? "..." : "+ Carrito"}
-            </button>
-            <button
-              type="button"
-              onClick={handleBuyNow}
-              disabled={!isAvailable || adding || buyingNow}
-              className="btn btn-secondary h-10 px-3 text-xs"
-            >
-              Comprar
+              {added ? "¡Agregado!" : adding ? "..." : "Comprar"}
             </button>
           </div>
         </div>

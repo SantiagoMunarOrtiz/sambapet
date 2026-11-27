@@ -17,10 +17,10 @@ import type {
   RecoveryReminderStage,
 } from "./types";
 
-export const CART_RECOVERY_CONSENT_TEXT_VERSION = "VIDECOL-CART-OPTIN-2026-11-24";
+export const CART_RECOVERY_CONSENT_TEXT_VERSION = "SAMBA-PET-CART-OPTIN-2026-11-25";
 export const CART_RECOVERY_CONSENT_SCOPE = "CART_RECOVERY_EMAIL";
 export const CART_RECOVERY_CONSENT_LABEL =
-  "Quiero que VIDECOL me recuerde por correo los productos que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.";
+  "Quiero que Samba Pet me recuerde por correo los productos para mi perro que deje en mi carrito. Puedo cancelar estos recordatorios cuando quiera.";
 
 const COLOMBIAN_PUBLIC_HOLIDAYS = new Set([
   "2026-01-01",
@@ -53,7 +53,6 @@ const COLOMBIAN_PUBLIC_HOLIDAYS = new Set([
  * - Domingos y festivos en Colombia: excluidos (false).
  */
 export function isWithinColombiaCommercialEmailWindow(timestampMs: number): boolean {
-  // Bogotá is permanently UTC-5 (no DST)
   const bogotaMs = timestampMs - 5 * 3600 * 1000;
   const bogotaDate = new Date(bogotaMs);
   const yyyy = bogotaDate.getUTCFullYear();
@@ -65,7 +64,7 @@ export function isWithinColombiaCommercialEmailWindow(timestampMs: number): bool
     return false;
   }
 
-  const dayOfWeek = bogotaDate.getUTCDay(); // 0 = Sunday, 1..5 = Mon..Fri, 6 = Saturday
+  const dayOfWeek = bogotaDate.getUTCDay();
   const hour = bogotaDate.getUTCHours();
   const minute = bogotaDate.getUTCMinutes();
   const decimalHour = hour + minute / 60;
@@ -150,8 +149,6 @@ export async function upsertPersistentCartSession(input: {
 
     const existing = db.abandonedCarts.find((c) => {
       if (c.status === "CONVERTED") return false;
-      // NEW-06: If caller supplied a sessionId, only allow mutating an existing cart
-      // that matches that exact sessionId (preventing unauthenticated overwrite/hijack by email alone).
       if (input.sessionId && input.sessionId.trim()) {
         return c.sessionId === input.sessionId.trim();
       }
@@ -161,7 +158,7 @@ export async function upsertPersistentCartSession(input: {
     if (existing) {
       const nextConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
       existing.customerEmail = cleanEmail;
-      existing.customerName = input.customerName?.trim() || existing.customerName || "Cliente VIDECOL";
+      existing.customerName = input.customerName?.trim() || existing.customerName || "Cliente Samba Pet";
       existing.customerPhone = input.customerPhone?.trim() ?? existing.customerPhone;
       if (nextConsent && !existing.marketingConsent) {
         existing.consentTimestampIso = nowIso;
@@ -191,7 +188,7 @@ export async function upsertPersistentCartSession(input: {
       sessionId,
       customerId: input.customerId ?? null,
       customerEmail: cleanEmail,
-      customerName: input.customerName?.trim() || "Cliente VIDECOL",
+      customerName: input.customerName?.trim() || "Cliente Samba Pet",
       customerPhone: input.customerPhone?.trim() ?? null,
       marketingConsent: grantedConsent,
       consentTimestampIso: grantedConsent ? nowIso : null,
@@ -261,7 +258,6 @@ export function markAbandonedCartConvertedInTx(
     }
   }
 
-  // Immediately cancel all pending scheduled reminders
   for (const job of cart.scheduledEmails) {
     if (job.status === "SCHEDULED" || job.status === "FAILED") {
       job.status = "CANCELLED";
@@ -315,7 +311,6 @@ export async function restoreAbandonedCartByToken(recoveryToken: string): Promis
       };
     }
 
-    // Revalidate live stock, current effective price, and subtotal without creating an order
     const revalidatedItems: AbandonedCartItem[] = [];
     let revalidatedSubtotalCop = 0;
     let revalidatedQty = 0;
@@ -417,19 +412,16 @@ export async function unsubscribeFromCartRecovery(input: {
       action: "CART_RECOVERY_UNSUBSCRIBED",
       entityType: "AbandonedCart",
       entityId: cleanEmail,
-      summary: `El destinatario ${cleanEmail} canceló la suscripción a recordatorios de carrito abandonado. Recordatorios pendientes cancelados.`,
+      summary: `El destinatario ${cleanEmail} canceló la suscripción a recordatorios de carrito abandonado en Samba Pet. Recordatorios pendientes cancelados.`,
     });
   });
 
   return { ok: true };
 }
 
-/**
- * Updates the configurable abandoned-cart intervals and retry rules.
- */
 export async function updateAbandonedCartConfig(
   partial: Partial<AbandonedCartConfig>,
-  actorEmail = "admin@quavite.co",
+  actorEmail = "admin@sambapet.co",
 ): Promise<AbandonedCartConfig> {
   return commerceDb.withTransaction((db, outbox) => {
     db.abandonedCartConfig = {
@@ -465,11 +457,6 @@ export async function updateAbandonedCartConfig(
   });
 }
 
-/**
- * Evaluates all active/abandoned carts, detects newly abandoned carts after the
- * configured inactivity period, schedules the 3-stage recovery sequence (1h, 24h, 72h),
- * and dispatches due recovery emails with idempotency and retry handling.
- */
 export async function evaluateAndProcessAbandonedCarts(options?: {
   nowMs?: number;
   simulateEmailFailure?: boolean;
@@ -495,7 +482,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
   let suspendedByPendingOrderCount = 0;
   let deferredByLegalWindowCount = 0;
 
-  // Step 1: Detect abandoned carts and schedule recovery jobs in an ACID transaction
   const dueJobsToSend = await commerceDb.withTransaction((db) => {
     const cfg = db.abandonedCartConfig;
     const inactivityMs = cfg.inactivityThresholdMinutes * 60 * 1000;
@@ -514,7 +500,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
     for (const cart of db.abandonedCarts) {
       const cleanEmail = cart.customerEmail.toLowerCase();
 
-      // Exclude carts if customer already completed an order after cart creation
       const completedOrder = db.orders.find(
         (o) =>
           o.customerEmail.toLowerCase() === cleanEmail &&
@@ -537,7 +522,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         continue;
       }
 
-      // Check unsubscribe state
       if (cart.unsubscribed || db.unsubscribedEmails.includes(cleanEmail)) {
         cart.unsubscribed = true;
         cart.status = "UNSUBSCRIBED";
@@ -550,8 +534,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         continue;
       }
 
-      // Suspend campaign if the customer has a pending/on_hold transfer, a registered COD order,
-      // or an active 30-minute gateway payment reservation (these belong to order follow-up, not cart recovery!)
       const hasPendingOrderOrTransfer = db.orders.some((o) => {
         if (o.customerEmail.toLowerCase() !== cleanEmail) return false;
         if (o.status === "cancelled" || o.paymentStatus === "failed" || o.paymentStatus === "expired") {
@@ -581,7 +563,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
       const lastActiveMs = Date.parse(cart.lastActivityAt);
       const elapsedMs = nowMs - lastActiveMs;
 
-      // Detect abandonment after inactivity threshold
       if (cart.status === "ACTIVE" && elapsedMs >= inactivityMs) {
         cart.status = "ABANDONED";
         cart.abandonedAt = nowIso;
@@ -589,7 +570,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         newlyDetectedCount += 1;
       }
 
-      // Filter items to those currently in stock (omit out-of-stock items from invitations)
       const inStockItems = cart.items.filter(
         (it) => getVariantAvailableStock(db, it.variantId, undefined, nowMs) > 0,
       );
@@ -601,7 +581,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
         0,
       );
 
-      // Schedule reminder sequence if abandoned & marketing consent granted
       if (
         (cart.status === "ABANDONED" || cart.status === "RECOVERED") &&
         cart.marketingConsent &&
@@ -611,7 +590,7 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
           options?.pilotTwoStage2h48h
             ? [
                 { stage: 1, offsetHours: 2 },
-                { stage: 2, offsetHours: 50 }, // 2h + 48h after first email
+                { stage: 2, offsetHours: 50 },
               ]
             : [
                 { stage: 1, offsetHours: cfg.firstReminderHours },
@@ -657,7 +636,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
           }
         }
 
-        // Collect due jobs that haven't been sent yet
         for (const job of cart.scheduledEmails) {
           if (cart.remindersSent.includes(job.stage)) continue;
           const isDue = Date.parse(job.scheduledFor) <= nowMs;
@@ -689,7 +667,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
     return dueList;
   });
 
-  // Step 2: Dispatch due emails and record delivery / retry state
   let emailsSentCount = 0;
   let emailsFailedCount = 0;
 
@@ -761,9 +738,6 @@ export async function evaluateAndProcessAbandonedCarts(options?: {
   };
 }
 
-/**
- * Computes real-time Abandoned Cart & Recovery Email analytics from the database.
- */
 export function computeAbandonedCartAnalytics(
   db: CommerceDatabaseState,
 ): AbandonedCartAnalytics {

@@ -23,8 +23,8 @@ import { EMPTY_CART, type Cart, type CartLine } from "@/lib/shopify/types";
  * Checkout always redirects to Shopify's hosted checkout (`checkoutUrl`).
  */
 
-const CART_COOKIE = "quavite_cart";
-const DEV_CART_COOKIE = "quavite_dev_cart";
+const CART_COOKIE = "sambapet_cart_v1";
+const DEV_CART_COOKIE = "sambapet_dev_cart_v1";
 const COOKIE_OPTS = {
   httpOnly: true,
   sameSite: "lax" as const,

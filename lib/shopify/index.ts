@@ -5,7 +5,6 @@ import {
   mapEnterpriseProductToStorefrontProduct,
   STOREFRONT_COLLECTIONS,
 } from "@/lib/commerce/engine";
-import { generateStorefrontReviews357 } from "@/lib/reviews/simulation-357";
 import { isShopifyConfigured, storefrontFetch } from "./client";
 import {
   COLLECTION_PRODUCTS_QUERY,
@@ -42,19 +41,7 @@ function normalizeProduct(raw: RawProduct): Product {
   };
 }
 
-/* ---------------- Catalog reads (backed by Quavite Enterprise Commerce DB) ---------------- */
-
-const isDiscontinuedTitaniumProduct = (p: {
-  id?: string;
-  reference?: string;
-  handle?: string;
-  title?: string;
-}) =>
-  p.id === "prod-fil-002" ||
-  p.reference === "FIL-002" ||
-  (p.handle ?? "").toLowerCase().includes("titanium") ||
-  (p.handle ?? "").toLowerCase().includes("titanio") ||
-  (p.title ?? "").toLowerCase().includes("titanio");
+/* ---------------- Catalog reads (backed by Samba Pet Enterprise Commerce DB) ---------------- */
 
 export async function getProducts(opts: { first?: number; query?: string } = {}): Promise<Product[]> {
   const first = opts.first ?? 48;
@@ -63,10 +50,10 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
     return commerceDb.read((db) => {
       const storefrontDb = {
         ...db,
-        reviews: generateStorefrontReviews357(db.reviews),
+        reviews: (db.reviews ?? []).filter((r) => !r.isTestData),
       };
       const activeProducts = sortProductsWaterFilterFirst(
-        storefrontDb.products.filter((p) => p.status === "ACTIVE" && !isDiscontinuedTitaniumProduct(p)),
+        storefrontDb.products.filter((p) => p.status === "ACTIVE"),
       ).map((p) => mapEnterpriseProductToStorefrontProduct(storefrontDb, p));
       const q = opts.query?.toLowerCase().trim();
       const filtered = q
@@ -89,11 +76,11 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
 }
 
 const PRODUCT_HANDLE_ALIASES: Record<string, string> = {
-  "videcol-chrome-pro": "quavite-chrome-pro",
-  "purificador-grifo-videcol": "quavite-chrome-pro",
-  "quavite-titanium-matte": "quavite-chrome-pro",
-  "videcol-titanium-matte": "quavite-chrome-pro",
-  "purificador-grifo-videcol-titanio-mate": "quavite-chrome-pro",
+  "galletas-de-higado": "galletas-de-higado-samba-pet",
+  "alimento-seco-perros": "alimento-seco-horneado-perros-samba-pet",
+  "pouch-dispensador": "pouch-dispensador-hermetico-paseo-samba-pet",
+  "quavite-chrome-pro": "galletas-de-higado-samba-pet",
+  "cartucho-aragon-multietapa": "alimento-seco-horneado-perros-samba-pet",
 };
 
 export async function getProduct(handle: string): Promise<Product | null> {
@@ -103,7 +90,7 @@ export async function getProduct(handle: string): Promise<Product | null> {
     return commerceDb.read((db) => {
       const storefrontDb = {
         ...db,
-        reviews: generateStorefrontReviews357(db.reviews),
+        reviews: (db.reviews ?? []).filter((r) => !r.isTestData),
       };
       const ep = storefrontDb.products.find(
         (p) => (p.handle === canonicalHandle || p.handle === handle) && p.status === "ACTIVE",
@@ -125,24 +112,33 @@ export async function getCollections(): Promise<Collection[]> {
   return data.collections.nodes.filter((c) => c.handle !== "frontpage");
 }
 
+const COLLECTION_HANDLE_ALIASES: Record<string, string> = {
+  "snacks-horneados": "snacks-y-galletas",
+  "cajas-mayoristas": "kits-caninos",
+};
+
 export async function getCollectionWithProducts(
   handle: string,
 ): Promise<{ collection: Collection; products: Product[] } | null> {
+  const canonicalHandle = COLLECTION_HANDLE_ALIASES[handle] ?? handle;
   if (!isShopifyConfigured) {
-    const collection = STOREFRONT_COLLECTIONS.find((c) => c.handle === handle);
+    const collection = STOREFRONT_COLLECTIONS.find(
+      (c) => c.handle === canonicalHandle || c.handle === handle,
+    );
     if (!collection) return null;
     await commerceDb.ensureHydrated();
     const products = commerceDb.read((db) => {
       const storefrontDb = {
         ...db,
-        reviews: generateStorefrontReviews357(db.reviews),
+        reviews: (db.reviews ?? []).filter((r) => !r.isTestData),
       };
       return sortProductsWaterFilterFirst(
         storefrontDb.products.filter(
           (p) =>
             p.status === "ACTIVE" &&
-            !isDiscontinuedTitaniumProduct(p) &&
-            (p.collections.includes(handle) || p.category === collection.title),
+            (p.collections.includes(canonicalHandle) ||
+              p.collections.includes(handle) ||
+              p.category === collection.title),
         ),
       ).map((p) => mapEnterpriseProductToStorefrontProduct(storefrontDb, p));
     });

@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
-import { CheckIcon, SearchIcon } from "@/components/ui/Icons";
+import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
+import { SearchIcon } from "@/components/ui/Icons";
 import { getProductRatingSummary } from "@/lib/reviews/data";
 import type { Product } from "@/lib/shopify/types";
 import { sortProductsWaterFilterFirst } from "@/lib/utils";
 
-export type PriceBand = "ALL" | "UNDER_100K" | "100K_TO_220K" | "OVER_220K";
+export type PresentationFilter = "ALL" | "UNIT_ONLY" | "BOX_PACK";
 export type SortOption =
   | "FEATURED"
   | "PRICE_ASC"
@@ -22,71 +23,31 @@ export interface CatalogExplorerClientProps {
 }
 
 /**
- * Phase 8 & 9 — VIDECOL Interactive Catalog Explorer:
- * - Instant search by product title, SKU, reference, category, or description.
- * - Filters by business line, category, COP price range, and real-time stock availability.
- * - Sorts by featured/popularity, price ascending/descending, verified rating, and newest.
- * - Renders an equal-height responsive 3-column grid (`items-stretch` + `flex h-full`).
+ * SAMBA PET Interactive Dog Product Catalog Explorer:
+ * - Instant search by product title, SKU, reference, category, or dog size/ingredient.
+ * - Filters by confirmed dog product category, presentation (unit vs. box), and real-time stock.
  */
 export function CatalogExplorerClient({
   products,
-  initialLine = "ALL",
   initialCategory = "ALL",
 }: CatalogExplorerClientProps) {
-  const [selectedLine, setSelectedLine] = useState<
-    "ALL" | "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS"
-  >(initialLine);
+  const { openFoodFinder, openDistributorForm } = useSambaPetExperience();
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [searchQuery, setSearchQuery] = useState("");
-  const [priceBand, setPriceBand] = useState<PriceBand>("ALL");
+  const [presentationFilter, setPresentationFilter] = useState<PresentationFilter>("ALL");
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>("FEATURED");
-  const [couponInput, setCouponInput] = useState("VIDECOL5");
-  const [couponApplied, setCouponApplied] = useState(false);
-
-  useEffect(() => {
-    const syncCoupon = () => {
-      try {
-        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1") ?? "";
-        setCouponApplied(saved.trim().toUpperCase() === "VIDECOL5");
-      } catch {
-        // Ignore storage error
-      }
-    };
-    const rafId = window.requestAnimationFrame(syncCoupon);
-    window.addEventListener("videcol-coupon-change", syncCoupon);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener("videcol-coupon-change", syncCoupon);
-    };
-  }, []);
-
-  const waterFilterProducts = useMemo(
-    () =>
-      products.filter((p) => (p.businessLine ?? "WATER_FILTERS") === "WATER_FILTERS"),
-    [products],
-  );
-  const ecologicalProducts = useMemo(
-    () => products.filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS"),
-    [products],
-  );
-
-  const lineFilteredProducts = useMemo(() => {
-    if (selectedLine === "WATER_FILTERS") return waterFilterProducts;
-    if (selectedLine === "ECOLOGICAL_PRODUCTS") return ecologicalProducts;
-    return products;
-  }, [products, selectedLine, waterFilterProducts, ecologicalProducts]);
 
   const availableCategories = useMemo(
     () =>
       Array.from(
         new Set(
-          lineFilteredProducts
+          products
             .map((p) => p.category ?? p.productType)
             .filter((v): v is string => Boolean(v)),
         ),
       ),
-    [lineFilteredProducts],
+    [products],
   );
 
   const effectiveCategory =
@@ -97,12 +58,20 @@ export function CatalogExplorerClient({
   const filteredAndSortedProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const matches = lineFilteredProducts.filter((p) => {
+    const matches = products.filter((p) => {
       if (
         effectiveCategory !== "ALL" &&
         (p.category ?? p.productType) !== effectiveCategory
       ) {
         return false;
+      }
+
+      if (presentationFilter === "BOX_PACK") {
+        const hasBox = p.variants.some((v) => (v.unitsPerPack ?? 1) > 1);
+        if (!hasBox) return false;
+      } else if (presentationFilter === "UNIT_ONLY") {
+        const hasUnit = p.variants.some((v) => (v.unitsPerPack ?? 1) === 1);
+        if (!hasUnit) return false;
       }
 
       if (onlyInStock) {
@@ -114,16 +83,6 @@ export function CatalogExplorerClient({
           return false;
         }
       }
-
-      const minPrice = Number(p.priceRange.minVariantPrice.amount ?? 0);
-      if (priceBand === "UNDER_100K" && minPrice > 100000) return false;
-      if (
-        priceBand === "100K_TO_220K" &&
-        (minPrice < 100000 || minPrice > 220000)
-      ) {
-        return false;
-      }
-      if (priceBand === "OVER_220K" && minPrice <= 220000) return false;
 
       if (q) {
         const skuBlob = p.variants.map((v) => `${v.sku ?? ""} ${v.title}`).join(" ");
@@ -161,148 +120,116 @@ export function CatalogExplorerClient({
 
     return sorted;
   }, [
-    lineFilteredProducts,
+    products,
     effectiveCategory,
+    presentationFilter,
     onlyInStock,
-    priceBand,
     searchQuery,
     sortBy,
   ]);
 
   const hasActiveFilters =
-    selectedLine !== "ALL" ||
     effectiveCategory !== "ALL" ||
+    presentationFilter !== "ALL" ||
     searchQuery.trim() !== "" ||
-    priceBand !== "ALL" ||
     onlyInStock ||
     sortBy !== "FEATURED";
 
   const resetAllFilters = () => {
-    setSelectedLine("ALL");
     setSelectedCategory("ALL");
+    setPresentationFilter("ALL");
     setSearchQuery("");
-    setPriceBand("ALL");
     setOnlyInStock(false);
     setSortBy("FEATURED");
   };
 
   return (
     <div className="space-y-6">
-      {/* Panel Consolidado de Búsqueda, Líneas, Categorías, Precios y Ordenamiento */}
-      <div className="mt-3 rounded-2xl border border-[#047857]/20 bg-white p-4 shadow-2xs sm:mt-4 sm:p-5">
+      <div className="mt-3 rounded-2xl border border-[#192B46]/15 bg-white p-4 shadow-2xs sm:mt-4 sm:p-6">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <p className="eyebrow text-[#047857]">VIDECOL · Catálogo Oficial</p>
-              <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
-                🚚 Envío gratis pagando en línea · Pago Contra Entrega en toda Colombia
+              <p className="eyebrow text-[#B94417]">SAMBA PET · Catálogo Confirmado para Perros</p>
+              <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 text-[11px] font-semibold text-[#192B46]">
+                🚚 Envío gratis pagando en línea · Venta por unidad y por caja mayorista
               </span>
             </div>
-            <h1 className="display-m mt-1 text-ink">
-              {selectedLine === "WATER_FILTERS"
-                ? "Filtros de Agua y Cartuchos Originales"
-                : selectedLine === "ECOLOGICAL_PRODUCTS"
-                  ? "Desechables Ecológicos y Compostables"
-                  : "Catálogo Oficial VIDECOL"}
+            <h1 className="display-m mt-1 text-[#192B46]">
+              {effectiveCategory === "ALL"
+                ? "Productos Industriales para Perros · Samba Pet"
+                : `${effectiveCategory} para Perros · Samba Pet`}
             </h1>
-            <p className="mt-1 max-w-2xl text-xs text-mute sm:text-sm">
-              {selectedLine === "WATER_FILTERS"
-                ? "Purificador de grifo VIDECOL (Tecnología Geyser Euro) en cromo quirúrgico con cartuchos originales Geyser Aragon de 3.000 L."
-                : selectedLine === "ECOLOGICAL_PRODUCTS"
-                  ? "Desechables ecológicos 100% biodegradables y compostables: vasos, contenedores en bagazo de caña, cubiertos CPLA y bolsas de fécula de maíz."
-                  : "Explora nuestras dos líneas de negocio con precios en pesos colombianos (COP) y disponibilidad en tiempo real."}
+            <p className="mt-1 max-w-2xl text-xs text-[#273447] sm:text-sm">
+              Filtra nuestras dos líneas principales: <strong>Alimento Seco</strong> horneado (comida diaria completa) y <strong>Snacks y Galletas</strong> de hígado horneadas (premios y entrenamiento), con peso del empaque, precio por kilo y stock en tiempo real.
             </p>
           </div>
 
-          {/* Selector Principal de Línea de Negocio (Deslizable en Mobile y Tablet) */}
-          <div
-            role="tablist"
-            aria-label="Línea de negocio"
-            className="no-scrollbar -mx-1 flex w-full snap-x snap-mandatory items-center gap-2 overflow-x-auto px-1 pb-1 lg:w-auto lg: pb-0"
-          >
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              role="tab"
-              aria-selected={selectedLine === "ALL"}
-              onClick={() => {
-                setSelectedLine("ALL");
-                setSelectedCategory("ALL");
-              }}
-              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "ALL"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
-              }`}
+              onClick={openFoodFinder}
+              className="btn btn-primary min-h-10 px-4 text-xs"
             >
-              Todas las líneas ({products.length})
+              🐾 Encuentra su alimento
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={selectedLine === "WATER_FILTERS"}
-              onClick={() => {
-                setSelectedLine("WATER_FILTERS");
-                setSelectedCategory("ALL");
-              }}
-              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "WATER_FILTERS"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
-              }`}
+              onClick={openDistributorForm}
+              className="btn btn-secondary min-h-10 px-4 text-xs"
             >
-              💧 Filtros de agua ({waterFilterProducts.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedLine === "ECOLOGICAL_PRODUCTS"}
-              onClick={() => {
-                setSelectedLine("ECOLOGICAL_PRODUCTS");
-                setSelectedCategory("ALL");
-              }}
-              className={`shrink-0 snap-start rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "ECOLOGICAL_PRODUCTS"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-2xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
-              }`}
-            >
-              🌱 Desechables ecológicos ({ecologicalProducts.length})
+              Quiero ser distribuidor
             </button>
           </div>
         </div>
 
-        {/* Barra de Búsqueda, Stock y Ordenamiento (Sin selector de rangos de precio) */}
+        {/* Barra de Búsqueda, Presentación, Stock y Ordenamiento */}
         <div className="mt-4 grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative sm:col-span-2 lg:col-span-7">
+          <div className="relative sm:col-span-2 lg:col-span-5">
             <label htmlFor="catalog-search-input" className="sr-only">
-              Buscar por nombre, SKU o categoría
+              Buscar alimentos para perros por nombre, SKU, etapa o ingrediente
             </label>
             <input
               id="catalog-search-input"
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por nombre, SKU (ej. FIL-001), categoría o beneficio…"
-              className="h-10 w-full rounded-xl border border-emerald-950/15 bg-bone/60 pl-3.5 pr-9 text-xs text-ink placeholder:text-mute focus:border-[#047857] focus:bg-white focus:outline-none"
+              placeholder="Buscar alimento seco, galletas de hígado, cachorros, SKU (ej. ALI-001)…"
+              className="h-10 w-full rounded-xl border border-[#192B46]/20 bg-[#FFF8F0] pl-3.5 pr-9 text-xs text-[#192B46] placeholder:text-[#273447]/65 focus:border-[#B94417] focus:bg-white focus:outline-none"
             />
-            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute">
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#273447]">
               <SearchIcon size={15} />
             </span>
           </div>
 
+          <div className="lg:col-span-3">
+            <label htmlFor="catalog-presentation-select" className="sr-only">
+              Filtrar por presentación
+            </label>
+            <select
+              id="catalog-presentation-select"
+              value={presentationFilter}
+              onChange={(e) => setPresentationFilter(e.target.value as PresentationFilter)}
+              className="h-10 w-full rounded-xl border border-[#192B46]/20 bg-white px-3 text-xs font-semibold text-[#192B46] focus:border-[#B94417] focus:outline-none"
+            >
+              <option value="ALL">Presentación: Unidad y Caja</option>
+              <option value="UNIT_ONLY">Con venta por unidad individual</option>
+              <option value="BOX_PACK">Con presentación por caja / pack</option>
+            </select>
+          </div>
+
           <div className="lg:col-span-2">
-            <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-3 text-xs font-semibold text-ink">
+            <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[#192B46]/20 bg-white px-3 text-xs font-semibold text-[#192B46]">
               <input
                 type="checkbox"
                 checked={onlyInStock}
                 onChange={(e) => setOnlyInStock(e.target.checked)}
-                className="size-3.5 accent-[#047857]"
+                className="size-3.5 accent-[#B94417]"
               />
-              <span className="truncate">Solo disponibles</span>
+              <span className="truncate">Solo en stock</span>
             </label>
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-2">
             <label htmlFor="catalog-sort-select" className="sr-only">
               Ordenar productos
             </label>
@@ -310,33 +237,32 @@ export function CatalogExplorerClient({
               id="catalog-sort-select"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="h-10 w-full rounded-xl border border-emerald-950/15 bg-white px-3 text-xs font-semibold text-ink focus:border-[#047857] focus:outline-none"
+              className="h-10 w-full rounded-xl border border-[#192B46]/20 bg-white px-3 text-xs font-semibold text-[#192B46] focus:border-[#B94417] focus:outline-none"
             >
               <option value="FEATURED">Ordenar: Destacados</option>
               <option value="PRICE_ASC">Precio: menor a mayor</option>
               <option value="PRICE_DESC">Precio: mayor a menor</option>
-              <option value="RATING_DESC">Mejor calificados</option>
               <option value="NEWEST">Más recientes</option>
             </select>
           </div>
         </div>
 
-        {/* Fila Deslizable de Categorías y Contador de Resultados (Mobile, Tablet & Desktop) */}
+        {/* Fila Deslizable de Categorías Confirmadas */}
         <div className="mt-3 flex flex-col justify-between gap-2.5 border-t border-line pt-3 sm:flex-row sm:items-center">
           <div className="no-scrollbar -mx-1 flex snap-x snap-mandatory items-center gap-1.5 overflow-x-auto px-1 py-0.5">
-            <span className="mr-1 shrink-0 text-[11px] font-bold uppercase tracking-wider text-mute">
-              Categoría:
+            <span className="mr-1 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#273447]">
+              Categorías:
             </span>
             <button
               type="button"
               onClick={() => setSelectedCategory("ALL")}
               className={`shrink-0 snap-start rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 effectiveCategory === "ALL"
-                  ? "border-[#047857] bg-[#047857] text-white"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
+                  ? "border-[#192B46] bg-[#192B46] text-white"
+                  : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417]"
               }`}
             >
-              Todas ({lineFilteredProducts.length})
+              Todas ({products.length})
             </button>
             {availableCategories.map((cat) => (
               <button
@@ -345,25 +271,25 @@ export function CatalogExplorerClient({
                 onClick={() => setSelectedCategory(cat)}
                 className={`shrink-0 snap-start rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   effectiveCategory === cat
-                    ? "border-[#047857] bg-[#047857] text-white"
-                    : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
+                    ? "border-[#192B46] bg-[#192B46] text-white"
+                    : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417]"
                 }`}
               >
-                {cat}
+                🐾 {cat}
               </button>
             ))}
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-mute sm:justify-end">
+          <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-[#273447] sm:justify-end">
             <span>
-              Mostrando <strong className="text-ink">{filteredAndSortedProducts.length}</strong>{" "}
+              Mostrando <strong className="text-[#192B46]">{filteredAndSortedProducts.length}</strong>{" "}
               {filteredAndSortedProducts.length === 1 ? "producto" : "productos"}
             </span>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="rounded-lg border border-[#047857]/30 bg-[#ECFDF5] px-2.5 py-1 text-xs font-bold text-[#047857] transition-colors hover:bg-[#047857] hover:text-white"
+                className="rounded-lg border border-[#B94417]/30 bg-[#FFF8F0] px-2.5 py-1 text-xs font-bold text-[#B94417] transition-colors hover:bg-[#B94417] hover:text-white"
               >
                 Limpiar filtros
               </button>
@@ -372,21 +298,20 @@ export function CatalogExplorerClient({
         </div>
       </div>
 
-      {/* Cuadrícula de Productos con Altura 100% Uniforme (1 col Mobile, 2 col Tablet, 3 col Desktop) */}
       {filteredAndSortedProducts.length === 0 ? (
-        <div className="rounded-2xl border border-emerald-950/12 bg-white py-14 text-center shadow-2xs">
-          <p className="display-s text-ink">
-            No encontramos productos con esos filtros.
+        <div className="rounded-2xl border border-[#192B46]/15 bg-white py-14 text-center shadow-2xs">
+          <p className="display-s text-[#192B46]">
+            No encontramos productos para perros con esos filtros.
           </p>
-          <p className="mx-auto mt-2 max-w-md text-xs text-mute sm:text-sm">
-            Intenta buscar con otro término o restablece los filtros para ver todo el catálogo oficial de VIDECOL.
+          <p className="mx-auto mt-2 max-w-md text-xs text-[#273447] sm:text-sm">
+            Intenta buscar otro término o restablece los filtros para ver todo el catálogo confirmado de Samba Pet.
           </p>
           <button
             type="button"
             onClick={resetAllFilters}
             className="btn btn-primary mt-5"
           >
-            Restablecer todos los filtros
+            Ver productos para perros
           </button>
         </div>
       ) : (

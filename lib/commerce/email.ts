@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import tls from "node:tls";
 import { getCustomerTokenSecret } from "./auth";
-import type { AbandonedCartItem, Order, RecoveryReminderStage } from "./types";
+import type {
+  AbandonedCartItem,
+  Order,
+  RecoveryReminderStage,
+  WholesaleQuoteLineItem,
+} from "./types";
 
 export interface TransactionalEmailInput {
   to: string;
@@ -26,10 +31,6 @@ export interface TransactionalEmailResult {
   error: string | null;
 }
 
-/**
- * Built-in zero-dependency TLS SMTP client (port 465 implicit TLS, e.g. smtp.gmail.com).
- * Allows sending real emails directly from munarsantiago1@gmail.com when SMTP_PASS / GMAIL_APP_PASSWORD is set.
- */
 async function sendViaDirectTlsSmtp(input: {
   host: string;
   port: number;
@@ -42,7 +43,6 @@ async function sendViaDirectTlsSmtp(input: {
   html: string;
   text: string;
 }): Promise<{ ok: boolean; messageId: string | null; error: string | null }> {
-  // MED-01: Strictly sanitize all SMTP envelope and header fields against CRLF / Command Injection
   const stripSmtpControl = (val: string) => val.replace(/[\r\n\0]/g, "").trim();
   const stripAngleAndControl = (val: string) => val.replace(/[\r\n\0<>]/g, "").trim();
 
@@ -98,7 +98,7 @@ async function sendViaDirectTlsSmtp(input: {
 
         if (step === 0 && code === 220) {
           step = 1;
-          sendLine("EHLO quavite.co");
+          sendLine("EHLO sambapet.co");
         } else if (step === 1 && code === 250) {
           step = 2;
           sendLine("AUTH LOGIN");
@@ -119,7 +119,7 @@ async function sendViaDirectTlsSmtp(input: {
           sendLine("DATA");
         } else if (step === 7 && code === 354) {
           step = 8;
-          const msgId = `<${crypto.randomUUID()}@quavite.co>`;
+          const msgId = `<${crypto.randomUUID()}@sambapet.co>`;
           const encodedSubject = `=?UTF-8?B?${Buffer.from(safeSubject, "utf8").toString("base64")}?=`;
           const headers = [
             `Message-ID: ${msgId}`,
@@ -162,9 +162,6 @@ function escapeHtml(str: string): string {
     .replace(/'/g, apos);
 }
 
-/**
- * Generates an HMAC-SHA256 unsubscribe token for an email address.
- */
 export function signUnsubscribeToken(email: string): string {
   const secret = getCustomerTokenSecret();
   return crypto
@@ -184,9 +181,6 @@ export function verifyUnsubscribeToken(email: string, token: string): boolean {
   }
 }
 
-/**
- * Generates an HMAC-SHA256 cart recovery token.
- */
 export function signCartRecoveryToken(cartId: string, customerEmail: string): string {
   const secret = getCustomerTokenSecret();
   const nonce = crypto.randomBytes(6).toString("hex");
@@ -227,7 +221,7 @@ export function verifyCartRecoveryTokenSignature(
 }
 
 /**
- * Renders the HTML & Plaintext template for an Abandoned Cart Recovery email.
+ * Renders the HTML & Plaintext template for a SAMBA PET Abandoned Cart Recovery email.
  */
 export function buildAbandonedCartRecoveryEmailTemplate(input: {
   customerName: string;
@@ -246,52 +240,31 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
   const recoveryUrl = `${baseUrl}/cart?recover=${encodeURIComponent(input.recoveryToken)}`;
   const unsubToken = signUnsubscribeToken(input.customerEmail);
   const unsubscribeUrl = `${baseUrl}/api/v1/cart/unsubscribe?email=${encodeURIComponent(input.customerEmail)}&token=${encodeURIComponent(unsubToken)}`;
+  const logoUrl = `${baseUrl}/brand/logo.png`;
 
-  const firstName = escapeHtml(input.customerName.trim().split(" ")[0] || "Cliente");
-  const hasWaterFilter = input.items.some(
-    (it) =>
-      it.sku.toUpperCase().startsWith("FIL-") ||
-      it.sku.toUpperCase().startsWith("KIT-") ||
-      it.productId === "prod-fil-001",
-  );
-  const eligibleSubtotalForVidecol5 = input.items.reduce((sum, it) => {
-    const skuUp = it.sku.toUpperCase();
-    return skuUp === "FIL-001-IND" || skuUp === "CAR-001-UNI"
-      ? sum + it.unitPriceCop * it.quantity
-      : sum;
-  }, 0);
-  const videcol5SavingsCop =
-    eligibleSubtotalForVidecol5 > 0 ? Math.round(eligibleSubtotalForVidecol5 * 0.05) : 0;
-  const compatibilityUrl = `${baseUrl}/products/quavite-chrome-pro#compatibilidad-grifo`;
+  const firstName = escapeHtml(input.customerName.trim().split(" ")[0] || "Tutor");
 
   const stageHeadlines: Record<
     RecoveryReminderStage,
     { subject: string; headline: string; intro: string }
   > = {
     1: {
-      subject: "Tu selección en VIDECOL",
-      headline: "¿Te quedó la duda de si encaja en tu grifo?",
+      subject: "Tu selección para tu perro en Samba Pet",
+      headline: "¿Necesitas ayuda eligiendo la presentación o talla para tu perro?",
       intro:
-        "Dejaste el Geyser Euro en tu carrito. Te ayudamos a revisar la boquilla antes de comprar: si quieres revisar la compatibilidad (rosca externa M22 × 1 o interna M24 × 1), responde con una foto de la punta del grifo de tu cocina o envíanosla por WhatsApp (+57 315 589 4782). Si ya la comprobaste, puedes retomar tu compra aquí.",
+        "Guardamos los productos para tu perro en tu carrito de Samba Pet. Si tienes dudas sobre qué medir en tu perro (peso en kg o contorno de pecho y cuello en cm) o sobre la presentación por unidad o caja, escríbenos por WhatsApp (+57 315 589 4782) o retoma tu pedido aquí.",
     },
-    2: hasWaterFilter
-      ? {
-          subject: "¿Este filtro sirve para tu grifo?",
-          headline: "¿Te quedó la duda de si encaja en tu grifo?",
-          intro:
-            "Dejaste el Geyser Euro (Ref. 61005 + Cartucho Aragon 30050) en tu carrito. Te ayudamos a revisar la boquilla antes de comprar: responde con una foto de la punta del grifo de tu cocina o envíanosla por WhatsApp (+57 315 589 4782). Si ya la comprobaste, puedes retomar tu compra aquí.",
-        }
-      : {
-          subject: "Comprueba si este repuesto corresponde a tu filtro",
-          headline: "Comprueba si este repuesto corresponde a tu filtro",
-          intro:
-            "Cuando llegue el momento del cambio, conserva el filtro y reemplaza el cartucho. Comprueba que tu equipo sea el Geyser Euro 61005 (este repuesto corresponde a la referencia Aragon 30050).",
-        },
-    3: {
-      subject: "Tu selección guardada en VIDECOL Colombia",
-      headline: "Tu selección sigue disponible en VIDECOL",
+    2: {
+      subject: "Los premios y nutrición de tu perro siguen reservados en Samba Pet",
+      headline: "Tu selección sigue lista para despacho en Samba Pet",
       intro:
-        "Puedes volver a tu carrito cuando quieras para revisar disponibilidad y métodos de envío en Colombia.",
+        "Recuerda que nuestros lotes horneados de galletas de hígado, alimento seco y accesorios de paseo se despachan con sello hermético de planta y envío gratis pagando en línea en toda Colombia.",
+    },
+    3: {
+      subject: "Último recordatorio de tu carrito guardado · Samba Pet Colombia",
+      headline: "Tus productos de Samba Pet siguen disponibles",
+      intro:
+        "Puedes volver a tu carrito cuando quieras para revisar disponibilidad, presentación (unidad o caja) y métodos de envío en Colombia.",
     },
   };
 
@@ -302,13 +275,13 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
       (item) => `
       <tr>
         <td style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
-          <strong style="color:#0b1520;font-size:14px;">${escapeHtml(item.productTitle)}</strong><br/>
-          <span style="color:#4e6375;font-size:12px;">${escapeHtml(item.variantTitle)} · SKU: ${escapeHtml(item.sku)}</span>
+          <strong style="color:#192b46;font-size:14px;">${escapeHtml(item.productTitle)}</strong><br/>
+          <span style="color:#273447;font-size:12px;">${escapeHtml(item.variantTitle)} · SKU: ${escapeHtml(item.sku)}</span>
         </td>
-        <td style="padding:12px 8px;border-bottom:1px solid #e2e8f0;text-align:center;color:#0b1520;font-size:13px;">
+        <td style="padding:12px 8px;border-bottom:1px solid #e2e8f0;text-align:center;color:#192b46;font-size:13px;">
           x${item.quantity}
         </td>
-        <td style="padding:12px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:#0b1520;font-size:13px;">
+        <td style="padding:12px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:#192b46;font-size:13px;">
           $${(item.unitPriceCop * item.quantity).toLocaleString("es-CO")} COP
         </td>
       </tr>`,
@@ -324,41 +297,30 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
     )
     .join("\n");
 
-  const savingsHtml =
-    videcol5SavingsCop > 0
-      ? `<div style="padding:12px 16px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;margin-bottom:16px;font-size:13px;color:#065f46;">
-          <strong>Bono público VIDECOL5 (-5%):</strong> Si sigue vigente, ahorras <strong>$${videcol5SavingsCop.toLocaleString("es-CO")} COP</strong> sobre tus unidades individuales elegibles (Subtotal con bono: <strong>$${(input.subtotalCop - videcol5SavingsCop).toLocaleString("es-CO")} COP</strong>).
-        </div>`
-      : "";
-
-  const compatibilityButtonHtml =
-    input.stage === 2 && hasWaterFilter
-      ? `<a href="${compatibilityUrl}" style="display:inline-block;background:#ffffff;color:#047857;border:2px solid #047857;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:999px;margin-right:10px;">
-          Ver compatibilidad
-        </a>`
-      : "";
-
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
-<body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
-      VIDECOL COLOMBIA · RECORDATORIO #${input.stage}
+<body style="margin:0;padding:24px;background:#fff8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#273447;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid rgba(25,43,70,0.14);border-radius:16px;padding:32px;">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+      <img src="${logoUrl}" alt="Logo Samba Pet" width="44" height="44" style="border-radius:999px;object-fit:contain;" />
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#b94417;">
+        SAMBA PET COLOMBIA · RECORDATORIO #${input.stage}
+      </div>
     </div>
-    <h1 style="margin:10px 0 12px;font-size:22px;line-height:1.25;color:#0b1520;">
+    <h1 style="margin:10px 0 12px;font-size:22px;line-height:1.25;color:#192b46;">
       Hola ${firstName}, ${copy.headline}
     </h1>
-    <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#4e6375;">
+    <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#273447;">
       ${copy.intro}
     </p>
 
     <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
       <thead>
         <tr>
-          <th style="text-align:left;font-size:11px;text-transform:uppercase;color:#4e6375;padding-bottom:8px;border-bottom:2px solid #0b1520;">Producto</th>
-          <th style="text-align:center;font-size:11px;text-transform:uppercase;color:#4e6375;padding-bottom:8px;border-bottom:2px solid #0b1520;">Cant.</th>
-          <th style="text-align:right;font-size:11px;text-transform:uppercase;color:#4e6375;padding-bottom:8px;border-bottom:2px solid #0b1520;">Total</th>
+          <th style="text-align:left;font-size:11px;text-transform:uppercase;color:#273447;padding-bottom:8px;border-bottom:2px solid #192b46;">Producto / Presentación</th>
+          <th style="text-align:center;font-size:11px;text-transform:uppercase;color:#273447;padding-bottom:8px;border-bottom:2px solid #192b46;">Cant.</th>
+          <th style="text-align:right;font-size:11px;text-transform:uppercase;color:#273447;padding-bottom:8px;border-bottom:2px solid #192b46;">Total</th>
         </tr>
       </thead>
       <tbody>
@@ -366,33 +328,26 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
       </tbody>
     </table>
 
-    ${savingsHtml}
-
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#e6eff6;border-radius:12px;margin-bottom:24px;">
-      <span style="font-size:13px;font-weight:600;color:#0b1520;">Subtotal de tu selección:</span>
-      <strong style="font-size:18px;color:#0b1520;">$${input.subtotalCop.toLocaleString("es-CO")} COP</strong>
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#f5ebdd;border-radius:12px;margin-bottom:24px;">
+      <span style="font-size:13px;font-weight:600;color:#192b46;">Subtotal de tu selección:</span>
+      <strong style="font-size:18px;color:#192b46;">$${input.subtotalCop.toLocaleString("es-CO")} COP</strong>
     </div>
 
     <div style="text-align:center;margin:28px 0;">
-      ${compatibilityButtonHtml}
-      <a href="${recoveryUrl}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
-        Volver a mi carrito
+      <a href="${recoveryUrl}" style="display:inline-block;background:#b94417;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
+        Volver a mi carrito en Samba Pet
       </a>
     </div>
 
     <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;text-align:center;">
-      Recibes este correo porque autorizaste voluntariamente recordatorios de carrito en VIDECOL PRODUCTOS ECOLÓGICOS SAS (Ley 1581 de 2012 y Ley 2300 de 2023).<br/>
-      <a href="${unsubscribeUrl}" style="color:#047857;text-decoration:underline;font-weight:700;">Cancelar estos recordatorios</a>
+      Recibes este correo porque autorizaste voluntariamente recordatorios de carrito en SAMBA PET S.A.S. (Ley 1581 de 2012 y Ley 2300 de 2023).<br/>
+      <a href="${unsubscribeUrl}" style="color:#b94417;text-decoration:underline;font-weight:700;">Cancelar estos recordatorios</a>
     </p>
   </div>
 </body>
 </html>`;
 
-  const text = `Hola ${input.customerName},\n\n${copy.headline}\n${copy.intro}\n\nProductos en tu carrito:\n${itemsText}\n\nSubtotal: $${input.subtotalCop.toLocaleString("es-CO")} COP${
-    videcol5SavingsCop > 0
-      ? `\nAhorro con bono público VIDECOL5 (-5%): -$${videcol5SavingsCop.toLocaleString("es-CO")} COP`
-      : ""
-  }\n\nVolver a mi carrito:\n${recoveryUrl}\n\nCancelar estos recordatorios:\n${unsubscribeUrl}`;
+  const text = `Hola ${input.customerName},\n\n${copy.headline}\n${copy.intro}\n\nProductos en tu carrito Samba Pet:\n${itemsText}\n\nSubtotal: $${input.subtotalCop.toLocaleString("es-CO")} COP\n\nVolver a mi carrito:\n${recoveryUrl}\n\nCancelar estos recordatorios:\n${unsubscribeUrl}`;
 
   return {
     subject: copy.subject,
@@ -404,7 +359,7 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
 }
 
 /**
- * Dispatches a transactional email via configured provider (Resend / SendGrid / Webhook)
+ * Dispatches a transactional email via configured provider (Resend / Gmail SMTP / SendGrid)
  * or records delivery deterministically in the transactional outbox ledger.
  */
 export async function sendTransactionalEmail(
@@ -422,9 +377,8 @@ export async function sendTransactionalEmail(
 
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   const configuredFrom = process.env.EMAIL_FROM_ADDRESS?.trim();
-  const fromAddress = configuredFrom || "Quavite Colombia <onboarding@resend.dev>";
+  const fromAddress = configuredFrom || "Samba Pet Colombia <onboarding@resend.dev>";
 
-  // 1. Resend Provider (with automatic fallback to onboarding@resend.dev if custom domain is not verified yet)
   if (resendApiKey) {
     try {
       let res = await fetch("https://api.resend.com/emails", {
@@ -452,7 +406,7 @@ export async function sendTransactionalEmail(
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            from: "Quavite Colombia <onboarding@resend.dev>",
+            from: "Samba Pet Colombia <onboarding@resend.dev>",
             to: [input.to],
             ...(input.replyTo ? { reply_to: input.replyTo } : {}),
             subject: input.subject,
@@ -491,7 +445,6 @@ export async function sendTransactionalEmail(
     }
   }
 
-  // 2. Direct Gmail / TLS SMTP Provider (when SMTP_PASS or GMAIL_APP_PASSWORD is set)
   const smtpUser = (
     process.env.SMTP_USER ??
     process.env.CONTACT_NOTIFICATION_EMAIL ??
@@ -509,7 +462,7 @@ export async function sendTransactionalEmail(
       port: smtpPort,
       user: smtpUser,
       pass: smtpPass,
-      from: `"Quavite Colombia" <${smtpUser}>`,
+      from: `"Samba Pet Colombia" <${smtpUser}>`,
       to: input.to,
       replyTo: input.replyTo,
       subject: input.subject,
@@ -527,7 +480,6 @@ export async function sendTransactionalEmail(
     }
   }
 
-  // 2. SendGrid Provider
   const sendgridKey = process.env.SENDGRID_API_KEY?.trim();
   if (sendgridKey) {
     try {
@@ -539,7 +491,7 @@ export async function sendTransactionalEmail(
         },
         body: JSON.stringify({
           personalizations: [{ to: [{ email: input.to }] }],
-          from: { email: "notificaciones@quavite.co", name: "Quavite Colombia" },
+          from: { email: "notificaciones@sambapet.co", name: "Samba Pet Colombia" },
           ...(input.replyTo ? { reply_to: { email: input.replyTo } } : {}),
           subject: input.subject,
           content: [
@@ -576,7 +528,6 @@ export async function sendTransactionalEmail(
     }
   }
 
-  // 3. Deterministic Transactional Outbox Ledger (Default when external keys are not configured)
   return {
     ok: true,
     provider: "OUTBOX_LEDGER",
@@ -587,8 +538,7 @@ export async function sendTransactionalEmail(
 }
 
 /**
- * Builds and dispatches a transactional Order & Payment Confirmation email to the customer
- * once their Wompi payment has been authoritatively verified as APPROVED.
+ * Builds and dispatches a transactional Order & Payment Confirmation email from SAMBA PET S.A.S.
  */
 export async function sendOrderConfirmationEmail(
   order: Order,
@@ -600,7 +550,8 @@ export async function sendOrderConfirmationEmail(
     "http://localhost:3000"
   ).replace(/\/$/, "");
   const trackingUrl = `${baseUrl}/rastrear?orden=${encodeURIComponent(order.orderNumber)}&token=${encodeURIComponent(order.trackingToken)}`;
-  const firstName = escapeHtml(order.customerName.trim().split(" ")[0] || "Cliente");
+  const logoUrl = `${baseUrl}/brand/logo.png`;
+  const firstName = escapeHtml(order.customerName.trim().split(" ")[0] || "Tutor");
   const txId = escapeHtml(
     options?.externalTransactionId ?? order.externalProviderRef ?? order.paymentTransactionRef,
   );
@@ -609,51 +560,62 @@ export async function sendOrderConfirmationEmail(
     .map(
       (i) => `
       <tr>
-        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0b1520;">
+        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:13px;color:#192b46;">
           <strong>${escapeHtml(i.productTitle)}</strong><br/>
-          <span style="font-size:11px;color:#4e6375;">${escapeHtml(i.variantTitle)} · SKU: ${escapeHtml(i.sku)}</span>
+          <span style="font-size:11px;color:#273447;">${escapeHtml(i.variantTitle)} · SKU: ${escapeHtml(i.sku)}${
+            (i.unitsPerPackSnapshot ?? 1) > 1
+              ? ` · (${i.unitsPerPackSnapshot} uds por presentación)`
+              : ""
+          }</span>
         </td>
-        <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:center;font-size:13px;">x${i.quantity}</td>
-        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;font-size:13px;">
+        <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:center;font-size:13px;color:#192b46;">x${i.quantity}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;font-size:13px;color:#192b46;">
           $${i.lineTotal.toLocaleString("es-CO")} COP
         </td>
       </tr>`,
     )
     .join("");
 
-  const subject = `Confirmación de Pedido VIDECOL · ${order.orderNumber} ($${order.total.toLocaleString("es-CO")} COP)`;
+  const subject = `Confirmación de Pedido Samba Pet · ${order.orderNumber} ($${order.total.toLocaleString("es-CO")} COP)`;
   const remainingBalance = order.remainingBalanceOnDeliveryCop ?? 0;
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
-<body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
-      VIDECOL PRODUCTOS ECOLÓGICOS SAS · ${escapeHtml(order.orderNumber)}
+<body style="margin:0;padding:24px;background:#fff8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#273447;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid rgba(25,43,70,0.14);border-radius:16px;padding:32px;">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+      <img src="${logoUrl}" alt="Logo Samba Pet" width="44" height="44" style="border-radius:999px;object-fit:contain;" />
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#b94417;">
+        SAMBA PET S.A.S. · NIT 901.782.450-3 · ${escapeHtml(order.orderNumber)}
+      </div>
     </div>
-    <h1 style="margin:10px 0 12px;font-size:22px;color:#0b1520;">
-      ¡Gracias por tu pedido en VIDECOL, ${firstName}!
+    <h1 style="margin:10px 0 12px;font-size:22px;color:#192b46;">
+      ¡Gracias por tu pedido en Samba Pet, ${firstName}!
     </h1>
-    <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#4e6375;">
-      Hemos registrado tu pedido en pesos colombianos (COP) (Referencia: <code>${escapeHtml(order.paymentTransactionRef)}</code> · Transacción: <code>${txId}</code>).
+    <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#273447;">
+      Hemos registrado y confirmado tu pedido para tu perro en pesos colombianos (COP) a favor de <strong>SAMBA PET S.A.S.</strong> (Referencia: <code>${escapeHtml(order.paymentTransactionRef)}</code> · Transacción: <code>${txId}</code>).
     </p>
 
     <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
       <tbody>${itemsRows}</tbody>
     </table>
 
-    <div style="padding:14px 16px;background:#ecfdf5;border-radius:12px;margin-bottom:24px;font-size:13px;">
+    <div style="padding:14px 16px;background:#f5ebdd;border-radius:12px;margin-bottom:24px;font-size:13px;color:#192b46;">
       <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-        <span>Envío (${escapeHtml(order.shippingAddress.city)}):</span>
+        <span>Subtotal productos:</span>
+        <strong>$${order.subtotal.toLocaleString("es-CO")} COP</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+        <span>Flete / Envío (${escapeHtml(order.shippingAddress.city)}):</span>
         <strong>${order.shippingCost === 0 ? "Envío gratis ($0 COP)" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:16px;border-top:1px solid #a7f3d0;padding-top:8px;">
+      <div style="display:flex;justify-content:space-between;font-size:16px;border-top:1px solid rgba(25,43,70,0.18);padding-top:8px;">
         <strong>Total Pedido (IVA incl.):</strong>
         <strong>$${order.total.toLocaleString("es-CO")} COP</strong>
       </div>
       ${
         remainingBalance > 0
-          ? `<div style="display:flex;justify-content:space-between;font-size:13px;color:#047857;padding-top:6px;">
+          ? `<div style="display:flex;justify-content:space-between;font-size:13px;color:#b94417;padding-top:6px;">
                <span>Saldo pendiente al recibir en casa:</span>
                <strong>$${remainingBalance.toLocaleString("es-CO")} COP</strong>
              </div>`
@@ -662,15 +624,19 @@ export async function sendOrderConfirmationEmail(
     </div>
 
     <div style="text-align:center;margin:24px 0;">
-      <a href="${trackingUrl}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
-        Rastrear Mi Pedido (${escapeHtml(order.orderNumber)}) →
+      <a href="${trackingUrl}" style="display:inline-block;background:#b94417;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 28px;border-radius:999px;">
+        Rastrear Mi Pedido Samba Pet (${escapeHtml(order.orderNumber)}) →
       </a>
     </div>
+
+    <p style="margin:16px 0 0;font-size:11px;color:#64748b;text-align:center;">
+      Atención posventa Samba Pet: WhatsApp +57 315 589 4782 · SAMBA PET S.A.S.
+    </p>
   </div>
 </body>
 </html>`;
 
-  const text = `Hola ${order.customerName},\n\nTu pedido VIDECOL ${order.orderNumber} por $${order.total.toLocaleString("es-CO")} COP (Envío: ${order.shippingCost === 0 ? "Envío gratis" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}) ha sido registrado.\n\nRastrea tu envío en tiempo real aquí:\n${trackingUrl}`;
+  const text = `Hola ${order.customerName},\n\nTu pedido Samba Pet ${order.orderNumber} por $${order.total.toLocaleString("es-CO")} COP (Flete: ${order.shippingCost === 0 ? "Envío gratis ($0 COP)" : `$${order.shippingCost.toLocaleString("es-CO")} COP`}) ha sido confirmado a nombre de SAMBA PET S.A.S.\n\nRastrea tu envío en tiempo real aquí:\n${trackingUrl}`;
 
   return sendTransactionalEmail({
     to: order.customerEmail,
@@ -683,9 +649,8 @@ export async function sendOrderConfirmationEmail(
 }
 
 /**
- * Sends a B2B / Wholesale / Supplier / Distributor inquiry notification email
- * directly to the merchant inbox (`CONTACT_NOTIFICATION_EMAIL`, defaulting to `munarsantiago1@gmail.com`).
- * Uses Resend or SendGrid when configured, and falls back to FormSubmit AJAX relay + Outbox Ledger.
+ * Sends a B2B / Wholesale Volume Quotation notification email ("Cotizar por volumen")
+ * with the full multi-reference breakdown to the Samba Pet commercial team and customer.
  */
 export async function sendB2BInquiryNotificationEmail(input: {
   inquiryId: string;
@@ -697,6 +662,9 @@ export async function sendB2BInquiryNotificationEmail(input: {
   productType: string;
   volume: string;
   message: string;
+  quoteItems?: WholesaleQuoteLineItem[];
+  estimatedSubtotalCop?: number;
+  appliedWholesaleTier?: string;
 }): Promise<TransactionalEmailResult> {
   const recipientEmail = (
     process.env.CONTACT_NOTIFICATION_EMAIL ??
@@ -704,69 +672,113 @@ export async function sendB2BInquiryNotificationEmail(input: {
     "munarsantiago1@gmail.com"
   ).trim();
 
-  const subject = `[VIDECOL · Formulario Interesado / Distribuidor] ${input.company} — ${input.name} (${input.volume})`;
+  const subject = `[Samba Pet · Cotización por Volumen] ${input.company} — ${input.name} (${input.volume})`;
   const submittedAt = new Date().toLocaleString("es-CO", { timeZone: "America/Bogota" });
   const cleanPhone = (input.phone ?? "").trim() || "No especificado";
+
+  const quoteLinesHtml =
+    input.quoteItems && input.quoteItems.length > 0
+      ? `<div style="margin-bottom:20px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#b94417;margin-bottom:8px;">
+            Referencias Seleccionadas en Cotizador por Volumen (${escapeHtml(input.appliedWholesaleTier ?? "Escala Mayorista")}):
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="border-bottom:2px solid #192b46;color:#192b46;">
+                <th style="text-align:left;padding:6px 4px;">SKU / Producto</th>
+                <th style="text-align:center;padding:6px 4px;">Cant.</th>
+                <th style="text-align:center;padding:6px 4px;">Uds Totales</th>
+                <th style="text-align:right;padding:6px 4px;">Subtotal Mayorista</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${input.quoteItems
+                .map(
+                  (line) => `
+                <tr style="border-bottom:1px solid #e2e8f0;">
+                  <td style="padding:8px 4px;color:#192b46;">
+                    <strong>[${escapeHtml(line.sku)}] ${escapeHtml(line.productTitle)}</strong><br/>
+                    <span style="color:#273447;font-size:11px;">${escapeHtml(line.variantTitle)} (${line.unitsPerPack} uds/presentación)</span>
+                  </td>
+                  <td style="padding:8px 4px;text-align:center;font-weight:700;">x${line.quantity}</td>
+                  <td style="padding:8px 4px;text-align:center;">${line.totalBaseUnits} uds</td>
+                  <td style="padding:8px 4px;text-align:right;font-weight:700;color:#192b46;">$${line.lineTotalCop.toLocaleString("es-CO")} COP</td>
+                </tr>`,
+                )
+                .join("")}
+            </tbody>
+          </table>
+          ${
+            input.estimatedSubtotalCop
+              ? `<div style="margin-top:10px;text-align:right;font-size:14px;font-weight:700;color:#192b46;">
+                   Total Estimado Cotización Mayorista: $${input.estimatedSubtotalCop.toLocaleString("es-CO")} COP
+                 </div>`
+              : ""
+          }
+        </div>`
+      : "";
 
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8" /></head>
-<body style="margin:0;padding:24px;background:#f4f8fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0b1520;">
-  <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #dbe5ee;border-radius:16px;padding:32px;">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;">
-      VIDECOL COLOMBIA · NUEVO CONTACTO / FORMULARIO INTERESADO · ${escapeHtml(input.inquiryId)}
+<body style="margin:0;padding:24px;background:#fff8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#273447;">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid rgba(25,43,70,0.14);border-radius:16px;padding:32px;">
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#b94417;">
+      SAMBA PET COLOMBIA · COTIZACIÓN POR VOLUMEN / MAYORISTA · ${escapeHtml(input.inquiryId)}
     </div>
-    <h1 style="margin:10px 0 8px;font-size:21px;color:#0b1520;">
+    <h1 style="margin:10px 0 8px;font-size:21px;color:#192b46;">
       ${escapeHtml(input.company)} — ${escapeHtml(input.name)}
     </h1>
-    <p style="margin:0 0 20px;font-size:13px;color:#4e6375;">
-      Recibido el ${escapeHtml(submittedAt)} (Hora Colombia) · Guardado en Base de Datos PostgreSQL (CRM Clientes)
+    <p style="margin:0 0 20px;font-size:13px;color:#273447;">
+      Recibido el ${escapeHtml(submittedAt)} (Hora Colombia) · Registrado en CRM Clientes y Cotizaciones Samba Pet
     </p>
 
     <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:13px;">
       <tbody>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;width:36%;"><strong>Contacto:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.name)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;width:36%;"><strong>Contacto:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;">${escapeHtml(input.name)}</td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Empresa / Negocio:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;"><strong>${escapeHtml(input.company)}</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Comercio / Veterinaria:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;"><strong>${escapeHtml(input.company)}</strong></td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Teléfono / WhatsApp:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#047857;"><strong>${escapeHtml(cleanPhone)}</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Teléfono / WhatsApp:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#b94417;"><strong>${escapeHtml(cleanPhone)}</strong></td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Correo Electrónico:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0284c7;">
-            <a href="mailto:${escapeHtml(input.email)}" style="color:#0284c7;text-decoration:underline;">${escapeHtml(input.email)}</a>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Correo Electrónico:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;">
+            <a href="mailto:${escapeHtml(input.email)}" style="color:#b94417;text-decoration:underline;">${escapeHtml(input.email)}</a>
           </td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Ciudad / Departamento:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.country)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Ciudad / Departamento:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;">${escapeHtml(input.country)}</td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Línea de Interés:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;">${escapeHtml(input.productType)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Línea Canina:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;">${escapeHtml(input.productType)}</td>
         </tr>
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#4e6375;"><strong>Volumen Estimado:</strong></td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0b1520;"><strong>${escapeHtml(input.volume)}</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#273447;"><strong>Escala / Volumen:</strong></td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#192b46;"><strong>${escapeHtml(input.volume)}</strong></td>
         </tr>
       </tbody>
     </table>
 
-    <div style="padding:16px;background:#ecfdf5;border-radius:12px;margin-bottom:24px;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#047857;margin-bottom:8px;">
-        Mensaje Completo del Formulario:
+    ${quoteLinesHtml}
+
+    <div style="padding:16px;background:#f5ebdd;border-radius:12px;margin-bottom:24px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#b94417;margin-bottom:8px;">
+        Detalle de la Solicitud Mayorista:
       </div>
-      <div style="font-size:14px;line-height:1.6;color:#0b1520;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
+      <div style="font-size:14px;line-height:1.6;color:#192b46;white-space:pre-wrap;">${escapeHtml(input.message)}</div>
     </div>
 
     <div style="text-align:center;">
-      <a href="mailto:${escapeHtml(input.email)}?subject=${encodeURIComponent(`Re: Solicitud VIDECOL — ${input.company}`)}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:999px;">
+      <a href="mailto:${escapeHtml(input.email)}?subject=${encodeURIComponent(`Re: Cotización Mayorista Samba Pet — ${input.company}`)}" style="display:inline-block;background:#b94417;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 24px;border-radius:999px;">
         Responder a ${escapeHtml(input.name)} →
       </a>
     </div>
@@ -774,9 +786,8 @@ export async function sendB2BInquiryNotificationEmail(input: {
 </body>
 </html>`;
 
-  const text = `NUEVA SOLICITUD / FORMULARIO INTERESADO VIDECOL (${input.inquiryId})\n\nContacto: ${input.name}\nEmpresa: ${input.company}\nTeléfono/WhatsApp: ${cleanPhone}\nCorreo: ${input.email}\nCiudad/Departamento: ${input.country}\nLínea de Interés: ${input.productType}\nVolumen Estimado: ${input.volume}\n\nMensaje:\n${input.message}\n`;
+  const text = `NUEVA COTIZACIÓN POR VOLUMEN SAMBA PET (${input.inquiryId})\n\nContacto: ${input.name}\nComercio: ${input.company}\nTeléfono/WhatsApp: ${cleanPhone}\nCorreo: ${input.email}\nCiudad/Departamento: ${input.country}\nLínea: ${input.productType}\nVolumen: ${input.volume}\n\nDetalle:\n${input.message}\n`;
 
-  // 1. If Resend, Gmail SMTP, or SendGrid is configured, use primary transactional email engine
   if (
     process.env.RESEND_API_KEY?.trim() ||
     process.env.SMTP_PASS?.trim() ||
@@ -793,57 +804,16 @@ export async function sendB2BInquiryNotificationEmail(input: {
       category: "B2B_INQUIRY",
     });
 
-    // Also send auto-acknowledgement to the prospective B2B client/supplier
     await sendTransactionalEmail({
       to: input.email,
-      subject: `Recibimos tu solicitud corporativa en Quavite Colombia (${input.company})`,
-      html: `<p>Hola <strong>${escapeHtml(input.name)}</strong>,</p><p>Hemos recibido tu solicitud corporativa para <strong>${escapeHtml(input.company)}</strong> (${escapeHtml(input.productType)} · ${escapeHtml(input.volume)}). Nuestro equipo de ingeniería comercial te responderá en menos de 24 horas hábiles.</p><p>Atentamente,<br/><strong>Quavite Colombia · Videcol Productos Ecológicos SAS</strong></p>`,
-      text: `Hola ${input.name},\n\nHemos recibido tu solicitud corporativa para ${input.company} (${input.productType} - ${input.volume}). Nuestro equipo te contactará en menos de 24 horas hábiles.\n\nQuavite Colombia`,
+      subject: `Recibimos tu cotización por volumen en Samba Pet Colombia (${input.company})`,
+      html: `<p>Hola <strong>${escapeHtml(input.name)}</strong>,</p><p>Hemos recibido tu solicitud de cotización por volumen para <strong>${escapeHtml(input.company)}</strong> (${escapeHtml(input.productType)} · ${escapeHtml(input.volume)}). Nuestro equipo comercial mayorista de <strong>SAMBA PET S.A.S.</strong> te responderá en menos de 24 horas hábiles.</p><p>Atentamente,<br/><strong>Samba Pet Colombia · SAMBA PET S.A.S.</strong></p>`,
+      text: `Hola ${input.name},\n\nHemos recibido tu cotización por volumen para ${input.company} (${input.productType} - ${input.volume}). Nuestro equipo mayorista de Samba Pet te contactará en menos de 24 horas hábiles.\n\nSamba Pet Colombia · SAMBA PET S.A.S.`,
       idempotencyKey: `b2b-ack-${input.inquiryId}`,
       category: "B2B_INQUIRY",
     }).catch(() => undefined);
 
     return primaryRes;
-  }
-
-  // 2. Zero-config FormSubmit AJAX delivery to recipientEmail (munarsantiago1@gmail.com)
-  try {
-    const formSubmitRes = await fetch(
-      `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Origin: process.env.NEXT_PUBLIC_SITE_URL || "https://empresa-millonaria.vercel.app",
-          Referer: process.env.NEXT_PUBLIC_SITE_URL || "https://empresa-millonaria.vercel.app/",
-        },
-        body: JSON.stringify({
-          _subject: subject,
-          _replyto: input.email,
-          _template: "table",
-          Referencia: input.inquiryId,
-          Nombre: input.name,
-          Empresa: input.company,
-          Correo_Corporativo: input.email,
-          Pais_Ciudad: input.country,
-          Linea_de_Interes: input.productType,
-          Volumen_Estimado: input.volume,
-          Mensaje: input.message,
-        }),
-      },
-    );
-    if (formSubmitRes.ok) {
-      return {
-        ok: true,
-        provider: "FORMSUBMIT",
-        messageId: `fs-${input.inquiryId}`,
-        deliveredAt: new Date().toISOString(),
-        error: null,
-      };
-    }
-  } catch {
-    // Fallback to Outbox Ledger below if offline
   }
 
   return sendTransactionalEmail({

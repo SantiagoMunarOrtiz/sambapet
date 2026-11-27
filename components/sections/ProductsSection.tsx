@@ -1,100 +1,45 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ProductCard } from "@/components/products/ProductCard";
-import { ArrowRight, CheckIcon } from "@/components/ui/Icons";
+import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
+import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
 import type { Collection, Product } from "@/lib/shopify/types";
 import { sortProductsWaterFilterFirst } from "@/lib/utils";
 
 /**
- * Sección 04 — Catálogo Dual VIDECOL:
- * 1. Filtros de agua y cartuchos de recambio (WATER_FILTERS)
- * 2. Productos ecológicos y compostables (ECOLOGICAL_PRODUCTS)
+ * Sección 02 — Catálogo Confirmado de Alimentos para Perros · SAMBA PET:
+ * 1. Alimento Seco Balanceado (Comida diaria completa)
+ * 2. Snacks y Galletas Horneadas (Galletas de Hígado)
  */
 export function ProductsSection({
   products,
-  collections,
 }: {
   products: Product[];
   collections: Collection[];
 }) {
   const sectionRef = useRef<HTMLElement>(null);
-  const [selectedLine, setSelectedLine] = useState<
-    "ALL" | "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS"
-  >("ALL");
-  const [couponInput, setCouponInput] = useState("VIDECOL5");
-  const [couponApplied, setCouponApplied] = useState(false);
-  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
+  const { openFoodFinder } = useSambaPetExperience();
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
 
-  useEffect(() => {
-    const syncCoupon = () => {
-      try {
-        const saved = window.sessionStorage.getItem("videcol_active_coupon_v1");
-        if (saved === null) {
-          window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
-          setCouponApplied(true);
-          setCouponInput("VIDECOL5");
-        } else {
-          const isVidecol5 = saved.trim().toUpperCase() === "VIDECOL5";
-          setCouponApplied(isVidecol5);
-          if (isVidecol5) {
-            setCouponInput("VIDECOL5");
-          }
-        }
-      } catch {
-        // Ignore storage error
-      }
-    };
-    const rafId = window.requestAnimationFrame(syncCoupon);
-    window.addEventListener("videcol-coupon-change", syncCoupon);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener("videcol-coupon-change", syncCoupon);
-    };
-  }, []);
-
-  const handleApplyHomepageCoupon = (codeToApply?: string) => {
-    const clean = (codeToApply ?? couponInput).trim().toUpperCase();
-    if (clean === "VIDECOL5") {
-      try {
-        window.sessionStorage.setItem("videcol_active_coupon_v1", "VIDECOL5");
-        window.dispatchEvent(new CustomEvent("videcol-coupon-change", { detail: "VIDECOL5" }));
-      } catch {
-        // Ignore storage error
-      }
-      setCouponInput("VIDECOL5");
-      setCouponApplied(true);
-      setCouponFeedback(
-        "¡Bono VIDECOL5 activado! El Purificador queda en $303.999 COP (-$16.000) y el Cartucho en $42.749 COP (-$2.250).",
-      );
-      setSelectedLine("WATER_FILTERS");
-    } else {
-      setCouponFeedback(
-        "Usa el código oficial VIDECOL5 para aplicar tu 5% de descuento en el filtro y el cartucho individual.",
-      );
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      const cat = (p.category ?? p.productType ?? "").trim();
+      if (cat) set.add(cat);
     }
-  };
+    return Array.from(set);
+  }, [products]);
 
   const filteredProducts = useMemo(() => {
     const prioritized = sortProductsWaterFilterFirst(products);
-    if (selectedLine === "ALL") return prioritized;
+    if (selectedCategory === "ALL") return prioritized;
     return prioritized.filter(
-      (p) => (p.businessLine ?? "WATER_FILTERS") === selectedLine,
+      (p) => (p.category ?? p.productType) === selectedCategory,
     );
-  }, [products, selectedLine]);
-
-  const waterCount = useMemo(
-    () =>
-      products.filter((p) => (p.businessLine ?? "WATER_FILTERS") === "WATER_FILTERS")
-        .length,
-    [products],
-  );
-  const ecoCount = useMemo(
-    () => products.filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS").length,
-    [products],
-  );
+  }, [products, selectedCategory]);
 
   useGSAP(
     () => {
@@ -143,100 +88,101 @@ export function ProductsSection({
       ref={sectionRef}
       id="products"
       aria-labelledby="products-heading"
-      className="relative w-full max-w-full overflow-hidden bg-bone py-14 text-ink sm:py-20 md:py-28"
+      className="relative w-full max-w-full overflow-hidden bg-[#FFF8F0] py-14 text-[#192B46] sm:py-20 md:py-28"
     >
       <div className="container-x">
         <div className="flex flex-col items-start justify-between gap-5 border-b border-line pb-8 md:flex-row md:items-end md:pb-12">
           <div>
-            <p className="eyebrow text-[#047857]">02 · Catálogo Oficial VIDECOL</p>
-            <h2 id="products-heading" className="display-l mt-2.5 text-ink sm:mt-3">
+            <p className="eyebrow text-[#B94417]">01 · Catálogo Oficial Samba Pet</p>
+            <h2 id="products-heading" className="display-l mt-2.5 text-[#192B46] sm:mt-3">
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Filtros de Agua y
+                  Productos Industriales
                 </span>
               </span>
               <span className="block overflow-hidden pb-1">
                 <span data-prod-heading className="block">
-                  Desechables Ecológicos.
+                  Para Tu Perro.
                 </span>
               </span>
             </h2>
-            <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-mute">
-              Dos líneas de negocio para tu hogar o empresa: purificadores de agua Geyser Aragon y línea de desechables ecológicos 100% compostables VIDECOL.
+            <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-[#273447]">
+              Elige la categoría, consulta qué medir en tu perro (en cm y kg) y selecciona presentación individual o caja mayorista con inventario en tiempo real.
             </p>
           </div>
 
-          <div className="flex w-full sm:w-auto">
+          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row">
+            <button
+              type="button"
+              onClick={openFoodFinder}
+              className="btn btn-primary w-full sm:w-auto"
+            >
+              🐾 Encuentra su alimento
+            </button>
             <Link
               href="/products"
-              className="btn arrow-link w-full bg-[#047857] text-white hover:bg-[#065f46] sm:w-auto"
+              className="btn btn-secondary arrow-link w-full sm:w-auto"
             >
-              Ver Catálogo Completo <ArrowRight />
+              Ver productos <ArrowRight />
             </Link>
           </div>
         </div>
 
-        {/* Selector Deslizable de Línea de Negocio (Optimizado para Mobile, Tablet y Desktop) */}
-        <div className="mt-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#047857]/20 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center">
+        {/* Selector Deslizable de Categorías Confirmadas de Samba Pet */}
+        <div className="mt-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#192B46]/15 bg-white p-3.5 shadow-2xs lg:flex-row lg:items-center">
           <div
             className="no-scrollbar -mx-1 flex w-full snap-x snap-mandatory items-center gap-2 overflow-x-auto px-1 pb-0.5 lg:w-auto lg:pb-0"
             role="tablist"
-            aria-label="Filtrar por línea de negocio"
+            aria-label="Filtrar por categoría de productos para perros"
           >
             <button
               type="button"
               role="tab"
-              aria-selected={selectedLine === "ALL"}
-              onClick={() => setSelectedLine("ALL")}
+              aria-selected={selectedCategory === "ALL"}
+              onClick={() => setSelectedCategory("ALL")}
               className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "ALL"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
+                selectedCategory === "ALL"
+                  ? "border-[#192B46] bg-[#192B46] text-white shadow-xs"
+                  : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417] hover:text-[#B94417]"
               }`}
             >
-              Todas las líneas ({products.length})
+              Todos los productos ({products.length})
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedLine === "WATER_FILTERS"}
-              onClick={() => setSelectedLine("WATER_FILTERS")}
-              className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "WATER_FILTERS"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
-              }`}
-            >
-              💧 Filtros de agua ({waterCount})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedLine === "ECOLOGICAL_PRODUCTS"}
-              onClick={() => setSelectedLine("ECOLOGICAL_PRODUCTS")}
-              className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
-                selectedLine === "ECOLOGICAL_PRODUCTS"
-                  ? "border-[#047857] bg-[#047857] text-white shadow-xs"
-                  : "border-[#047857]/30 bg-[#ECFDF5] text-[#047857] hover:border-[#065F46] hover:bg-[#D1FAE5]"
-              }`}
-            >
-              🌱 Desechables ecológicos ({ecoCount})
-            </button>
+            {categories.map((cat) => {
+              const count = products.filter((p) => (p.category ?? p.productType) === cat).length;
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`shrink-0 snap-start rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+                    active
+                      ? "border-[#192B46] bg-[#192B46] text-white shadow-xs"
+                      : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417] hover:text-[#B94417]"
+                  }`}
+                >
+                  🐾 {cat} ({count})
+                </button>
+              );
+            })}
           </div>
 
-          <p className="text-xs font-medium text-[#047857]">
-            🚚 Envío gratis pagando en línea · Pago Contra Entrega en toda Colombia.
+          <p className="text-xs font-semibold text-[#192B46]">
+            🚚 Envío gratis pagando en línea · Venta por unidad y por caja mayorista en toda Colombia.
           </p>
         </div>
 
-        {/* Grid de Productos: 1 columna en móvil (<640px), 2 en tablet (640px-1023px), 3 en escritorio (>=1024px) */}
+        {/* Grid de Productos */}
         <div
           data-prod-grid
           className="mt-7 grid grid-cols-1 items-stretch gap-5 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:mt-10 lg:grid-cols-3 lg:gap-8"
         >
-          {filteredProducts.slice(0, 24).map((product) => (
+          {filteredProducts.slice(0, 24).map((product, idx) => (
             <div key={product.id} data-prod-card className="flex h-full w-full">
-              <ProductCard product={product} priority={false} />
+              <ProductCard product={product} priority={idx < 3} />
             </div>
           ))}
         </div>

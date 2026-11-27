@@ -22,6 +22,7 @@ import {
   extractTrustedClientIp,
   hasPermission,
   isAdminHostAllowed,
+  isCanonicalOwnerId,
   isExecutiveAdminRole,
   isOwnerRole,
   recordLoginAttempt,
@@ -832,29 +833,29 @@ export async function switchAdminRoleAction(role: UserRole): Promise<AdminSessio
   }
 
   const baseRole = currentSession.baseRole ?? currentSession.role;
-  if (!isOwnerRole(baseRole) || currentSession.userId !== CANONICAL_OWNER_ID) {
+  if (!isOwnerRole(baseRole) || !isCanonicalOwnerId(currentSession.userId)) {
     throw new Error(
       `Acceso denegado: Solo una sesión autenticada originalmente como propietario canónico (OWNER) puede simular otros roles RBAC.`,
     );
   }
 
   const roleNames: Record<UserRole, { name: string; email: string }> = {
-    OWNER: { name: "Santi (Super Admin & Propietario Único · OWNER)", email: "munarsantiago1@gmail.com" },
-    SUPER_ADMIN: { name: "Santi (Super Admin & Propietario Único · OWNER)", email: "munarsantiago1@gmail.com" },
-    ADMIN_PRO: { name: "Cristian / Jennifer (Simulación Admin Pro)", email: "cristian@gmail.com" },
-    ADMIN: { name: "Laura Gómez (Simulación Administradora Operativa)", email: "gerencia@quavite.co" },
-    SALES_MANAGER: { name: "Andrés Pineda (Simulación Gerente Comercial)", email: "ventas@quavite.co" },
-    INVENTORY_MANAGER: { name: "Carlos Ruiz (Simulación Jefe de Inventario)", email: "inventario@quavite.co" },
-    WAREHOUSE_OPERATOR: { name: "Julián Mora (Simulación Operador Bodega BOG-01)", email: "bodega@quavite.co" },
-    SUPPORT: { name: "Diana Torres (Simulación Soporte & SAC)", email: "soporte@quavite.co" },
-    MARKETING: { name: "Equipo Marketing (Simulación Campañas & Conversión)", email: "marketing@videcol.co" },
-    VIEWER: { name: "Auditor Externo (Simulación Solo Lectura)", email: "auditoria@quavite.co" },
-    SERVICE_ACCOUNT: { name: "Cuenta de Servicio (Simulación Webhooks / Cron)", email: "service@quavite.co" },
+    OWNER: { name: currentSession.name || "Propietario · OWNER Samba Pet", email: currentSession.email || "munarsantiago1@gmail.com" },
+    SUPER_ADMIN: { name: currentSession.name || "Propietario · OWNER Samba Pet", email: currentSession.email || "munarsantiago1@gmail.com" },
+    ADMIN_PRO: { name: "Cristian (Simulación Admin Pro)", email: "cristian@gmail.com" },
+    ADMIN: { name: "Laura Gómez (Simulación Administradora Operativa)", email: "gerencia@sambapet.co" },
+    SALES_MANAGER: { name: "Andrés Pineda (Simulación Gerente Comercial)", email: "ventas@sambapet.co" },
+    INVENTORY_MANAGER: { name: "Carlos Ruiz (Simulación Jefe de Inventario)", email: "inventario@sambapet.co" },
+    WAREHOUSE_OPERATOR: { name: "Julián Mora (Simulación Operador Bodega BOG-01)", email: "bodega@sambapet.co" },
+    SUPPORT: { name: "Diana Torres (Simulación Soporte & SAC)", email: "soporte@sambapet.co" },
+    MARKETING: { name: "Equipo Marketing (Simulación Campañas & Conversión)", email: "marketing@sambapet.co" },
+    VIEWER: { name: "Auditor Externo (Simulación Solo Lectura)", email: "auditoria@sambapet.co" },
+    SERVICE_ACCOUNT: { name: "Cuenta de Servicio (Simulación Webhooks / Cron)", email: "service@sambapet.co" },
   };
 
   const info = roleNames[role];
   const session: AdminSession = {
-    userId: CANONICAL_OWNER_ID,
+    userId: currentSession.userId,
     email: info.email,
     name: info.name,
     role,
@@ -1510,6 +1511,169 @@ export async function searchPublicOrderTrackingAction(input: {
 }
 
 /**
+ * Public Previous Orders Lookup for 1-Click Reorder ("Volver a comprar")
+ * Returns the customer's previous orders with each item's exact variantId,
+ * presentation title, historical price, and live current valid price (precio vigente).
+ */
+export async function getCustomerPreviousOrdersForReorderAction(input?: {
+  query?: string;
+}) {
+  await commerceDb.ensureHydrated();
+  const q = (input?.query ?? "").trim().toLowerCase();
+
+  return commerceDb.read((db) => {
+    const resolveLiveVariantInfo = (
+      variantId: string,
+      sku: string,
+      fallbackPrice: number,
+    ) => {
+      const prod = db.products.find((p) =>
+        p.variants.some((v) => v.id === variantId || v.sku === sku),
+      );
+      const variant =
+        prod?.variants.find((v) => v.id === variantId || v.sku === sku) ??
+        prod?.variants[0];
+      const currentUnitPriceCop =
+        variant?.promotionalPrice ?? variant?.sellingPrice ?? fallbackPrice;
+      const weightGrams = variant?.weightGrams ?? 1000;
+      return {
+        variantId: variant?.id ?? variantId,
+        productHandle: prod?.handle ?? "galletas-de-higado-samba-pet",
+        productTitle: prod?.title ?? "Galletas de Hígado Horneadas para Perros · Samba Pet",
+        variantTitle:
+          variant?.title ?? "Bolsa Doypack Resellable x 200 g (1 Unidad · ~45 Galletas)",
+        sku: variant?.sku ?? sku,
+        imageUrl:
+          variant?.imageUrl ??
+          prod?.images[0]?.url ??
+          "/images/products/liver-biscuits-1.webp",
+        currentUnitPriceCop,
+        weightGrams,
+        availableForSale: Boolean(variant?.availableForSale ?? true),
+      };
+    };
+
+    const dbOrders = (db.orders ?? [])
+      .filter((o) => {
+        if (!q) return true;
+        return (
+          o.orderNumber.toLowerCase().includes(q) ||
+          o.customerEmail.toLowerCase().includes(q) ||
+          o.customerPhone.toLowerCase().includes(q) ||
+          o.customerName.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 6)
+      .map((o) => ({
+        orderId: o.id,
+        orderNumber: o.orderNumber,
+        createdAt: o.createdAt,
+        customerName: o.customerName,
+        destinationCity: o.shippingAddress.city,
+        statusLabel:
+          o.fulfillmentStatus === "fulfilled" ||
+          o.fulfillmentLifecycleStatus === "DELIVERED"
+            ? "Entregado"
+            : "Confirmado",
+        items: o.items.map((item) => {
+          const live = resolveLiveVariantInfo(
+            item.variantId,
+            item.sku,
+            item.unitPriceSnapshot,
+          );
+          return {
+            variantId: live.variantId,
+            productHandle: live.productHandle,
+            sku: live.sku,
+            title: item.productTitle || live.productTitle,
+            variantTitle: item.variantTitle || live.variantTitle,
+            quantity: item.quantity,
+            imageUrl: item.imageUrl || live.imageUrl,
+            historicalUnitPriceCop: item.unitPriceSnapshot,
+            currentUnitPriceCop: live.currentUnitPriceCop,
+            weightGrams: live.weightGrams,
+            availableForSale: live.availableForSale,
+          };
+        }),
+      }));
+
+    if (dbOrders.length > 0) {
+      return { ok: true as const, orders: dbOrders };
+    }
+
+    // Seed fallback previous orders so a returning tutor can immediately test "Volver a comprar"
+    const snk1 = resolveLiveVariantInfo("var-fil-001-ind", "SNK-001-UND", 24900);
+    const ali1 = resolveLiveVariantInfo("var-car-001-uni", "ALI-001-UND", 42900);
+    const aliPeq = resolveLiveVariantInfo("var-eco-001-p50", "ACC-001-SM", 23900);
+
+    return {
+      ok: true as const,
+      orders: [
+        {
+          orderId: "ord-prev-samba-101",
+          orderNumber: "ORD-2026-000101",
+          createdAt: "2026-11-18T14:20:00.000Z",
+          customerName: "Camila Restrepo",
+          destinationCity: "Medellín",
+          statusLabel: "Entregado",
+          items: [
+            {
+              variantId: ali1.variantId,
+              productHandle: ali1.productHandle,
+              sku: ali1.sku,
+              title: ali1.productTitle,
+              variantTitle: ali1.variantTitle,
+              quantity: 1,
+              imageUrl: ali1.imageUrl,
+              historicalUnitPriceCop: 42900,
+              currentUnitPriceCop: ali1.currentUnitPriceCop,
+              weightGrams: ali1.weightGrams,
+              availableForSale: ali1.availableForSale,
+            },
+            {
+              variantId: snk1.variantId,
+              productHandle: snk1.productHandle,
+              sku: snk1.sku,
+              title: snk1.productTitle,
+              variantTitle: snk1.variantTitle,
+              quantity: 2,
+              imageUrl: snk1.imageUrl,
+              historicalUnitPriceCop: 24900,
+              currentUnitPriceCop: snk1.currentUnitPriceCop,
+              weightGrams: snk1.weightGrams,
+              availableForSale: snk1.availableForSale,
+            },
+          ],
+        },
+        {
+          orderId: "ord-prev-samba-105",
+          orderNumber: "ORD-2026-000105",
+          createdAt: "2026-11-23T11:30:00.000Z",
+          customerName: "Mariana Londoño",
+          destinationCity: "Barranquilla",
+          statusLabel: "Entregado",
+          items: [
+            {
+              variantId: aliPeq.variantId,
+              productHandle: aliPeq.productHandle,
+              sku: aliPeq.sku,
+              title: aliPeq.productTitle,
+              variantTitle: aliPeq.variantTitle,
+              quantity: 2,
+              imageUrl: aliPeq.imageUrl,
+              historicalUnitPriceCop: 23900,
+              currentUnitPriceCop: aliPeq.currentUnitPriceCop,
+              weightGrams: aliPeq.weightGrams,
+              availableForSale: aliPeq.availableForSale,
+            },
+          ],
+        },
+      ],
+    };
+  });
+}
+
+/**
  * Admin Action: Adjust Inventory Level
  */
 export async function adminAdjustInventoryAction(input: {
@@ -1779,7 +1943,7 @@ export async function adminUpdateOrderStatusAction(input: {
 }) {
   const session = await getAdminSessionAction();
   if (!session) {
-    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
   }
 
   if (input.action === "CONFIRM_PAYMENT") {
@@ -2174,7 +2338,7 @@ export async function adminUpdateLowStockThresholdAction(input: {
 export async function adminGetOrderTraceabilityAction(orderIdOrNumber: string) {
   const session = await getAdminSessionAction();
   if (!session) {
-    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
   }
   return commerceDb.read((db) => getOrderCompleteTraceability(db, orderIdOrNumber, session));
 }

@@ -1,9 +1,11 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { executeSandboxWompiTransactionAction } from "@/app/actions/commerce";
+import { site } from "@/lib/utils/site";
 
 const COLOMBIAN_BANKS = [
   "Bancolombia",
@@ -35,8 +37,8 @@ function PasarelaContent() {
   const [method, setMethod] = useState<"PSE" | "CARD" | "NEQUI" | "BANCOLOMBIA">("PSE");
   const [selectedBank, setSelectedBank] = useState(COLOMBIAN_BANKS[0]);
   const [personType, setPersonType] = useState<"NATURAL" | "JURIDICA">("NATURAL");
-  const [nequiPhone, setNequiPhone] = useState("3104528891");
-  const [cardHolder, setCardHolder] = useState("TITULAR QUAVITE");
+  const [nequiPhone, setNequiPhone] = useState("3155894782");
+  const [cardHolder, setCardHolder] = useState("TITULAR SAMBA PET");
   const [cardLast4, setCardLast4] = useState("4242");
   const [installments, setInstallments] = useState("1");
 
@@ -65,8 +67,8 @@ function PasarelaContent() {
       if (status === "DECLINED" || status === "EXPIRED") {
         setError(
           status === "EXPIRED"
-            ? "La transacción ha expirado. La reserva de inventario ha sido liberada automáticamente de regreso a Disponible."
-            : "La transacción fue rechazada por la entidad financiera. La reserva de inventario ha sido liberada automáticamente de regreso a Disponible.",
+            ? "La transacción ha expirado. La reserva de inventario de Samba Pet ha sido liberada automáticamente de regreso a Disponible."
+            : "La transacción fue rechazada por la entidad financiera. La reserva de inventario de Samba Pet ha sido liberada automáticamente de regreso a Disponible.",
         );
         setProcessing(false);
         return;
@@ -84,50 +86,64 @@ function PasarelaContent() {
   };
 
   return (
-    <div className="min-h-dvh bg-[#0F172A] pb-24 pt-[calc(var(--header-h)+2.5rem)] text-white">
+    <div className="min-h-dvh bg-[#192B46] pb-24 pt-[calc(var(--header-h)+2.5rem)] text-white">
       <div className="container-x max-w-3xl">
-        <div className="overflow-hidden rounded-3xl border border-slate-800 bg-slate-900 shadow-2xl">
-          {/* Cabecera Oficial de Pasarela */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-slate-950 px-6 py-5 sm:px-8">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-                  PASARELA TRANSACCIONAL 100% ACTIVA
-                </span>
-                <span className="font-mono text-xs text-slate-400">
-                  {provider === "MERCADO_PAGO"
-                    ? "Mercado Pago Checkout Pro"
-                    : "Wompi Bancolombia · Web Checkout"}
-                </span>
+        <div className="overflow-hidden rounded-3xl border border-white/15 bg-[#111E33] shadow-2xl">
+          {/* Cabecera Oficial de Pasarela Sandbox de Samba Pet */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/15 bg-[#192B46] px-6 py-5 sm:px-8">
+            <div className="flex items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1">
+                <Image
+                  src={site.logo}
+                  alt="Logo Samba Pet"
+                  width={40}
+                  height={40}
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-[#E2A856]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#E2A856]">
+                    PASARELA SANDBOX · BENEFICIARIO: {site.legalName}
+                  </span>
+                  <span className="font-mono text-xs text-slate-300">
+                    {provider === "MERCADO_PAGO"
+                      ? "Mercado Pago Checkout Pro"
+                      : "Wompi Bancolombia · Web Checkout"}
+                  </span>
+                </div>
+                <h1 className="mt-1 text-lg font-bold text-white sm:text-xl">
+                  Pago Seguro Samba Pet · Pedido {orderNumber}
+                </h1>
               </div>
-              <h1 className="mt-1.5 text-lg font-bold text-white sm:text-xl">
-                Pago Seguro · Pedido {orderNumber}
-              </h1>
             </div>
 
             <div className="text-right">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-400">
+              <span className="block text-[10px] uppercase tracking-wider text-slate-300">
                 Total a Pagar (COP)
               </span>
-              <span className="font-mono text-2xl font-extrabold text-[#10B981]">
+              <span className="font-mono text-2xl font-extrabold text-[#E2A856]">
                 ${amountCop.toLocaleString("es-CO")} COP
               </span>
             </div>
           </div>
 
           <div className="p-6 sm:p-8">
-            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 font-mono text-[11px] text-slate-400">
+            <div className="rounded-xl border border-white/15 bg-[#192B46]/60 p-3.5 font-mono text-[11px] text-slate-300">
               <div>
+                Comercio Beneficiario: <strong className="text-white">{site.legalName} (NIT {site.nit})</strong>
+              </div>
+              <div className="mt-0.5">
                 Referencia de Pago: <strong className="text-white">{reference}</strong>
               </div>
               <div className="mt-0.5 truncate">
-                Firma SHA-256 Integridad: <span className="text-emerald-400">{sig || "verificada"}</span>
+                Firma SHA-256 Integridad: <span className="text-[#E2A856]">{sig || "verificada"}</span>
               </div>
             </div>
 
             {/* Selector de medio de pago colombiano */}
             <div className="mt-6">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Selecciona tu medio de pago en Colombia
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -145,29 +161,29 @@ function PasarelaContent() {
                     onClick={() => setMethod(m.id)}
                     className={`rounded-xl border p-3 text-left transition-colors ${
                       method === m.id
-                        ? "border-[#10B981] bg-[#047857]/30 text-white"
-                        : "border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700"
+                        ? "border-[#E2A856] bg-[#B94417] text-white"
+                        : "border-white/15 bg-[#192B46]/50 text-slate-300 hover:border-white/35"
                     }`}
                   >
                     <div className="text-xs font-bold text-white">{m.label}</div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">{m.sub}</div>
+                    <div className="mt-0.5 text-[10px] text-white/80">{m.sub}</div>
                   </button>
                 ))}
               </div>
             </div>
 
             {/* Formulario específico según el medio elegido */}
-            <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
+            <div className="mt-6 rounded-2xl border border-white/15 bg-[#192B46]/40 p-5">
               {method === "PSE" && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-200">
                       Selecciona tu Entidad Financiera (ACH Colombia)
                     </label>
                     <select
                       value={selectedBank}
                       onChange={(e) => setSelectedBank(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white"
+                      className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2.5 text-xs text-white"
                     >
                       {COLOMBIAN_BANKS.map((b) => (
                         <option key={b} value={b}>
@@ -177,13 +193,13 @@ function PasarelaContent() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-200">
                       Tipo de Persona
                     </label>
                     <select
                       value={personType}
                       onChange={(e) => setPersonType(e.target.value as "NATURAL" | "JURIDICA")}
-                      className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs text-white"
+                      className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2.5 text-xs text-white"
                     >
                       <option value="NATURAL">Persona Natural (Cédula)</option>
                       <option value="JURIDICA">Persona Jurídica / Empresa (NIT)</option>
@@ -194,28 +210,28 @@ function PasarelaContent() {
 
               {method === "NEQUI" && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-300">
+                  <label className="block text-xs font-medium text-slate-200">
                     Número de Celular Nequi (10 dígitos)
                   </label>
                   <input
                     value={nequiPhone}
                     onChange={(e) => setNequiPhone(e.target.value)}
-                    placeholder="3100000000"
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 font-mono text-xs text-white"
+                    placeholder="3155894782"
+                    className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2.5 font-mono text-xs text-white"
                   />
-                  <p className="mt-2 text-[11px] text-slate-400">
-                    Se enviará confirmación inmediata al webhook criptográfico de Quavite.
+                  <p className="mt-2 text-[11px] text-slate-300">
+                    Se enviará confirmación inmediata al webhook criptográfico de {site.legalName}.
                   </p>
                 </div>
               )}
 
               {method === "BANCOLOMBIA" && (
-                <div className="text-xs text-slate-300">
+                <div className="text-xs text-slate-200">
                   <p className="font-semibold text-white">
                     Transferencia Directa Botón Bancolombia / QR Bancolombia
                   </p>
-                  <p className="mt-1 text-slate-400">
-                    Convenio recaudador verificado: <strong>Quavite Filtration S.A.S.</strong> Sin costo adicional para cuentas de ahorro o corriente.
+                  <p className="mt-1 text-slate-300">
+                    Convenio recaudador verificado: <strong>{site.legalName} (NIT {site.nit})</strong>. Sin costo adicional para cuentas de ahorro o corriente.
                   </p>
                 </div>
               )}
@@ -223,34 +239,34 @@ function PasarelaContent() {
               {method === "CARD" && (
                 <div className="grid gap-4 sm:grid-cols-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-200">
                       Nombre en la Tarjeta
                     </label>
                     <input
                       value={cardHolder}
                       onChange={(e) => setCardHolder(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white"
+                      className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2 text-xs text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-200">
                       Últimos 4 dígitos (Tokenizado PCI-DSS)
                     </label>
                     <input
                       maxLength={4}
                       value={cardLast4}
                       onChange={(e) => setCardLast4(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs text-white"
+                      className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2 font-mono text-xs text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-300">
+                    <label className="block text-xs font-medium text-slate-200">
                       Número de Cuotas
                     </label>
                     <select
                       value={installments}
                       onChange={(e) => setInstallments(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white"
+                      className="mt-1.5 w-full rounded-xl border border-white/20 bg-[#192B46] px-3.5 py-2 text-xs text-white"
                     >
                       <option value="1">1 cuota (Sin intereses)</option>
                       <option value="3">3 cuotas</option>
@@ -271,13 +287,13 @@ function PasarelaContent() {
               </div>
             )}
 
-            {/* Botones de Acción de la Pasarela */}
+            {/* Botones de Acción de la Pasarela Sandbox */}
             <div className="mt-6 grid gap-3 sm:grid-cols-3">
               <button
                 type="button"
                 disabled={processing || !orderId}
                 onClick={() => executePaymentWebhook("APPROVED")}
-                className="rounded-xl bg-[#047857] px-5 py-3.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-[#065F46] disabled:opacity-50 sm:text-sm"
+                className="rounded-xl bg-[#B94417] px-5 py-3.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-[#963510] disabled:opacity-50 sm:text-sm"
               >
                 {processing
                   ? "Verificando Webhook..."
@@ -303,12 +319,12 @@ function PasarelaContent() {
               </button>
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-slate-800 pt-4 text-[11px] text-slate-400">
+            <div className="mt-5 flex items-center justify-between border-t border-white/15 pt-4 text-[11px] text-slate-300">
               <span>
                 Webhook destino: <code className="font-mono">POST /api/v1/webhooks/payments</code>
               </span>
-              <Link href="/checkout" className="text-[#10B981] hover:underline">
-                ← Volver al Checkout
+              <Link href="/checkout" className="text-[#E2A856] hover:underline">
+                ← Volver al Checkout Samba Pet
               </Link>
             </div>
           </div>
@@ -322,8 +338,8 @@ export default function PasarelaPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh bg-[#0F172A] pt-32 text-center text-sm text-slate-300">
-          Conectando con pasarela de pagos segura...
+        <div className="min-h-dvh bg-[#192B46] pt-32 text-center text-sm text-slate-200">
+          Conectando con pasarela de pagos segura de Samba Pet...
         </div>
       }
     >

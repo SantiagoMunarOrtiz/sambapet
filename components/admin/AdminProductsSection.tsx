@@ -41,13 +41,11 @@ const PUBLICATION_STATUS_LABELS: Record<
 };
 
 const SUGGESTED_CATEGORIES = [
-  "Sistemas de Grifo",
-  "Cartuchos y Recambios",
-  "Vasos y Bebidas",
-  "Platos y Contenedores",
-  "Cubiertos y Pitillos",
-  "Bolsas y Empaques",
-  "Accesorios y Repuestos",
+  "Snacks y Galletas",
+  "Alimento Seco",
+  "Accesorios y Paseo",
+  "Cajas Mayoristas",
+  "Kits Integrales Caninos",
 ];
 
 function cop(amount: number): string {
@@ -207,7 +205,7 @@ export function AdminProductsSection({
     }>
   >([]);
   const [presentationTitle, setPresentationTitle] = useState(
-    "Kit Individual (Filtro + Cartucho Aragon)",
+    "Bolsa Doypack Resellable x 200 g (1 Unidad)",
   );
   const [stockUnitLabel, setStockUnitLabel] = useState("unidad");
   const [initialWarehouseId, setInitialWarehouseId] = useState(
@@ -217,23 +215,23 @@ export function AdminProductsSection({
   const [reorderPoint, setReorderPoint] = useState<number>(15);
   const [hasPackVariant, setHasPackVariant] = useState(false);
   const [packSku, setPackSku] = useState("");
-  const [packTitle, setPackTitle] = useState("Caja Mayorista x 10 Paquetes");
-  const [packUnits, setPackUnits] = useState(10);
-  const [packPrice, setPackPrice] = useState(168000);
-  const [packCost, setPackCost] = useState(92000);
+  const [packTitle, setPackTitle] = useState("Caja Mayorista x 12 Unidades");
+  const [packUnits, setPackUnits] = useState(12);
+  const [packPrice, setPackPrice] = useState(249000);
+  const [packCost, setPackCost] = useState(126000);
 
   // 5. Organización
   const [businessLine, setBusinessLine] = useState<BusinessLine>("WATER_FILTERS");
   const [prefix, setPrefix] = useState<"FIL" | "CAR" | "KIT" | "ECO">("FIL");
-  const [category, setCategory] = useState("Sistemas de Grifo");
+  const [category, setCategory] = useState("Snacks y Galletas");
   const [sku, setSku] = useState("");
   const [isCompostable, setIsCompostable] = useState(false);
   const [certStandard, setCertStandard] = useState(
-    "ASTM D6400 / EN 13432 · 100% Compostable",
+    "Hígado Bovino Real · Grado Alimenticio",
   );
-  const [manufacturerName, setManufacturerName] = useState("");
+  const [manufacturerName, setManufacturerName] = useState("SAMBA PET S.A.S.");
   const [distributorName, setDistributorName] = useState(
-    "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+    "SAMBA PET S.A.S.",
   );
   const [manufacturerReference, setManufacturerReference] = useState("");
 
@@ -283,21 +281,21 @@ export function AdminProductsSection({
     setCapacityInfo("");
     setBusinessLine("WATER_FILTERS");
     setPrefix("FIL");
-    setCategory("Sistemas de Grifo");
+    setCategory("Snacks y Galletas");
     setSku("");
-    setPresentationTitle("Unidad Individual");
+    setPresentationTitle("Bolsa Doypack x 200 g (1 Unidad)");
     setStockUnitLabel("unidad");
-    setSellingPrice(189000);
-    setCompareAtPrice(229000);
-    setPurchaseCost(78000);
+    setSellingPrice(24900);
+    setCompareAtPrice(28900);
+    setPurchaseCost(10500);
     setVariantsDraft([
       {
         id: "new-var-1",
         sku: "",
-        title: "Unidad Individual",
-        sellingPrice: 189000,
-        compareAtPrice: 229000,
-        purchaseCost: 78000,
+        title: "Bolsa Doypack x 200 g (1 Unidad)",
+        sellingPrice: 24900,
+        compareAtPrice: 28900,
+        purchaseCost: 10500,
         stockUnitLabel: "unidad",
         unitsPerPack: 1,
       },
@@ -306,17 +304,15 @@ export function AdminProductsSection({
     setInitialWarehouseId(warehouses[0]?.id ?? "wh-bog-01");
     setInitialStock(25);
     setReorderPoint(15);
-    setImages(["/images/products/quavite-chrome-1.webp"]);
-    setCardBg("#F4F8FB");
+    setImages(["/images/products/liver-biscuits-1.webp"]);
+    setCardBg("#FFF8F0");
     setCardScale(1);
     setCardPosX(50);
     setCardPosY(50);
     setIsCompostable(false);
-    setCertStandard("ASTM D6400 / EN 13432 · 100% Compostable");
-    setManufacturerName(
-      "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
-    );
-    setDistributorName("VIDECOL PRODUCTOS ECOLÓGICOS SAS");
+    setCertStandard("Hígado Bovino Real · Sin Conservantes Artificiales");
+    setManufacturerName("SAMBA PET S.A.S.");
+    setDistributorName("SAMBA PET S.A.S.");
     setManufacturerReference("");
     setHasPackVariant(false);
     setPackSku("");
@@ -365,25 +361,20 @@ export function AdminProductsSection({
     setImages(
       prod.images.length > 0
         ? prod.images.map((i) => i.url)
-        : ["/images/products/quavite-chrome-1.webp"],
+        : ["/images/products/liver-biscuits-1.webp"],
     );
-    setCardBg(prod.cardConfig?.backgroundColor ?? "#F4F8FB");
+    setCardBg(prod.cardConfig?.backgroundColor ?? "#FFF8F0");
     setCardScale(prod.cardConfig?.imageScale ?? 1);
     setCardPosX(prod.cardConfig?.imagePositionX ?? 50);
     setCardPosY(prod.cardConfig?.imagePositionY ?? 50);
     setIsCompostable(Boolean(prod.sustainability?.isCompostable));
     setCertStandard(
       prod.sustainability?.certificationStandard ??
-        "ASTM D6400 / EN 13432 · 100% Compostable",
+        "Hígado Bovino Real · Sin Conservantes Artificiales",
     );
-    setManufacturerName(
-      prod.manufacturerName ??
-        ((prod.businessLine ?? "WATER_FILTERS") === "ECOLOGICAL_PRODUCTS"
-          ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
-          : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"),
-    );
+    setManufacturerName(prod.manufacturerName ?? "SAMBA PET S.A.S.");
     setDistributorName(
-      prod.distributorName ?? "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
+      prod.distributorName ?? "SAMBA PET S.A.S.",
     );
     setManufacturerReference(prod.manufacturerReference ?? prod.reference ?? "");
     setStatus(prod.status);
@@ -504,8 +495,8 @@ export function AdminProductsSection({
     const effectiveDescription =
       description.trim() ||
       (businessLine === "ECOLOGICAL_PRODUCTS"
-        ? "Producto ecológico 100% biodegradable y compostable distribuido por VIDECOL PRODUCTOS ECOLÓGICOS SAS."
-        : "Sistema de filtración y purificación de agua con tecnología Geyser Aragon y respaldo oficial VIDECOL.");
+        ? "Accesorio y empaque hermético para paseo y entrenamiento de perros fabricado por SAMBA PET S.A.S."
+        : "Nutrición y snacks horneados para perros elaborados en la planta industrial de SAMBA PET S.A.S.");
     const effectiveSku =
       sku.trim().toUpperCase() ||
       `${prefix}-${String(products.length + 1).padStart(3, "0")}-${Date.now().toString().slice(-3)}`;
@@ -712,14 +703,14 @@ export function AdminProductsSection({
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#047857]">
-              🛍️ Catálogo de Productos VIDECOL
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF8F0] px-3 py-1 text-xs font-bold text-[#B94417]">
+              🐾 Catálogo de Productos para Perros · Samba Pet
             </span>
             <h3 className="mt-2 text-lg font-bold text-slate-900 sm:text-xl">
-              ¿Qué productos tengo en la tienda?
+              ¿Qué productos para perros tengo en la tienda?
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
-              Administra tus filtros de agua, cartuchos de recambio y productos ecológicos. Crea productos paso a paso, edita descripciones o precios y controla cuáles están publicados en la tienda.
+              Administra tus galletas de hígado horneadas, alimento seco balanceado y accesorios de paseo. Crea productos por unidad y por caja mayorista, define la guía de tallas en cm/kg y controla cuáles están publicados.
             </p>
           </div>
 
@@ -821,8 +812,8 @@ export function AdminProductsSection({
                         setTitle(e.target.value);
                         setIsDirty(true);
                       }}
-                      placeholder="Ejemplo: Filtro Purificador de Agua para Llave de Cocina · Geyser Euro o Vasos Compostables 12 oz"
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      placeholder="Ejemplo: Galletas de Hígado Horneadas para Perros o Alimento Seco 1 kg"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#B94417] focus:outline-none"
                     />
                   </div>
 
@@ -858,8 +849,8 @@ export function AdminProductsSection({
                           setTechnicalSpecs(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. Polímero Aragon + carbón de coco"
-                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                        placeholder="Ej. Hígado bovino grado alimenticio y avena integral"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#B94417] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -919,24 +910,22 @@ export function AdminProductsSection({
                         if (formMode === "CREATE") {
                           if (nextLine === "ECOLOGICAL_PRODUCTS") {
                             setPrefix("ECO");
-                            setCategory("Vasos y Bebidas");
-                            setPresentationTitle("Paquete x 50 Unidades");
-                            setStockUnitLabel("paquete x 50 uds");
-                            setCardBg("#ECFDF5");
-                            setImages(["/images/products/eco-vasos-bagazo.svg"]);
-                            setIsCompostable(true);
-                            setManufacturerName("VIDECOL PRODUCTOS ECOLÓGICOS SAS");
+                            setCategory("Accesorios y Paseo");
+                            setPresentationTitle("Talla S/M · Paseo Diario (14 × 20 cm · 1 Unidad)");
+                            setStockUnitLabel("pouch talla S/M (1 unidad)");
+                            setCardBg("#FFF8F0");
+                            setImages(["/images/products/treat-pouch-1.webp"]);
+                            setIsCompostable(false);
+                            setManufacturerName("SAMBA PET S.A.S.");
                           } else {
                             setPrefix("FIL");
-                            setCategory("Sistemas de Grifo");
-                            setPresentationTitle("Kit Individual (Filtro + Cartucho)");
-                            setStockUnitLabel("unidad");
-                            setCardBg("#F4F8FB");
-                            setImages(["/images/products/quavite-chrome-1.webp"]);
+                            setCategory("Snacks y Galletas");
+                            setPresentationTitle("Bolsa Doypack Resellable x 200 g (1 Unidad)");
+                            setStockUnitLabel("bolsa x 200 g (1 unidad)");
+                            setCardBg("#FFF8F0");
+                            setImages(["/images/products/liver-biscuits-1.webp"]);
                             setIsCompostable(false);
-                            setManufacturerName(
-                              "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)",
-                            );
+                            setManufacturerName("SAMBA PET S.A.S.");
                           }
                         }
                       }}
@@ -1016,12 +1005,8 @@ export function AdminProductsSection({
                           setManufacturerName(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder={
-                          businessLine === "ECOLOGICAL_PRODUCTS"
-                            ? "VIDECOL PRODUCTOS ECOLÓGICOS SAS"
-                            : "Geyser (Tecnología Original Geyser Euro / Cartucho Aragon)"
-                        }
-                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                        placeholder="SAMBA PET S.A.S."
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#B94417] focus:outline-none"
                       />
                     </div>
 
@@ -1036,7 +1021,7 @@ export function AdminProductsSection({
                           setDistributorName(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="VIDECOL PRODUCTOS ECOLÓGICOS SAS"
+                        placeholder="SAMBA PET S.A.S."
                         className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
                       />
                     </div>
@@ -1150,39 +1135,38 @@ export function AdminProductsSection({
                   </label>
                 </div>
 
-                {/* Accesos rápidos a las galerías oficiales cargadas en el proyecto */}
+                {/* Accesos rápidos a las galerías oficiales de Samba Pet */}
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="font-semibold text-slate-600">Cargar galería rápida:</span>
+                  <span className="font-semibold text-slate-600">Cargar galería rápida Samba Pet:</span>
                   <button
                     type="button"
                     onClick={() => {
                       setImages([
-                        "/images/filtro-imagenes/producto-1.webp",
-                        "/images/filtro-imagenes/producto-2.webp",
-                        "/images/filtro-imagenes/producto-3.webp",
-                        "/images/filtro-imagenes/producto-4.webp",
-                        "/images/filtro-imagenes/producto-5.webp",
+                        "/images/products/liver-biscuits-1.webp",
+                        "/images/products/liver-biscuits-2.webp",
+                        "/images/treat-moment.webp",
+                        "/images/bond.webp",
                       ]);
                       setIsDirty(true);
                     }}
-                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1 font-semibold text-[#047857] hover:bg-[#D1FAE5]"
+                    className="rounded-lg border border-amber-300 bg-[#FFF8F0] px-2.5 py-1 font-semibold text-[#B94417] hover:bg-[#F5EBDD]"
                   >
-                    💧 5 Fotos Purificador Grifo (producto-1 a 5)
+                    🐾 4 Fotos Galletas de Hígado
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       setImages([
-                        "/images/cartucho-filtro/cartucho.webp",
-                        "/images/cartucho-filtro/cartucho-2.webp",
-                        "/images/cartucho-filtro/cartucho-3.webp",
-                        "/images/cartucho-filtro/cartucho-4.webp",
+                        "/images/products/dry-food-1.webp",
+                        "/images/products/dry-food-2.webp",
+                        "/images/packing.webp",
+                        "/images/lineup.webp",
                       ]);
                       setIsDirty(true);
                     }}
-                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1 font-semibold text-[#047857] hover:bg-[#D1FAE5]"
+                    className="rounded-lg border border-amber-300 bg-[#FFF8F0] px-2.5 py-1 font-semibold text-[#B94417] hover:bg-[#F5EBDD]"
                   >
-                    🔄 4 Fotos Cartucho Aragon (cartucho 1 a 4)
+                    🥣 4 Fotos Alimento Seco Horneado
                   </button>
                 </div>
 
@@ -2129,7 +2113,7 @@ export function AdminProductsSection({
                       <span className="text-slate-500">{category || "Categoría"}</span>
                     </div>
                     <p className="line-clamp-2 text-sm font-bold text-slate-900">
-                      {title || "Nombre del producto VIDECOL"}
+                      {title || "Nombre del producto Samba Pet"}
                     </p>
                     <p className="line-clamp-3 text-xs leading-relaxed text-slate-600">
                       {description ||
@@ -2181,8 +2165,8 @@ export function AdminProductsSection({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Ej. Geyser Euro, FIL-001, Vasos, Bolsas..."
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:bg-white focus:outline-none"
+              placeholder="Ej. Galletas de Hígado, SNK-001, Alimento Seco, Pouch..."
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-[#B94417] focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -2196,7 +2180,7 @@ export function AdminProductsSection({
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
             >
               <option value="ALL">Todas las líneas ({products.length})</option>
-              <option value="WATER_FILTERS">💧 Filtros de agua</option>
+              <option value="WATER_FILTERS">🐾 Nutrición y Snacks para Perros</option>
               <option value="ECOLOGICAL_PRODUCTS">🌱 Desechables ecológicos</option>
             </select>
           </div>

@@ -702,8 +702,8 @@ export function AdminInventorySection({
                 setSearch(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Ej. Geyser Euro, FIL-001, Bolsas, ECO-004..."
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:bg-white focus:outline-none"
+              placeholder="Ej. Galletas de Hígado, SNK-001, Alimento Seco, Pouch..."
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-[#B94417] focus:bg-white focus:outline-none"
             />
           </div>
 

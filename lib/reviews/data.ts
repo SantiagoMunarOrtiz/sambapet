@@ -46,74 +46,61 @@ export const PRODUCT_REVIEW_OPTIONS: Array<{
   variants: string[];
 }> = [
   {
-    handle: "quavite-chrome-pro",
-    title: "Purificador de Grifo VIDECOL (Tecnología Geyser Euro)",
+    handle: "galletas-de-higado-samba-pet",
+    title: "Galletas de Hígado Horneadas para Perros · Samba Pet",
     businessLine: "WATER_FILTERS",
-    category: "Filtros de Agua",
+    category: "Snacks y Galletas",
     variants: [
-      "Kit Individual (Filtro + Cartucho Aragon)",
-      "Pack Familiar (Filtro + 2 Cartuchos)",
+      "Bolsa Doypack Resellable x 200 g (1 Unidad)",
+      "Pack Ahorro x 3 Bolsas (600 g · 3 Unidades)",
+      "Caja Mayorista x 12 Bolsas (2,4 kg · Contiene 12 Unidades)",
     ],
   },
   {
-    handle: "cartucho-aragon-multietapa",
-    title: "Cartucho Purificador Aragon 5 Etapas (Recambio Original)",
+    handle: "alimento-seco-horneado-perros-samba-pet",
+    title: "Alimento Seco Balanceado Horneado para Perros · Samba Pet",
     businessLine: "WATER_FILTERS",
-    category: "Cartuchos de Repuesto",
-    variants: ["Unidad de Recambio (3.000 L)", "Pack Anual (3 Unidades · 9.000 L)"],
-  },
-  {
-    handle: "bolsas-biodegradables-compostables-fecula-maiz",
-    title: "Bolsas Biodegradables y Compostables en Fécula de Maíz (Rollo x 100)",
-    businessLine: "ECOLOGICAL_PRODUCTS",
-    category: "Bolsas y Empaques",
+    category: "Alimento Seco",
     variants: [
-      "Rollo x 100 Bolsas Compostables (Mediana 30x40 cm)",
+      "Bolsa Doypack x 1 kg · Mordida Mediana/Grande (Croqueta 14 mm · 1 Unidad)",
+      "Bolsa Doypack x 1 kg · Razas Pequeñas (Croqueta 9 mm · 1 Unidad)",
+      "Caja Mayorista x 10 Bolsas (10 kg · Contiene 10 Unidades de 1 kg)",
     ],
   },
   {
-    handle: "vasos-ecologicos-compostables-bagazo-12oz",
-    title: "Vasos Ecológicos Compostables en Fibra de Bagazo (12 oz)",
-    businessLine: "ECOLOGICAL_PRODUCTS",
-    category: "Vasos y Bebidas",
+    handle: "pouch-dispensador-hermetico-paseo-samba-pet",
+    title: "Alimento Seco Horneado Cachorros y Razas Pequeñas · Samba Pet",
+    businessLine: "WATER_FILTERS",
+    category: "Alimento Seco",
     variants: [
-      "Paquete x 50 Unidades (12 oz)",
-      "Caja Institucional x 10 Paquetes (500 Unidades)",
+      "Bolsa Doypack x 500 g · Croqueta Pequeña 9 mm (1 Unidad)",
+      "Bolsa Doypack x 1,5 kg · Ahorro Mensual (Contiene 3 Unidades equivalentes de 500 g)",
+      "Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)",
     ],
   },
   {
-    handle: "contenedores-ecologicos-bagazo-cana",
-    title: "Contenedores Portacomidas Ecológicos en Bagazo de Caña (9x9\")",
-    businessLine: "ECOLOGICAL_PRODUCTS",
-    category: "Contenedores y Vajilla",
+    handle: "kit-entrenamiento-y-nutricion-perros-samba-pet",
+    title: "Combo Nutrición Diaria y Premios (Alimento Seco 1 kg + 2 Galletas Hígado 200 g)",
+    businessLine: "WATER_FILTERS",
+    category: "Snacks y Galletas",
     variants: [
-      "Paquete x 50 Contenedores Clamshell",
-      "Caja Mayorista x 4 Paquetes (200 Contenedores)",
-    ],
-  },
-  {
-    handle: "cubiertos-ecologicos-compostables-cpla",
-    title: "Set de Cubiertos Ecológicos Compostables CPLA + Servilleta",
-    businessLine: "ECOLOGICAL_PRODUCTS",
-    category: "Cubiertos Ecológicos",
-    variants: [
-      "Paquete x 50 Kits (Tenedor + Cuchillo + Cuchara + Servilleta)",
+      "Combo Perro Feliz · 1,4 kg Totales (1x Alimento 1 kg + 2x Galletas Hígado 200 g)",
     ],
   },
 ];
 
 export const BENEFIT_PRESET_TAGS = [
-  "Excelente calidad y resistencia",
-  "100% compostable y ecológico",
-  "Eliminó el sabor y olor a cloro",
-  "Instalación rápida sin herramientas",
-  "Empaque seguro y entrega puntual",
-  "Ideal para hogar o negocio",
+  "A mi perro le encantó el sabor natural",
+  "Excelente cierre hermético y frescura",
+  "Tamaño ideal para entrenamiento y paseo",
+  "Ingredientes reales de grado alimenticio",
+  "Empaque resistente y entrega puntual",
+  "Excelente rentabilidad por caja mayorista",
 ];
 
 /**
- * Production starts with zero fabricated reviews.
- * Authentic reviews are loaded from the transactional database (`commerceDb.reviews`).
+ * En Samba Pet cada SKU nuevo comienza con CERO reseñas hasta recibir opiniones reales
+ * verificadas de sus propios compradores.
  */
 export const INITIAL_VERIFIED_REVIEWS: VerifiedReview[] = [];
 
@@ -121,80 +108,72 @@ export const PRODUCT_METADATA_BADGES: Record<
   string,
   { badge: string; salesNote: string; defaultCount: number; defaultRating: number }
 > = {
-  "quavite-chrome-pro": {
-    badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
-    salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 130,
-    defaultRating: 4.8,
+  "galletas-de-higado-samba-pet": {
+    badge: "Hígado Bovino Real · Horneado en Planta",
+    salesNote: "Presentación por unidad (200 g), pack x 3 o caja x 12 unidades",
+    defaultCount: 0,
+    defaultRating: 0,
   },
-  "videcol-chrome-pro": {
-    badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
-    salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 130,
-    defaultRating: 4.8,
+  "alimento-seco-horneado-perros-samba-pet": {
+    badge: "Nutrición Completa · Croqueta Horneada",
+    salesNote: "Presentación por unidad (1 kg) o caja mayorista x 10 unidades",
+    defaultCount: 0,
+    defaultRating: 0,
   },
-  "purificador-grifo-videcol": {
-    badge: "Línea Filtros de Agua · Tecnología Geyser Aragon",
-    salesNote: "Capacidad certificada 3.000 L por cartucho",
-    defaultCount: 130,
-    defaultRating: 4.8,
+  "pouch-dispensador-hermetico-paseo-samba-pet": {
+    badge: "Doble Riel Hermético · Tallas S/M y L/XL",
+    salesNote: "Presentación por unidad o caja mayorista x 20 unidades",
+    defaultCount: 0,
+    defaultRating: 0,
   },
-  "cartucho-aragon-multietapa": {
-    badge: "Recambio Original · 5 Etapas",
-    salesNote: "Equivale a 150 botellones de 20 L",
-    defaultCount: 65,
-    defaultRating: 4.8,
-  },
-  "bolsas-biodegradables-compostables-fecula-maiz": {
-    badge: "100% Compostable · ASTM D6400 / EN 13432",
-    salesNote: "Biopolímero vegetal de fécula de maíz",
-    defaultCount: 36,
-    defaultRating: 4.8,
-  },
-  "vasos-ecologicos-compostables-bagazo-12oz": {
-    badge: "Bagazo de Caña · ASTM D6400 / EN 13432",
-    salesNote: "Apto para bebidas calientes hasta 95°C",
-    defaultCount: 46,
-    defaultRating: 4.8,
-  },
-  "contenedores-ecologicos-bagazo-cana": {
-    badge: "100% Fibra de Caña · BPI Certified",
-    salesNote: "Resistente a grasas, salsas y microondas",
-    defaultCount: 42,
-    defaultRating: 4.8,
-  },
-  "cubiertos-ecologicos-compostables-cpla": {
-    badge: "CPLA Almidón de Maíz · EN 13432",
-    salesNote: "Alta resistencia térmica hasta 85°C",
-    defaultCount: 38,
-    defaultRating: 4.8,
+  "kit-entrenamiento-y-nutricion-perros-samba-pet": {
+    badge: "Kit Integral Canino · 4 Piezas",
+    salesNote: "Incluye alimento 1 kg + 2 bolsas galletas de hígado + pouch dispensador",
+    defaultCount: 0,
+    defaultRating: 0,
   },
 };
 
+export function getReviewsForProduct(handle: ReviewProductHandle | "all"): VerifiedReview[] {
+  if (handle === "all") return INITIAL_VERIFIED_REVIEWS;
+  return INITIAL_VERIFIED_REVIEWS.filter((r) => r.productHandle === handle);
+}
+
+/**
+ * Returns the product rating summary.
+ * Every new SKU starts with 0 reviews (`count: 0, rating: 0`) until authentic buyer reviews exist.
+ */
 export function getProductRatingSummary(
   handle: string,
-  liveSummary?: { rating: number; count: number; verifiedCount: number } | null,
+  liveSummary?: { rating?: number; count?: number; verifiedCount?: number } | null,
 ): ProductRatingSummary {
   const meta = PRODUCT_METADATA_BADGES[handle] ?? {
-    badge: "Catálogo Oficial VIDECOL",
-    salesNote: "Despacho nacional en Colombia",
+    badge: "Calidad Industrial Samba Pet",
+    salesNote: "Fabricado y empacado por Samba Pet en Colombia",
     defaultCount: 0,
     defaultRating: 0,
   };
 
-  const count = liveSummary !== undefined && liveSummary !== null ? (liveSummary.count ?? 0) : 0;
-  const verifiedCount =
-    liveSummary !== undefined && liveSummary !== null ? (liveSummary.verifiedCount ?? 0) : 0;
-  const rating =
-    count > 0 && liveSummary
-      ? Number((liveSummary.rating ?? 0).toFixed(1))
-      : 0;
+  const liveCount = liveSummary?.count ?? 0;
+  const liveRating = liveSummary?.rating ?? 0;
+  const verifiedCount = liveSummary?.verifiedCount ?? liveCount;
+
+  if (liveCount > 0 && liveRating > 0) {
+    return {
+      rating: Number(liveRating.toFixed(1)),
+      count: liveCount,
+      verifiedCount,
+      recommendPercent: liveRating >= 4.5 ? 98 : 92,
+      badge: meta.badge,
+      salesNote: meta.salesNote,
+    };
+  }
 
   return {
-    rating,
-    count,
-    verifiedCount,
-    recommendPercent: count > 0 ? Math.min(100, Math.round((rating / 5) * 100)) : 0,
+    rating: 0,
+    count: 0,
+    verifiedCount: 0,
+    recommendPercent: 0,
     badge: meta.badge,
     salesNote: meta.salesNote,
   };

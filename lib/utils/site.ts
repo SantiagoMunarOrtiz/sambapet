@@ -1,12 +1,12 @@
-/** Configuración central del sitio — VIDECOL. */
-const OFFICIAL_VIDECOL_WHATSAPP_PHONE = "573155894782"; // +57 315 589 4782
+/** Configuración central del sitio — SAMBA PET. */
+const OFFICIAL_SAMBA_PET_WHATSAPP_PHONE = "573155894782";
 const rawEnvWhatsapp = (process.env.NEXT_PUBLIC_WHATSAPP_PHONE ?? "").replace(/\D/g, "");
 export const whatsappPhone =
   rawEnvWhatsapp && rawEnvWhatsapp !== "573000000000"
     ? rawEnvWhatsapp
-    : OFFICIAL_VIDECOL_WHATSAPP_PHONE;
+    : OFFICIAL_SAMBA_PET_WHATSAPP_PHONE;
 const whatsappDefaultText = encodeURIComponent(
-  "Hola, VIDECOL. Quiero saber si este filtro sirve para mi grifo",
+  "Hola, Samba Pet. Quiero asesoría sobre sus productos para perros",
 );
 
 function resolveSiteUrl(): string {
@@ -28,48 +28,47 @@ function resolveSiteUrl(): string {
 }
 
 export const site = {
-  name: "VIDECOL",
-  shortName: "VIDECOL",
-  legalName: "VIDECOL PRODUCTOS ECOLÓGICOS SAS",
-  nit: "901.674.642",
+  name: "Samba Pet",
+  shortName: "Samba Pet",
+  legalName: process.env.NEXT_PUBLIC_COMPANY_LEGAL_NAME?.trim() || "SAMBA PET S.A.S.",
+  nit: process.env.NEXT_PUBLIC_COMPANY_NIT?.trim() || "901.782.450-3",
   description:
-    "VIDECOL PRODUCTOS ECOLÓGICOS SAS distribuye sistemas de filtración de agua y cartuchos Geyser Aragon, junto con su línea de productos ecológicos y 100% compostables (vasos, contenedores de bagazo, cubiertos y bolsas biodegradables) en toda Colombia.",
+    "SAMBA PET S.A.S. es una empresa industrial colombiana que fabrica y comercializa productos para perros: galletas horneadas de hígado, alimento seco balanceado y accesorios dispensadores herméticos con envíos al detal y por volumen en toda Colombia.",
   url: resolveSiteUrl(),
-  logo: "/brand/logo-videcol.png",
-  ogImage: "/brand/logo-videcol.png",
+  logo: "/brand/logo.png",
+  ogImage: "/og-image.jpg",
   accountUrl: process.env.NEXT_PUBLIC_SHOPIFY_ACCOUNT_URL ?? "",
   whatsappUrl: `https://wa.me/${whatsappPhone}?text=${whatsappDefaultText}`,
   social: [
     {
       label: "Instagram",
-      handle: "@videcolproductosecologicos",
-      href: "https://www.instagram.com/videcolproductosecologicos/",
+      handle: "@sambapetcolombia",
+      href: "https://www.instagram.com/sambapetcolombia/",
       platform: "instagram",
-      followers: "Cuenta Oficial VIDECOL",
-      badge: "Productos ecológicos y purificación de agua",
+      followers: "Cuenta Oficial Samba Pet",
+      badge: "Nutrición, snacks horneados y productos para perros",
     },
     {
       label: "Facebook",
-      handle: "VIDECOL Productos Ecológicos",
-      href: "https://www.facebook.com/profile.php?id=100064204981543&locale=es_LA",
+      handle: "Samba Pet Colombia",
+      href: "https://www.facebook.com/sambapetcolombia",
       platform: "facebook",
-      followers: "Comunidad Oficial VIDECOL",
-      badge: "Sostenibilidad, filtros y compostables",
+      followers: "Comunidad Oficial Samba Pet",
+      badge: "Bienestar canino, alimentación y distribuidores",
     },
     {
       label: "TikTok",
-      handle: "@videcolproductosecologicos (Próximamente)",
-      href: "https://www.tiktok.com/",
+      handle: "@sambapetcolombia",
+      href: "https://www.tiktok.com/@sambapetcolombia",
       platform: "tiktok",
-      followers: "Próximamente",
-      badge: "Demostraciones reales y compostabilidad",
+      followers: "Canal Oficial",
+      badge: "Recetas en planta, entrenamiento y premios para perros",
     },
   ],
   nav: [
-    { label: "Filtros de agua y cartuchos", href: "/products?linea=WATER_FILTERS" },
-    { label: "Desechables ecológicos", href: "/products?linea=ECOLOGICAL_PRODUCTS" },
-    { label: "Estudios de Laboratorio", href: "/#estudios-laboratorio" },
-    { label: "Quiero ser distribuidor", href: "/distribuidores" },
+    { label: "Encuentra su alimento", href: "/products#encuentra-su-alimento" },
+    { label: "Reseñas", href: "#resenas" },
+    { label: "Ser distribuidor", href: "/distribuidores#formulario-distribuidor" },
   ],
 } as const;
 

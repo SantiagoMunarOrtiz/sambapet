@@ -1,684 +1,379 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowRight,
-  CheckIcon,
-  PauseIcon,
-  PlayIcon,
-  SoundOffIcon,
-  SoundOnIcon,
-  VerifiedBadgeIcon,
-} from "@/components/ui/Icons";
+import { ArrowRight, CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
 import { EASE, gsap, prefersReducedMotion, useGSAP } from "@/lib/animation/gsap";
-import { cn } from "@/lib/utils";
 
-const MAN_FILTERING_VIDEO_SRC =
-  "/video/Man_filtering_tap_water_1080p_20261027212155.mp4";
-const MAN_FILTERING_VIDEO_ALIAS = "/video/man-filtering-tap-water.mp4";
-
-type LabStudyEntry = {
+type TechnicalSpecTab = {
   id: string;
   code: string;
   name: string;
   shortTab: string;
-  whatItProves: string;
-  labEvidence: string;
-  metricBadge: string;
-  beforeState: string;
-  afterState: string;
-  referenceDoc: string;
-  referenceLinks: Array<{
-    label: string;
-    org: string;
-    href: string;
-  }>;
+  imageUrl: string;
+  secondaryImageUrl: string;
+  imageAlt: string;
+  skuBadge: string;
+  materialsAndDimensions: string;
+  dogMeasurementGuide: string;
+  boxEquivalence: string;
+  careAndWarnings: string;
+  productHref: string;
 };
 
-const LAB_STUDIES: LabStudyEntry[] = [
+const TECHNICAL_TABS: TechnicalSpecTab[] = [
   {
-    id: "eficacia-filtracion",
-    code: "ESTUDIO 01",
-    name: "Ensayo de eficacia de filtración",
-    shortTab: "01 · Eficacia de filtración",
-    whatItProves: "Qué porcentaje de determinados contaminantes reduce el filtro.",
-    labEvidence:
-      "En el manual técnico del Geyser Euro (Ref. 61005 con cartucho Aragon 30050, pág. 35), el fabricante reporta una reducción de cloro libre del 99 % a los 150 L, 95 % a los 1.000 L y 95 % a los 3.000 L a un caudal recomendado de hasta 0,5 L/min. Sirve para todo tipo de filtro y grifo de cocina.",
-    metricBadge: "99 % → 95 % Eficacia en Cloro",
-    beforeState: "Agua con cloro residual alto, óxido y partículas > 0,5 micras",
-    afterState: "99 % (150 L) y 95 % (1.000–3.000 L) libre de cloro y turbidez",
-    referenceDoc: "Manual Oficial Geyser Euro (Pág. 35) · Ref. 61005 + Aragon 30050",
-    referenceLinks: [
-      {
-        org: "NSF International",
-        label: "Estándares Internacionales de Filtración de Cloro (NSF/ANSI 42)",
-        href: "https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems",
-      },
-      {
-        org: "CDC (EE. UU.)",
-        label: "Guía CDC sobre Eficacia de Filtros de Agua Domésticos",
-        href: "https://www.cdc.gov/drinking-water/about/about-choosing-home-water-filters.html",
-      },
-    ],
+    id: "galletas-higado",
+    code: "FICHA TÉCNICA 01",
+    name: "Hígados de Cerdo y Premios Horneados · SAMBA Pets",
+    shortTab: "01 · Hígados de Cerdo (SNK-001)",
+    imageUrl: "/images/products/IMG_7046.webp",
+    secondaryImageUrl: "/images/products/IMG_7055.webp",
+    imageAlt: "Empaque real SAMBA Pets Hígados de Cerdo Snack 100% Natural Libre de Carnaza junto a tiras deshidratadas",
+    skuBadge: "SKU: SNK-001-UND / PACK3 / CAJA12",
+    materialsAndDimensions:
+      "Snack 100 % natural libre de carnaza, elaborado con hígado seleccionado deshidratado sin conservantes ni colorantes artificiales. Alta palatabilidad y fácil digestión. Empaque Doypack kraft con ventana frontal y cierre hermético zipper.",
+    dogMeasurementGuide:
+      "Qué medir en el perro (kg y cm): Pesa al perro en kilogramos (kg) y mide su altura a la cruz en centímetros (cm). • Razas Pequeñas (2–10 kg · 20–35 cm): 1–2 porciones/día. • Medianas (11–25 kg · 36–50 cm): 2–4 porciones/día. • Grandes (26–45+ kg · 51–70 cm): 4–6 porciones/día.",
+    boxEquivalence:
+      "Venta por unidad individual, Pack Ahorro (3 bolsas) o Caja Mayorista (contiene 12 bolsas individuales y descuenta 12 unidades del inventario físico).",
+    careAndWarnings:
+      "Mantener el zipper cerrado en lugar fresco (< 25 °C). Uso exclusivo para perros mayores de 3 meses. Dejar siempre agua fresca disponible. Garantía oficial de frescura y sellado Samba Pet.",
+    productHref: "/products/galletas-de-higado-samba-pet",
   },
   {
-    id: "fisicoquimico-microbiologico",
-    code: "ESTUDIO 02",
-    name: "Análisis fisicoquímico y microbiológico",
-    shortTab: "02 · Microbiológico y Bacterias",
-    whatItProves: "La calidad del agua antes y después de filtrarla (retención de bacterias y microorganismos).",
-    labEvidence:
-      "El polímero microporoso Aragon combina filtración mecánica por laberinto globular, adsorción electrocinética y plata metálica activa (Ag+) integrada en la matriz del cartucho (evaluado en el ensayo del Institut Pasteur de Lille sobre Aragon Bio y en la tabla microbiológica del manual Geyser Euro, pág. 35), bloqueando bacterias e impidiendo su proliferación.",
-    metricBadge: "Polímero Aragon + Plata Activa (Ag+)",
-    beforeState: "Presencia potencial de microorganismos, bacterias y olor en tuberías",
-    afterState: "Retención bacteriológica por laberinto Aragon + efecto bacteriostático Ag+",
-    referenceDoc: "Institut Pasteur de Lille (2014 · Aragon Bio) & Manual Geyser Pág. 35",
-    referenceLinks: [
-      {
-        org: "Institut Pasteur de Lille",
-        label: "Portal Oficial Institut Pasteur de Lille (Francia)",
-        href: "https://pasteur-lille.fr/",
-      },
-      {
-        org: "OMS / WHO",
-        label: "Organización Mundial de la Salud — Calidad del Agua Potable",
-        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
-      },
-    ],
+    id: "alimento-seco",
+    code: "FICHA TÉCNICA 02",
+    name: "Patas de Pollo Deshidratadas y Nutrición Balanceada · SAMBA Pets",
+    shortTab: "02 · Patas de Pollo y Nutrición (ALI-001)",
+    imageUrl: "/images/products/IMG_7047.webp",
+    secondaryImageUrl: "/images/products/IMG_7057.webp",
+    imageAlt: "Empaque real SAMBA Pets junto a patas de pollo deshidratadas 100% naturales libres de carnaza",
+    skuBadge: "SKU: ALI-001-UND / PACK3 / CAJA10",
+    materialsAndDimensions:
+      "100 % natural libre de carnaza, rico en colágeno natural, glucosamina y proteína de alta digestibilidad sin conservantes ni colorantes. Pesado gramo a gramo en báscula digital de acero inoxidable y termosellado en bolsa de barrera.",
+    dogMeasurementGuide:
+      "Qué medir en el perro (kg y cm): Mide el peso corporal en kilogramos (kg) y el contorno de pecho en centímetros (cm): • 2–5 kg (pecho 28–42 cm): 55–110 g/día. • 6–15 kg (pecho 43–58 cm): 120–230 g/día. • 16–30 kg (pecho 59–76 cm): 240–390 g/día. • 31–45+ kg (pecho 77–95 cm): 400–540 g/día.",
+    boxEquivalence:
+      "Venta por unidad (1 bolsa), Pack Trimestral (3 bolsas) o Caja Mayorista (contiene 10 bolsas individuales y descuenta 10 unidades del inventario base).",
+    careAndWarnings:
+      "Supervisar la masticación y mantener agua fresca al alcance del perro. Conservar sobre superficie seca y ventilada. Garantía de trazabilidad de lote por 6 meses.",
+    productHref: "/products/alimento-seco-horneado-perros-samba-pet",
   },
   {
-    id: "reduccion-contaminantes",
-    code: "ESTUDIO 03",
-    name: "Estudio de reducción de contaminantes",
-    shortTab: "03 · Reducción de contaminantes",
-    whatItProves: "Reducción de cloro, metales, microorganismos u otras sustancias específicas.",
-    labEvidence:
-      "La resina de intercambio iónico y el carbón activado con plata (Ag+) del núcleo Aragon 30050 capturan cloro libre, metales pesados disueltos (plomo, hierro, cadmio), pesticidas y microplásticos en el agua fría potable del acueducto, conservando el calcio y magnesio natural.",
-    metricBadge: "4 Tecnologías en 1 Cartucho",
-    beforeState: "Cloro, hierro disuelto, plomo, pesticidas y microplásticos",
-    afterState: "Agua limpia, sin sabor metálico ni cloro, con minerales saludables",
-    referenceDoc: "Ficha Técnica Cartucho Compuesto Aragon Ref. 30050",
-    referenceLinks: [
-      {
-        org: "US EPA",
-        label: "Agencia de Protección Ambiental (EPA) — Agua Potable y Contaminantes",
-        href: "https://www.epa.gov/ground-water-and-drinking-water",
-      },
-      {
-        org: "CDC (EE. UU.)",
-        label: "CDC — Reducción de Cloro, Metales Pesados y Microorganismos",
-        href: "https://www.cdc.gov/drinking-water/about/about-choosing-home-water-filters.html",
-      },
-    ],
+    id: "orejas-y-cachorros",
+    code: "FICHA TÉCNICA 03",
+    name: "Orejas de Cerdo Deshidratadas y Línea Razas Pequeñas · SAMBA Pets",
+    shortTab: "03 · Orejas Deshidratadas (ALI-002)",
+    imageUrl: "/images/products/IMG_7050.webp",
+    secondaryImageUrl: "/images/products/IMG_7051.webp",
+    imageAlt: "Empaque real SAMBA Pets junto a oreja de cerdo deshidratada 100% natural libre de carnaza",
+    skuBadge: "SKU: ACC-001-SM / LXL / CAJA20",
+    materialsAndDimensions:
+      "Orejas de cerdo 100 % naturales deshidratadas lentamente sin químicos, blanqueadores ni carnaza, junto a nutrición horneada de fácil digestión. Empaque Doypack kraft con ventana de inspección y cierre hermético de doble riel.",
+    dogMeasurementGuide:
+      "Qué medir en el perro (en kg y cm): Pesa a tu perro en kilogramos (kg) y mide su contorno de pecho (cm): • Cachorro o raza mini (1,5–4 kg · pecho 24–36 cm): 45–95 g/día. • Raza pequeña o mediana (5–15 kg · pecho 37–58 cm): 100–210 g/día.",
+    boxEquivalence:
+      "Venta por unidad individual, presentación ahorro (x3 unidades) o Caja Mayorista (contiene 10 unidades y descuenta 10 unidades del inventario físico).",
+    careAndWarnings:
+      "Mantener el cierre de doble riel sellado en lugar fresco (< 25 °C). Garantía de 6 meses sobre frescura de lote e integridad del termosellado.",
+    productHref: "/products/pouch-dispensador-hermetico-paseo-samba-pet",
   },
   {
-    id: "vida-util-3000l",
-    code: "ESTUDIO 04",
-    name: "Ensayo de vida útil",
-    shortTab: "04 · Ensayo de vida útil (3.000 L)",
-    whatItProves: "Si mantiene su eficacia después de filtrar, por ejemplo, 3.000 litros.",
-    labEvidence:
-      "Evaluado en tres puntos continuos de su vida útil (150 L, 1.000 L y 3.000 L), manteniendo un 95 % de reducción de cloro hasta alcanzar el máximo de 3.000 litros por cartucho (150 botellones de 20 L), con regeneración cada 300–500 L y sistema de Auto-Indicación cuando llega la hora del recambio.",
-    metricBadge: "Hasta 3.000 L (150 Botellones)",
-    beforeState: "Filtros comunes que pierden eficacia a los pocos cientos de litros",
-    afterState: "95 % de eficacia sostenida hasta los 3.000 L con auto-aviso de cambio",
-    referenceDoc: "Curva de Vida Útil Geyser Euro · 150 L / 1.000 L / 3.000 L",
-    referenceLinks: [
-      {
-        org: "OMS / WHO",
-        label: "Organización Mundial de la Salud — Agua Potable en el Hogar",
-        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
-      },
-      {
-        org: "Mercado Libre Colombia",
-        label: "Ficha Pública Verificada Geyser Euro en Colombia",
-        href: "https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/up/MCOU2436395688",
-      },
-    ],
-  },
-  {
-    id: "comparativo-laboratorio",
-    code: "ESTUDIO 05",
-    name: "Estudio comparativo de laboratorio",
-    shortTab: "05 · Comparativo Antes vs. Después",
-    whatItProves: "Diferencias entre agua de entrada y agua filtrada.",
-    labEvidence:
-      "Como se aprecia en el video de prueba en vivo a la izquierda y en la comparativa práctica de uso (EL PAÍS Escaparate, abril 2026), el agua amarilla con óxido, barro y cloro que entra desde la tubería sale 100 % cristalina, inodora y con sabor fresco al girar la palanca desviadora.",
-    metricBadge: "De Agua Amarilla a 100 % Cristalina",
-    beforeState: "Agua de entrada turbia/amarilla con sabor y olor a cloro",
-    afterState: "Agua de salida 100 % transparente, fresca y lista para beber o cocinar",
-    referenceDoc: "Prueba Visual Antes/Después & Comparativa Doméstica 2026",
-    referenceLinks: [
-      {
-        org: "EL PAÍS Escaparate",
-        label: "EL PAÍS Escaparate — Comparativas Independientes de Hogar",
-        href: "https://elpais.com/escaparate/",
-      },
-      {
-        org: "OMS / WHO",
-        label: "OMS — Parámetros de Calidad y Claridad del Agua Potable",
-        href: "https://www.who.int/es/news-room/fact-sheets/detail/drinking-water",
-      },
-    ],
-  },
-  {
-    id: "certificacion-nsf-ansi",
-    code: "ESTUDIO 06",
-    name: "Certificación NSF/ANSI y Estándares",
-    shortTab: "06 · Estándares NSF/ANSI & Seguridad",
-    whatItProves: "Verificación de requisitos específicos de seguridad y rendimiento, según la norma aplicable.",
-    labEvidence:
-      "Construido en aleación cromada de grado alimenticio 100 % libre de BPA, probado hidrostáticamente hasta 7 atmósferas de presión y alineado con los parámetros internacionales de reducción estética de cloro, sabor y olor (referencia NSF/ANSI 42) y conformidad sanitaria europea/euroasiática.",
-    metricBadge: "Grado Alimenticio · Libre de BPA",
-    beforeState: "Envases plásticos expuestos al sol y calor durante el transporte",
-    afterState: "Cuerpo metálico grado alimenticio verificado hasta 7 Atm sin fugas",
-    referenceDoc: "Parámetros de Reducción Estética (Ref. NSF/ANSI 42) & Conformidad Geyser",
-    referenceLinks: [
-      {
-        org: "NSF International",
-        label: "NSF International — Estándares NSF/ANSI 42 y 53 de Filtración",
-        href: "https://www.nsf.org/consumer-resources/articles/standards-water-treatment-systems",
-      },
-      {
-        org: "US EPA",
-        label: "EPA — Normativa y Seguridad en Tratamiento de Agua Potable",
-        href: "https://www.epa.gov/ground-water-and-drinking-water",
-      },
-    ],
+    id: "kit-integral",
+    code: "FICHA TÉCNICA 04",
+    name: "Combo Completo SAMBA Pets (Hígados + Patas de Pollo + Nutrición)",
+    shortTab: "04 · Combo Completo (KIT-001)",
+    imageUrl: "/images/products/IMG_7036.webp",
+    secondaryImageUrl: "/images/products/IMG_7058.webp",
+    imageAlt: "Empaque Doypack kraft SAMBA Pets sellado con ventana frontal transparente",
+    skuBadge: "SKU: KIT-001-SAMBA (Combo BOM)",
+    materialsAndDimensions:
+      "Reúne nuestras referencias 100 % naturales libres de carnaza en una sola compra con ahorro directo: Nutrición Principal (1 kg) + 2 bolsas de Snacks Deshidratados SAMBA Pets. Peso neto total: 1,4 kg.",
+    dogMeasurementGuide:
+      "Cubre tanto la alimentación diaria medida por kilogramo de peso corporal (kg) como los snacks naturales de masticación y premio según la talla del perro (cm).",
+    boxEquivalence:
+      "Al adquirir 1 Combo (KIT-001-SAMBA), el motor de inventario descuenta automáticamente cada componente del inventario físico mediante su lista de materiales (BOM).",
+    careAndWarnings:
+      "Mantener cada bolsa con su zipper hermético cerrado después de servir. Garantía integral Samba Pet sobre todas las bolsas del combo.",
+    productHref: "/products/kit-entrenamiento-y-nutricion-perros-samba-pet",
   },
 ];
 
-function shouldSaveData(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return Boolean(conn?.saveData);
-}
-
 /**
- * Sección 03 — Video de Marca (`/video/Man_filtering_tap_water_1080p_20261027212155.mp4`).
- * Conecta el diseño arquitectónico en cocina con la pureza instantánea de Quavite.
+ * Sección D — Cinematic Video Showcase (16:9) + Fichas Técnicas con Fotografía Real · SAMBA PET.
  */
 export function BrandFilmSection() {
   const sectionRef = useRef<HTMLElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const videoProgressRef = useRef<HTMLSpanElement>(null);
+  const showcaseVideoRef = useRef<HTMLVideoElement>(null);
+  const [activeTabIdx, setActiveTabIdx] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const activeSpec = TECHNICAL_TABS[activeTabIdx] ?? TECHNICAL_TABS[0]!;
 
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(true);
-  const [isVideoReady, setIsVideoReady] = useState(false);
-  const [activeStudyIdx, setActiveStudyIdx] = useState(0);
-  const userPausedRef = useRef(false);
-  const inViewRef = useRef(false);
-  const preloadedRef = useRef(false);
-  const activeStudy = LAB_STUDIES[activeStudyIdx] ?? LAB_STUDIES[0]!;
+  // IntersectionObserver para el video comercial 16:9
+  useEffect(() => {
+    const vid = showcaseVideoRef.current;
+    if (!vid) return;
+    if (prefersReducedMotion()) {
+      vid.pause();
+      return;
+    }
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            vid.play().then(() => setVideoPlaying(true)).catch(() => undefined);
+          } else {
+            vid.pause();
+            setVideoPlaying(false);
+          }
+        }
+      },
+      { threshold: 0.25 },
+    );
+
+    io.observe(vid);
+    return () => io.disconnect();
+  }, []);
 
   useGSAP(
     () => {
       if (prefersReducedMotion()) return;
+      const q = gsap.utils.selector(sectionRef);
 
-      const mm = gsap.matchMedia();
-
-      mm.add(
+      gsap.fromTo(
+        q("[data-spec-reveal]"),
+        { opacity: 0, y: 24 },
         {
-          isDesktop: "(min-width: 1024px)",
-          isTablet: "(min-width: 768px) and (max-width: 1023px)",
-          isMobile: "(max-width: 767px)",
-        },
-        (context) => {
-          const { isDesktop, isTablet } = context.conditions as {
-            isDesktop: boolean;
-            isTablet: boolean;
-            isMobile: boolean;
-          };
-          const q = gsap.utils.selector(sectionRef);
-
-          gsap.fromTo(
-            q("[data-video-heading]"),
-            { yPercent: 108, opacity: 0 },
-            {
-              yPercent: 0,
-              opacity: 1,
-              duration: 0.9,
-              stagger: 0.08,
-              ease: EASE.expo,
-              scrollTrigger: {
-                trigger: sectionRef.current,
-                start: "top 80%",
-                once: true,
-              },
-            },
-          );
-
-          if (!frameRef.current) return;
-
-          // GPU-only animation: transform (scale, translate3d) and opacity only — zero width/borderRadius layout reflows
-          if (isDesktop || isTablet) {
-            gsap.fromTo(
-              frameRef.current,
-              {
-                scale: isDesktop ? 0.92 : 0.96,
-                y: 20,
-                opacity: 0.72,
-              },
-              {
-                scale: 1,
-                y: 0,
-                opacity: 1,
-                ease: EASE.soft,
-                scrollTrigger: {
-                  trigger: frameRef.current,
-                  start: "top 88%",
-                  end: "top 22%",
-                  scrub: 0.3,
-                },
-              },
-            );
-          }
+          opacity: 1,
+          y: 0,
+          duration: 0.85,
+          stagger: 0.08,
+          ease: EASE.out,
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: "top 80%",
+            once: true,
+          },
         },
       );
-
-      return () => mm.revert();
     },
     { scope: sectionRef },
   );
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    // Garantiza autoplay 100% compatible con iOS Safari, iPadOS y Android Chrome
-    video.defaultMuted = true;
-    video.muted = true;
-    video.playsInline = true;
-    video.setAttribute("playsinline", "");
-    video.setAttribute("webkit-playsinline", "");
-
-    const reduce = prefersReducedMotion() || shouldSaveData();
-    let rafId = 0;
-
-    const updateProgress = () => {
-      if (video && video.currentTime > 0) {
-        setIsVideoReady(true);
-      }
-      if (video && videoProgressRef.current && video.duration > 0) {
-        const ratio = Math.min(1, Math.max(0, video.currentTime / video.duration));
-        videoProgressRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
-      }
-      if (video && !video.paused) {
-        rafId = window.requestAnimationFrame(updateProgress);
-      }
-    };
-
-    const markReady = () => setIsVideoReady(true);
-
-    const onPlay = () => {
-      setIsPlaying(true);
-      setIsVideoReady(true);
-      rafId = window.requestAnimationFrame(updateProgress);
-    };
-    const onPause = () => {
-      setIsPlaying(false);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-    const onEnded = () => {
-      video.currentTime = 0;
-      void video.play().catch(() => undefined);
-    };
-
-    if (video.readyState >= 1) {
-      setIsVideoReady(true);
-    }
-
-    video.addEventListener("loadedmetadata", markReady);
-    video.addEventListener("loadeddata", markReady);
-    video.addEventListener("canplay", markReady);
-    video.addEventListener("playing", markReady);
-    video.addEventListener("play", onPlay);
-    video.addEventListener("pause", onPause);
-    video.addEventListener("timeupdate", updateProgress);
-    video.addEventListener("ended", onEnded);
-
-    // 1. Pre-warm observer: inicia carga 450px antes de entrar en viewport
-    const prewarmIo = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (!entry?.isIntersecting || preloadedRef.current) return;
-        preloadedRef.current = true;
-        if (video.preload === "none") {
-          video.preload = reduce ? "metadata" : "auto";
-          if (video.readyState === 0) {
-            video.load();
-          }
-        }
-        prewarmIo.disconnect();
-      },
-      { rootMargin: "450px 0px" },
-    );
-
-    // 2. Playback observer: reproduce en viewport y pausa fuera de vista
-    const playbackIo = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        const visible = entry.isIntersecting && entry.intersectionRatio >= 0.15;
-        inViewRef.current = visible;
-
-        if (visible) {
-          if (!preloadedRef.current) {
-            preloadedRef.current = true;
-            video.preload = "auto";
-          }
-          if (!reduce && !userPausedRef.current && !document.hidden) {
-            video.play().catch(() => {
-              setIsPlaying(false);
-            });
-          }
-        } else if (!video.paused) {
-          video.pause();
-        }
-      },
-      { threshold: [0, 0.15, 0.5] },
-    );
-
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        if (!video.paused) video.pause();
-      } else if (inViewRef.current && !reduce && !userPausedRef.current) {
-        video.play().catch(() => undefined);
-      }
-    };
-
-    prewarmIo.observe(video);
-    playbackIo.observe(video);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      video.removeEventListener("loadedmetadata", markReady);
-      video.removeEventListener("loadeddata", markReady);
-      video.removeEventListener("canplay", markReady);
-      video.removeEventListener("playing", markReady);
-      video.removeEventListener("play", onPlay);
-      video.removeEventListener("pause", onPause);
-      video.removeEventListener("timeupdate", updateProgress);
-      video.removeEventListener("ended", onEnded);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      prewarmIo.disconnect();
-      playbackIo.disconnect();
-    };
-  }, []);
-
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      userPausedRef.current = false;
-      if (video.preload === "none") {
-        video.preload = "auto";
-      }
-      void video.play().catch(() => undefined);
-    } else {
-      userPausedRef.current = true;
-      video.pause();
-    }
-  };
-
-  const toggleMute = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    const nextMuted = !video.muted;
-    video.defaultMuted = nextMuted;
-    video.muted = nextMuted;
-    setIsMuted(nextMuted);
-  };
-
   return (
     <section
       ref={sectionRef}
-      id="brand-film"
-      aria-labelledby="video-section-title"
-      className="grain relative w-full max-w-full overflow-hidden bg-char py-16 text-bone sm:py-24 md:py-32"
+      id="fichas-tecnicas"
+      aria-labelledby="specs-heading"
+      className="relative overflow-hidden border-t border-line bg-[#FFF8F0] py-16 text-[#192B46] sm:py-24 md:py-28"
     >
-      {/* Ancla directa desde el menú principal: "Estudios de Laboratorio" */}
-      <div id="estudios-laboratorio" className="scroll-mt-24" />
-
       <div className="container-x">
-        {/* Cabecera Científica de Alto Impacto */}
-        <div className="mx-auto max-w-4xl text-center">
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-950/80 px-4 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 shadow-sm">
-            <VerifiedBadgeIcon size={14} className="text-amber-300" />
-            <span>Estudios de Eficacia de Filtración y Reducción de Contaminantes</span>
-          </span>
+        <div className="flex flex-col items-start justify-between gap-6 border-b border-line pb-8 lg:flex-row lg:items-end lg:pb-12">
+          <div>
+            <p data-spec-reveal className="eyebrow text-[#B94417]">
+              03 · Video Comercial 16:9 y Fichas Fotográficas Reales
+            </p>
+            <h2 id="specs-heading" data-spec-reveal className="display-l mt-2.5 text-[#192B46] sm:mt-3">
+              Transparencia En Cada Ingrediente Y Empaque.
+            </h2>
+            <p data-spec-reveal className="mt-2.5 max-w-2xl text-sm leading-relaxed text-[#273447] sm:text-base">
+              Observa la presentación real en planta de nuestro empaque Doypack kraft <strong>Libre de Carnaza</strong> y consulta las fotografías reales, porciones según el peso en kg y equivalencia por caja mayorista.
+            </p>
+          </div>
 
-          <h2
-            id="video-section-title"
-            className="display-l mx-auto mt-3.5 max-w-[22ch] text-bone sm:mt-4"
-          >
-            <span className="block overflow-hidden pb-1">
-              <span data-video-heading className="block">
-                Evidencia de Laboratorio y
-              </span>
-            </span>
-            <span className="block overflow-hidden pb-1 text-emerald-300">
-              <span data-video-heading className="block">
-                Prueba de Filtración en Vivo.
-              </span>
-            </span>
-          </h2>
-
-          <p className="lede mx-auto mt-3 max-w-3xl text-bone/80 sm:mt-4">
-            Estudio de eficacia de filtración y reducción de contaminantes, realizado mediante ensayos de laboratorio independientes. <strong>Sirve y aplica para todo tipo de filtro y grifo de cocina</strong>, con pruebas verificadas sobre el sistema <strong>Geyser Euro (Ref. 61005)</strong> y cartucho <strong>Aragon (Ref. 30050)</strong>.
-          </p>
+          <div data-spec-reveal className="flex flex-wrap gap-2.5">
+            <Link href="/products" className="btn btn-primary arrow-link">
+              Ver productos <ArrowRight />
+            </Link>
+          </div>
         </div>
 
-        {/* Diseño Ingenioso en 2 Columnas: Video 2 con Telemetría de Laboratorio (Izquierda) + Matriz Interactiva de 6 Estudios (Derecha) */}
-        <div className="mt-10 grid items-start gap-8 lg:mt-14 lg:grid-cols-12 lg:gap-10">
-          {/* Columna Izquierda (7 cols): Segundo Video de Filtración en Vivo + Comparador Visual Antes/Después */}
-          <div className="space-y-5 lg:col-span-7">
-            <div
-              ref={frameRef}
-              className="group relative mx-auto aspect-[4/3] w-full max-w-full overflow-hidden rounded-3xl border-2 border-emerald-400/30 bg-char-2 bg-[url('/images/brand-film-poster.webp')] bg-cover bg-center shadow-[0_0_80px_-20px_rgba(16,185,129,0.38)] will-change-[transform,opacity] sm:aspect-[16/10]"
-            >
+        {/* Teatro Cinematográfico 16:9 (video-intro.mp4 con Poster y Control de Reproducción) */}
+        <div
+          data-spec-reveal
+          className="mt-8 overflow-hidden rounded-3xl border border-[#192B46]/15 bg-[#192B46] text-white shadow-xl"
+        >
+          <div className="grid items-center lg:grid-cols-12">
+            <div className="relative aspect-video w-full overflow-hidden bg-[#111E33] lg:col-span-8">
               <video
-                ref={videoRef}
-                poster="/images/brand-film-poster.webp"
-                preload="none"
+                ref={showcaseVideoRef}
+                src="/video/video-intro.mp4"
+                poster="/images/video-posters/video-intro-poster.webp"
                 autoPlay
-                loop
                 muted
+                loop
                 playsInline
-                disablePictureInPicture
-                disableRemotePlayback
-                onClick={togglePlay}
-                aria-label="Video 2: Prueba real filtrando agua amarilla y turbia del grifo hasta dejarla 100% cristalina"
-                className={`h-full w-full cursor-pointer object-cover transition-opacity duration-500 ${
-                  isVideoReady ? "opacity-100" : "opacity-0"
-                }`}
-              >
-                <source src={MAN_FILTERING_VIDEO_SRC} type="video/mp4" />
-                <source src={MAN_FILTERING_VIDEO_ALIAS} type="video/mp4" />
-              </video>
-
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-char/85 via-char/30 to-transparent"
+                preload="metadata"
+                className="h-full w-full object-cover"
               />
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-char/95 via-char/45 to-transparent"
-              />
-
-              {/* HUD Superior de Laboratorio Sincronizado con el Estudio Activo */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 p-3.5 sm:p-5">
-                <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-char/85 px-3 py-1 backdrop-blur-md">
-                  <span className="size-2 animate-pulse rounded-full bg-emerald-400" aria-hidden />
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300 sm:text-[11px]">
-                    {activeStudy.code} · {activeStudy.name}
-                  </span>
-                </div>
-                <span className="rounded-full border border-amber-400/40 bg-char/85 px-3 py-1 font-mono text-[10px] font-extrabold text-amber-300 backdrop-blur-md sm:text-[11px]">
-                  {activeStudy.metricBadge}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111E33]/80 via-transparent to-transparent" />
+              <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2 sm:bottom-4 sm:left-5 sm:right-5">
+                <span className="rounded-full bg-[#B94417] px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-white">
+                  🎬 FILM OFICIAL 16:9 · SAMBA PETS EN PLANTA
                 </span>
-              </div>
-
-              {/* Controles personalizados + Barra de progreso */}
-              <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-2.5 p-3.5 sm:gap-3 sm:p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={togglePlay}
-                      aria-label={isPlaying ? "Pausar video" : "Reproducir video"}
-                      className="inline-flex h-10 items-center gap-2 rounded-full border border-bone/25 bg-char/85 px-4 text-xs font-bold tracking-wide text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
-                    >
-                      {isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-                      <span>{isPlaying ? "Pausar Prueba" : "Ver Prueba de Laboratorio"}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={toggleMute}
-                      aria-label={isMuted ? "Activar audio del video" : "Silenciar audio del video"}
-                      className="grid size-10 place-items-center rounded-full border border-bone/25 bg-char/85 text-bone backdrop-blur-md transition-colors hover:border-bone hover:bg-char"
-                    >
-                      {isMuted ? <SoundOffIcon size={16} /> : <SoundOnIcon size={16} />}
-                    </button>
-                  </div>
-
-                  <p className="font-mono text-[11px] font-semibold text-emerald-300">
-                    Geyser Euro 61005 · Caudal hasta 0,5 L/min
-                  </p>
-                </div>
-
-                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-bone/20">
-                  <span
-                    ref={videoProgressRef}
-                    className="block h-full w-full origin-left scale-x-0 bg-gradient-to-r from-amber-400 to-emerald-400 transition-none will-change-transform"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = showcaseVideoRef.current;
+                    if (!v) return;
+                    if (v.paused) {
+                      v.play().then(() => setVideoPlaying(true)).catch(() => undefined);
+                    } else {
+                      v.pause();
+                      setVideoPlaying(false);
+                    }
+                  }}
+                  aria-label={videoPlaying ? "Pausar video comercial" : "Reproducir video comercial"}
+                  className="rounded-full border border-white/25 bg-[#111E33]/85 px-3.5 py-1 text-xs font-bold text-white backdrop-blur-md transition-colors hover:bg-[#B94417]"
+                >
+                  {videoPlaying ? "❚❚ Pausar" : "▶ Reproducir"}
+                </button>
               </div>
             </div>
 
-            {/* Tarjeta de Contraste de Laboratorio: Agua de Entrada vs. Agua Filtrada del Estudio Seleccionado */}
-            <div className="rounded-3xl border border-white/15 bg-white/5 p-5 backdrop-blur-md sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-                <div>
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-amber-300">
-                    {activeStudy.code} · {activeStudy.referenceDoc}
-                  </span>
-                  <h3 className="mt-0.5 text-base font-extrabold text-white sm:text-lg">
-                    {activeStudy.name}
-                  </h3>
-                </div>
-                <span className="rounded-full bg-emerald-500/20 px-3 py-1 font-mono text-xs font-bold text-emerald-300">
-                  {activeStudy.metricBadge}
-                </span>
-              </div>
-
-              <p className="mt-3 text-xs font-semibold text-amber-200 sm:text-sm">
-                ¿Qué demuestra este estudio?{" "}
-                <span className="font-normal text-bone/90">{activeStudy.whatItProves}</span>
+            <div className="space-y-4 p-6 sm:p-8 lg:col-span-4">
+              <span className="eyebrow text-[#E2A856]">Presentación Real 100g</span>
+              <h3 className="display-s text-white">
+                Empaque Kraft con Ventana Frontal y Cierre Hermético Zipper.
+              </h3>
+              <p className="text-xs leading-relaxed text-[#FFF8F0]/85 sm:text-sm">
+                Cada bolsa de <strong>SAMBA Pets</strong> lleva impresos nuestros 4 compromisos verificables: <strong>Alta Palatabilidad</strong>, <strong>Fácil Digestión</strong>, <strong>Sin Conservantes ni Colorantes</strong> y <strong>Apto para Todas las Razas</strong>.
               </p>
-
-              <p className="mt-2 text-xs leading-relaxed text-bone/80 sm:text-sm">
-                {activeStudy.labEvidence}
-              </p>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-red-400/25 bg-red-950/30 p-3.5">
-                  <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-red-300">
-                    ✕ Antes de Filtrar (Agua de Entrada)
-                  </span>
-                  <p className="mt-1 text-xs font-medium text-bone/90">
-                    {activeStudy.beforeState}
-                  </p>
+              <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                <div className="rounded-xl border border-white/15 bg-white/10 p-2.5">
+                  <span className="block font-mono text-[10px] text-[#E2A856]">FÓRMULA</span>
+                  <strong className="text-white">100 % Libre de Carnaza</strong>
                 </div>
-                <div className="rounded-2xl border border-emerald-400/35 bg-emerald-950/45 p-3.5">
-                  <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                    ✓ Después de Filtrar (Geyser Euro + Aragon)
-                  </span>
-                  <p className="mt-1 text-xs font-semibold text-white">
-                    {activeStudy.afterState}
-                  </p>
+                <div className="rounded-xl border border-white/15 bg-white/10 p-2.5">
+                  <span className="block font-mono text-[10px] text-[#E2A856]">BARRERA</span>
+                  <strong className="text-white">Termosellado + Zipper</strong>
                 </div>
               </div>
             </div>
           </div>
+        </div>
 
-          {/* Columna Derecha (5 cols): Matriz Interactiva de los 6 Estudios de Laboratorio ("Nombre del estudio" -> "Qué demuestra") */}
-          <div className="rounded-3xl border border-white/15 bg-white/5 p-5 backdrop-blur-md sm:p-6 lg:col-span-5">
-            <div className="border-b border-white/10 pb-3.5">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-emerald-300">
-                Guía de Estudios de Laboratorio · Selecciona para Inspeccionar
-              </p>
-              <h3 className="mt-1 text-base font-extrabold text-white sm:text-lg">
-                ¿Qué demuestra cada tipo de estudio sobre el filtro?
-              </h3>
-              <p className="mt-1 text-xs text-bone/75">
-                Haz clic en cualquiera de los 6 estudios para ver su definición técnica y el resultado verificado en el Geyser Euro 61005:
-              </p>
+        {/* Selector de Fichas Técnicas */}
+        <div
+          data-spec-reveal
+          className="no-scrollbar mt-7 flex snap-x snap-mandatory gap-2 overflow-x-auto pb-2"
+          role="tablist"
+          aria-label="Fichas técnicas de productos Samba Pet"
+        >
+          {TECHNICAL_TABS.map((tab, idx) => {
+            const active = idx === activeTabIdx;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTabIdx(idx)}
+                className={`shrink-0 snap-start rounded-xl border px-4 py-2.5 text-xs font-bold transition-colors ${
+                  active
+                    ? "border-[#192B46] bg-[#192B46] text-white shadow-xs"
+                    : "border-[#192B46]/20 bg-white text-[#192B46] hover:border-[#B94417] hover:text-[#B94417]"
+                }`}
+              >
+                {tab.shortTab}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tarjeta Interactiva de Ficha Documentada */}
+        <div
+          data-spec-reveal
+          className="mt-6 grid items-stretch gap-8 rounded-3xl border border-line bg-white p-5 shadow-sm sm:p-8 lg:grid-cols-12 lg:gap-10"
+        >
+          <div className="flex flex-col justify-between lg:col-span-5">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-line bg-[#FFF8F0]">
+                <Image
+                  src={activeSpec.imageUrl}
+                  alt={activeSpec.imageAlt}
+                  fill
+                  sizes="(min-width: 1024px) 38vw, 100vw"
+                  className="object-cover transition-transform duration-700 hover:scale-105"
+                />
+                <div className="absolute left-3 top-3 rounded-full bg-[#192B46]/90 px-3 py-1 font-mono text-[11px] font-bold text-[#FFF8F0] backdrop-blur-xs">
+                  {activeSpec.skuBadge}
+                </div>
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-[#273447]">
+              Fotografía real de producto y empaque original SAMBA Pets tomada en estudio y planta.
+            </p>
+          </div>
+
+          <div className="flex flex-col justify-between space-y-5 lg:col-span-7">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#F5EBDD] px-3 py-1 font-mono text-xs font-bold text-[#B94417]">
+                  {activeSpec.code}
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#192B46]">
+                  <VerifiedBadgeIcon size={15} /> Documentación Técnica Verificada · SAMBA PET S.A.S.
+                </span>
+              </div>
+
+              <h3 className="display-m mt-3 text-[#192B46]">{activeSpec.name}</h3>
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl border border-line bg-[#FFF8F0] p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
+                    1. Materiales, Ingredientes y Dimensiones
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-[#273447] sm:text-sm">
+                    {activeSpec.materialsAndDimensions}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-line bg-[#FFF8F0] p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
+                    2. Qué Medir en el Perro (en cm y kg)
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-[#273447] sm:text-sm">
+                    {activeSpec.dogMeasurementGuide}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-line bg-[#FFF8F0] p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
+                    3. Unidades por Presentación y Caja
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-[#273447] sm:text-sm">
+                    {activeSpec.boxEquivalence}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-line bg-[#FFF8F0] p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
+                    4. Cuidados, Advertencias y Garantía
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-[#273447] sm:text-sm">
+                    {activeSpec.careAndWarnings}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <div className="mt-4 space-y-2.5" role="tablist" aria-label="Tipos de estudios de filtración">
-              {LAB_STUDIES.map((study, idx) => {
-                const isSelected = idx === activeStudyIdx;
-                return (
-                  <button
-                    key={study.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => setActiveStudyIdx(idx)}
-                    className={cn(
-                      "w-full rounded-2xl border p-3.5 text-left transition-all",
-                      isSelected
-                        ? "border-amber-400 bg-gradient-to-r from-emerald-950 via-emerald-900/90 to-emerald-950 text-white shadow-md ring-1 ring-amber-400/40"
-                        : "border-white/10 bg-char/65 text-bone/85 hover:border-emerald-400/40 hover:bg-white/10",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                        {study.code}
-                      </span>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold",
-                          isSelected
-                            ? "bg-amber-400 text-slate-950"
-                            : "bg-white/10 text-emerald-300",
-                        )}
-                      >
-                        <CheckIcon size={11} />
-                        <span>{study.metricBadge}</span>
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs font-extrabold text-white sm:text-sm">
-                      {study.name}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-bone/80">
-                      <strong className="text-emerald-300">Qué demuestra:</strong>{" "}
-                      {study.whatItProves}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 flex flex-col gap-2.5 border-t border-white/10 pt-4">
-              <Link
-                href="/products/quavite-chrome-pro"
-                className="btn btn-light arrow-link w-full justify-center text-xs font-extrabold"
-              >
-                Ver filtro Geyser Euro ($303.999 COP) <ArrowRight />
-              </Link>
-              <Link
-                href="/#estudios-geyser-euro"
-                className="btn btn-ghost-light w-full justify-center text-xs"
-              >
-                Ver tablas de Bacterias, Cloro y Calculadora de Ahorro
-              </Link>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#192B46]">
+                <CheckIcon size={15} />
+                <span>Stock sincronizado entre unidad individual y caja mayorista</span>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                <Link href={activeSpec.productHref} className="btn btn-primary arrow-link">
+                  Ver ficha y comprar <ArrowRight />
+                </Link>
+                <Link href="/distribuidores" className="btn btn-secondary">
+                  Cotizar por volumen
+                </Link>
+              </div>
             </div>
           </div>
         </div>

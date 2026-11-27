@@ -58,6 +58,7 @@ import {
   logoutAdminAction,
   switchAdminRoleAction,
 } from "@/app/actions/commerce";
+import { convertWholesaleQuoteToOrderAction } from "@/app/actions/contact";
 import type { AutomationExecutionStep } from "@/lib/commerce/automation";
 import type { WompiMerchantAccountInfo } from "@/lib/commerce/payments";
 import {
@@ -956,8 +957,8 @@ export function EnterpriseAdminClient({
               <span>Menú</span>
             </button>
             <div className="min-w-0">
-              <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#10B981]">
-                VIDECOL ADMIN
+              <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#E2A856]">
+                SAMBA PET ADMIN
               </p>
               <p className="truncate text-xs font-bold text-white">
                 {SECTION_TITLES[section] ?? "Administración"}
@@ -993,8 +994,8 @@ export function EnterpriseAdminClient({
           <div className="relative z-10 flex h-full w-80 max-w-[86vw] flex-col overflow-y-auto bg-[#0F172A] text-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 p-4">
               <div className="min-w-0">
-                <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#10B981]">
-                  VIDECOL · PANEL ADMINISTRATIVO
+                <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#E2A856]">
+                  SAMBA PET · PANEL ADMINISTRATIVO
                 </p>
                 <p className="truncate text-sm font-bold text-white">{data.session.name}</p>
                 <p className="text-[11px] text-slate-400">Rol: {data.session.role}</p>
@@ -1089,11 +1090,11 @@ export function EnterpriseAdminClient({
           <div className="border-b border-slate-800 p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#10B981]">
-                  VIDECOL · PANEL COMERCIAL
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[#E2A856]">
+                  SAMBA PET · PANEL COMERCIAL
                 </p>
                 <h1 className="mt-0.5 text-base font-bold tracking-tight text-white">
-                  Administración de Tienda
+                  Administración Samba Pet
                 </h1>
               </div>
               <span
@@ -1214,8 +1215,8 @@ export function EnterpriseAdminClient({
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#047857]">
-                  VIDECOL COLOMBIA · COP
+                <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 text-[11px] font-bold text-[#B94417]">
+                  SAMBA PET S.A.S. · COLOMBIA (COP)
                 </span>
                 {lastRealtimeEvent && (
                   <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-700">
@@ -1928,7 +1929,7 @@ export function EnterpriseAdminClient({
                       {cop(activeLineMetrics.codMetrics?.codSettledToMerchantCop ?? 0)}
                     </p>
                     <p className="text-[10px] text-emerald-800">
-                      Conciliado en cuenta bancaria de VIDECOL SAS
+                      Conciliado en cuenta bancaria de SAMBA PET S.A.S.
                     </p>
                   </div>
                 </div>
@@ -1950,8 +1951,8 @@ export function EnterpriseAdminClient({
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
                 <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                   <div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#047857]">
-                      👋 Resumen Operativo VIDECOL
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF8F0] px-3 py-1 text-xs font-bold text-[#B94417]">
+                      🐾 Resumen Operativo Samba Pet
                     </span>
                     <h3 className="mt-2 text-lg font-bold text-slate-900 sm:text-xl">
                       Estado actual de tu tienda e inventario
@@ -3529,7 +3530,7 @@ export function EnterpriseAdminClient({
                     Conectar Tus 4 Llaves de Wompi (Desde &ldquo;Desarrollo: Programadores&rdquo; en comercios.wompi.co)
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Tu Llave Pública de <strong>VIDECOL PRODUCTOS ECOLÓGICOS SAS (NIT 901674642)</strong> ya está detectada. Haz clic en el botón <strong>&ldquo;Mostrar&rdquo;</strong> en tu pantalla de Wompi para copiar y pegar los otros 3 valores:
+                    Configura las llaves de pasarela de <strong>SAMBA PET S.A.S. (NIT 901.782.450-3)</strong>. Haz clic en el botón <strong>&ldquo;Mostrar&rdquo;</strong> en tu pantalla de Wompi para copiar y pegar los valores:
                   </p>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
@@ -5428,7 +5429,7 @@ export function EnterpriseAdminClient({
                                   {waNumber.length >= 10 && (
                                     <a
                                       href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
-                                        `Hola ${c.firstName}, te escribimos del equipo oficial de VIDECOL PRODUCTOS ECOLÓGICOS SAS respecto a tu solicitud.`,
+                                        `Hola ${c.firstName}, te escribimos del equipo oficial de SAMBA PET S.A.S. respecto a tu pedido o cotización.`,
                                       )}`}
                                       target="_blank"
                                       rel="noopener noreferrer"
@@ -5439,7 +5440,7 @@ export function EnterpriseAdminClient({
                                   )}
                                   <a
                                     href={`mailto:${c.email}?subject=${encodeURIComponent(
-                                      `Contacto Oficial VIDECOL — ${c.companyName || c.firstName}`,
+                                      `Contacto Oficial Samba Pet — ${c.companyName || c.firstName}`,
                                     )}`}
                                     className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                                   >
@@ -5581,11 +5582,68 @@ export function EnterpriseAdminClient({
                                     </div>
                                     <div className="sm:col-span-2 lg:col-span-3 rounded-lg bg-white/90 p-2.5">
                                       <span className="block text-[11px] font-bold text-slate-500">
-                                        Mensaje Enviado por el Interesado:
+                                        Mensaje y Referencias de la Cotización por Volumen:
                                       </span>
                                       <p className="mt-0.5 whitespace-pre-wrap text-slate-900">
                                         {c.leadFormDetails.message}
                                       </p>
+                                      {c.leadFormDetails.quoteItems &&
+                                        c.leadFormDetails.quoteItems.length > 0 && (
+                                          <div className="mt-2.5 border-t border-slate-200 pt-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <span className="text-[11px] font-bold text-[#192B46]">
+                                                📦 Detalle Cotizado ({c.leadFormDetails.appliedWholesaleTier ?? "Mayorista"}):
+                                              </span>
+                                              {c.leadFormDetails.convertedOrderNumber ? (
+                                                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
+                                                  ✓ Convertida en Pedido {c.leadFormDetails.convertedOrderNumber}
+                                                </span>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  disabled={isPending}
+                                                  onClick={() =>
+                                                    startTransition(async () => {
+                                                      try {
+                                                        const conv =
+                                                          await convertWholesaleQuoteToOrderAction({
+                                                            customerIdOrEmail: c.id,
+                                                          });
+                                                        if (!conv.ok) {
+                                                          showToast("err", conv.error);
+                                                        } else {
+                                                          await refreshSnapshot();
+                                                          showToast(
+                                                            "ok",
+                                                            `Cotización ${conv.inquiryId} convertida en Pedido Mayorista ${conv.order.orderNumber} ($${conv.order.total.toLocaleString("es-CO")} COP).`,
+                                                          );
+                                                        }
+                                                      } catch (err) {
+                                                        showToast(
+                                                          "err",
+                                                          err instanceof Error
+                                                            ? err.message
+                                                            : "Error convirtiendo cotización",
+                                                        );
+                                                      }
+                                                    })
+                                                  }
+                                                  className="rounded-lg bg-[#B94417] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#963510]"
+                                                >
+                                                  ⚡ Convertir Cotización en Pedido Mayorista
+                                                </button>
+                                              )}
+                                            </div>
+                                            <ul className="mt-1.5 space-y-1 font-mono text-[11px] text-slate-700">
+                                              {c.leadFormDetails.quoteItems.map((qi) => (
+                                                <li key={qi.sku}>
+                                                  • {qi.quantity}× [{qi.sku}] {qi.variantTitle} ({qi.totalBaseUnits} uds base) ={" "}
+                                                  <strong>{cop(qi.lineTotalCop)}</strong>
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        )}
                                     </div>
                                   </div>
                                 ) : (
@@ -6048,7 +6106,7 @@ export function EnterpriseAdminClient({
                   Gestión de Devoluciones (RMA), Inspección Sanitaria y Reglas de Reintegro
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Regla estricta de calidad Quavite: los cartuchos abiertos o productos dañados jamás regresan al stock disponible para la venta; se envían a cuarentena/dañados.
+                  Regla estricta de inocuidad Samba Pet: los empaques abiertos o productos dañados jamás regresan al stock disponible para la venta; se envían a cuarentena/dañados.
                 </p>
 
                 {data.returns.length === 0 ? (
@@ -7774,7 +7832,7 @@ export function EnterpriseAdminClient({
                       Gestión de Datos Operativos y Limpieza de Entorno
                     </h3>
                     <p className="mt-1 text-xs text-slate-500">
-                      Vacía todos los pedidos, clientes, envíos, devoluciones, traslados y órdenes de compra para dejar las tablas operativas en cero conservando el catálogo base de purificadores Quavite.
+                      Vacía todos los pedidos, clientes, envíos, devoluciones, traslados y órdenes de compra para dejar las tablas operativas en cero conservando el catálogo base de productos para perros Samba Pet.
                     </p>
                   </div>
                   <button

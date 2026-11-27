@@ -1157,7 +1157,7 @@ export async function createPaymentGatewaySession(
 
         const preferencePayload: Record<string, unknown> = {
           external_reference: order.id,
-          statement_descriptor: "VIDECOL COLOMBIA",
+          statement_descriptor: "SAMBA PET COLOMBIA",
           metadata: {
             order_id: order.id,
             order_number: order.orderNumber,
@@ -1178,8 +1178,8 @@ export async function createPaymentGatewaySession(
             remaining_balance_cop: order.remainingBalanceOnDeliveryCop ?? 0,
             cod_payment_mode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
             carrier_code: order.codControl?.preferredCarrierCode ?? "COORDINADORA",
-            primary_sku: order.items[0]?.sku ?? "TEST-MP-1500",
-            primary_title: order.items[0]?.productTitle ?? "Producto VIDECOL",
+            primary_sku: order.items[0]?.sku ?? "SNK-001-UND",
+            primary_title: order.items[0]?.productTitle ?? "Producto Samba Pet",
             primary_variant_title: order.items[0]?.variantTitle ?? "Unidad Individual",
             primary_quantity: order.items[0]?.quantity ?? 1,
             primary_unit_price_cop: order.items[0]?.unitPriceSnapshot ?? order.subtotal,

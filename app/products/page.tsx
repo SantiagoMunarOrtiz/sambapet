@@ -9,16 +9,16 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export const metadata: Metadata = {
-  title: "Catálogo Oficial · Filtros de Agua y Productos Ecológicos Compostables",
+  title: "Productos para Perros · Galletas de Hígado, Alimento Seco y Accesorios",
   description:
-    "Explora el catálogo oficial de VIDECOL: filtros de agua de grifo, cartuchos originales Geyser Aragon y productos ecológicos 100% compostables (bolsas, vasos, contenedores y cubiertos).",
+    "Explora el catálogo confirmado de Samba Pet para perros: galletas horneadas de hígado, alimento seco balanceado y pouches dispensadores de paseo con venta por unidad y por caja mayorista en Colombia.",
   alternates: { canonical: "/products" },
   openGraph: {
-    title: "Catálogo Oficial · VIDECOL",
+    title: "Catálogo Oficial de Productos para Perros · Samba Pet",
     description:
-      "Filtros de agua Geyser Aragon y productos ecológicos 100% compostables VIDECOL en Colombia.",
+      "Snacks horneados de hígado, alimento seco balanceado y accesorios de paseo para perros en Colombia.",
     url: "/products",
-    images: [{ url: site.ogImage, width: 1200, height: 630, alt: "Catálogo Oficial VIDECOL" }],
+    images: [{ url: site.ogImage, width: 1200, height: 630, alt: "Catálogo Oficial Samba Pet" }],
   },
 };
 
@@ -32,43 +32,19 @@ export default async function ProductsPage({
     searchParams,
   ]);
 
-  const activeLine =
-    resolvedParams.linea === "WATER_FILTERS" ||
-    resolvedParams.linea === "ECOLOGICAL_PRODUCTS"
-      ? resolvedParams.linea
-      : "ALL";
   const activeCategory = resolvedParams.categoria?.trim() || "ALL";
-
-  const lineFilteredProducts =
-    activeLine === "WATER_FILTERS"
-      ? products.filter((p) => (p.businessLine ?? "WATER_FILTERS") === "WATER_FILTERS")
-      : activeLine === "ECOLOGICAL_PRODUCTS"
-        ? products.filter((p) => p.businessLine === "ECOLOGICAL_PRODUCTS")
-        : products;
-
-  const displayedProducts =
-    activeCategory === "ALL"
-      ? lineFilteredProducts
-      : lineFilteredProducts.filter(
-          (p) => (p.category ?? p.productType) === activeCategory,
-        );
-
-  const isBagView =
-    activeCategory.toLowerCase().includes("bolsa") ||
-    (displayedProducts.length === 1 &&
-      displayedProducts[0]?.handle === "bolsas-biodegradables-compostables-fecula-maiz");
 
   const breadcrumbLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     itemListElement: [
       { "@type": "ListItem", position: 1, name: "Inicio", item: absoluteUrl("/") },
-      { "@type": "ListItem", position: 2, name: "Productos", item: absoluteUrl("/products") },
+      { "@type": "ListItem", position: 2, name: "Productos para perros", item: absoluteUrl("/products") },
     ],
   };
 
   return (
-    <div className="bg-bone pt-[calc(var(--header-h)+1.25rem)] text-ink sm:pt-[calc(var(--header-h)+1.75rem)]">
+    <div className="bg-[#FFF8F0] pt-[calc(var(--header-h)+1.25rem)] text-[#192B46] sm:pt-[calc(var(--header-h)+1.75rem)]">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -76,47 +52,31 @@ export default async function ProductsPage({
         }}
       />
       <div className="container-x pb-16 sm:pb-20">
-        <nav aria-label="Ruta de navegación" className="text-xs text-mute">
+        <nav aria-label="Ruta de navegación" className="text-xs text-[#273447]">
           <ol className="flex items-center gap-2">
             <li>
-              <Link href="/" className="hover:text-[#047857]">
+              <Link href="/" className="hover:text-[#B94417]">
                 Inicio
               </Link>
             </li>
             <li aria-hidden>/</li>
-            <li aria-current="page" className="font-semibold text-[#047857]">
-              Catálogo VIDECOL
+            <li aria-current="page" className="font-semibold text-[#B94417]">
+              Productos para perros · Samba Pet
             </li>
           </ol>
         </nav>
 
         <CatalogExplorerClient
-          key={`${activeLine}-${activeCategory}`}
+          key={activeCategory}
           products={products}
-          initialLine={activeLine}
           initialCategory={activeCategory}
         />
       </div>
 
       <ReviewsSection
-        key={`${activeLine}-${activeCategory}`}
-        defaultBusinessLine={activeLine}
+        key={activeCategory}
         defaultCategory={activeCategory}
-        defaultProductHandle={
-          isBagView
-            ? "bolsas-biodegradables-compostables-fecula-maiz"
-            : displayedProducts.length === 1
-              ? displayedProducts[0].handle
-              : "all"
-        }
-        strictProductIsolation={isBagView || displayedProducts.length === 1}
-        productTitleContext={
-          isBagView
-            ? "Bolsas Biodegradables y Compostables en Fécula de Maíz (Rollo x 100)"
-            : displayedProducts.length === 1
-              ? displayedProducts[0].title
-              : undefined
-        }
+        defaultProductHandle="all"
       />
     </div>
   );

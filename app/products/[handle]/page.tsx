@@ -55,22 +55,16 @@ async function ProductDetailContent({ params }: Props) {
   if (!product) notFound();
 
   const isEcological = product.businessLine === "ECOLOGICAL_PRODUCTS";
-  const businessLineLabel = isEcological ? "Desechables ecológicos" : "Filtros de agua";
-  const businessLineHref = `/products?linea=${product.businessLine ?? "WATER_FILTERS"}`;
+  const businessLineLabel = product.category || "Productos para Perros";
+  const businessLineHref = product.category
+    ? `/products?categoria=${encodeURIComponent(product.category)}`
+    : "/products";
 
-  // Strict business-line isolation: related products come ONLY from the same business line
-  const lineProducts = allProducts.filter(
-    (p) =>
-      (p.businessLine ?? "WATER_FILTERS") === (product.businessLine ?? "WATER_FILTERS"),
-  );
-  const related = lineProducts
+  const related = allProducts
     .filter((p) => p.handle !== product.handle)
     .slice(0, 3);
 
-  const crossSellProduct =
-    !isEcological && product.handle !== "cartucho-aragon-multietapa"
-      ? allProducts.find((p) => p.handle === "cartucho-aragon-multietapa") ?? related[0] ?? null
-      : related[0] ?? null;
+  const crossSellProduct = related[0] ?? null;
 
   const firstVariant = product.variants[0];
   const ratingSummary = getProductRatingSummary(product.handle, {
@@ -80,8 +74,7 @@ async function ProductDetailContent({ params }: Props) {
   });
   const productReviews = productReviewsData.reviews;
 
-  const cardBg =
-    product.cardConfig?.backgroundColor || (isEcological ? "#ECFDF5" : "#F4F8FB");
+  const cardBg = product.cardConfig?.backgroundColor || "#FFF8F0";
 
   const productLd: Record<string, unknown> = {
     "@context": "https://schema.org",
@@ -93,7 +86,7 @@ async function ProductDetailContent({ params }: Props) {
     ),
     brand: {
       "@type": "Brand",
-      name: product.vendor || site.name,
+      name: site.name,
     },
     ...(ratingSummary.count > 0
       ? {
@@ -127,7 +120,7 @@ async function ProductDetailContent({ params }: Props) {
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url: absoluteUrl(`/products/${product.handle}`),
-      ...(firstVariant ? { sku: firstVariant.id } : {}),
+      ...(firstVariant ? { sku: firstVariant.sku ?? firstVariant.id } : {}),
     },
   };
 
@@ -139,8 +132,8 @@ async function ProductDetailContent({ params }: Props) {
       {
         "@type": "ListItem",
         position: 2,
-        name: businessLineLabel,
-        item: absoluteUrl(businessLineHref),
+        name: "Productos para perros",
+        item: absoluteUrl("/products"),
       },
       {
         "@type": "ListItem",
@@ -167,17 +160,17 @@ async function ProductDetailContent({ params }: Props) {
       />
 
       <div className="container-x">
-        <nav aria-label="Ruta de navegación" className="text-xs text-mute">
+        <nav aria-label="Ruta de navegación" className="text-xs text-[#273447]">
           <ol className="flex flex-wrap items-center gap-2">
             <li>
-              <Link href="/" className="hover:text-ink">
+              <Link href="/" className="hover:text-[#192B46]">
                 Inicio
               </Link>
             </li>
             <li aria-hidden>/</li>
             <li>
-              <Link href={businessLineHref} className="hover:text-ink">
-                {businessLineLabel}
+              <Link href="/products" className="hover:text-[#192B46]">
+                Productos para perros
               </Link>
             </li>
             {product.category && (
@@ -185,8 +178,8 @@ async function ProductDetailContent({ params }: Props) {
                 <li aria-hidden>/</li>
                 <li>
                   <Link
-                    href={`${businessLineHref}&categoria=${encodeURIComponent(product.category)}`}
-                    className="hover:text-ink"
+                    href={businessLineHref}
+                    className="hover:text-[#192B46]"
                   >
                     {product.category}
                   </Link>
@@ -194,7 +187,7 @@ async function ProductDetailContent({ params }: Props) {
               </>
             )}
             <li aria-hidden>/</li>
-            <li aria-current="page" className="font-medium text-ink">
+            <li aria-current="page" className="font-semibold text-[#192B46]">
               {product.title}
             </li>
           </ol>
@@ -202,7 +195,7 @@ async function ProductDetailContent({ params }: Props) {
 
         <ProductDetailInteractive
           product={product}
-          lineProducts={lineProducts}
+          lineProducts={allProducts}
           businessLineLabel={businessLineLabel}
           isEcological={isEcological}
           cardBg={cardBg}
@@ -210,265 +203,110 @@ async function ProductDetailContent({ params }: Props) {
           crossSellProduct={crossSellProduct}
         >
           <div
-            className="prose prose-sm mt-8 max-w-none border-t border-line pt-6 text-sm leading-relaxed text-mute"
+            className="prose prose-sm mt-8 max-w-none border-t border-line pt-6 text-sm leading-relaxed text-[#273447]"
             dangerouslySetInnerHTML={{
               __html: product.descriptionHtml || `<p>${product.description}</p>`,
             }}
           />
 
-          {/* Ficha Estructurada Geyser Euro 61005 + Cartucho Aragon 30050 (Revisión 24 de noviembre de 2026) */}
-          {!isEcological && (
-            <div className="mt-8 space-y-4 rounded-2xl border border-[#047857]/25 bg-white p-5 shadow-2xs">
-              {product.handle === "cartucho-aragon-multietapa" ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-[11px] font-bold text-[#047857]">
-                      Repuesto Original · Referencia Aragon 30050 (Para Geyser Euro 61005)
-                    </span>
-                    <Link
-                      href="/#estudios-geyser-euro"
-                      className="text-xs font-bold text-[#047857] underline hover:text-ink"
-                    >
-                      Ver tablas de laboratorio y estudios Geyser →
-                    </Link>
-                  </div>
-                  <h3 className="text-base font-bold text-ink">
-                    Cartucho Aragon para tu Geyser Euro (Ref. 30050)
-                  </h3>
-                  <p className="text-xs leading-relaxed text-ink/85 sm:text-sm">
-                    Cuando llegue el momento del cambio, conserva el filtro y reemplaza únicamente el cartucho. <strong>Sirve para todo tipo de filtro de grifo de la línea Geyser Euro (Ref. 61005 y compatibles con núcleo roscado Aragon Ref. 30050)</strong>. Rinde hasta 3.000 litros según el agua de entrada, con regeneración aproximada cada 300–500 litros.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <Link
-                      href="/products/quavite-chrome-pro"
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-3.5 py-2 text-xs font-bold text-[#047857] hover:bg-[#047857] hover:text-white"
-                    >
-                      <span>Ver filtro completo Geyser Euro 61005 ($303.999 COP con bono)</span>
-                      <span aria-hidden>→</span>
-                    </Link>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-                    <span className="rounded-full bg-[#ECFDF5] px-3 py-1 font-mono text-[11px] font-bold text-[#047857]">
-                      Referencia Geyser Euro 61005 · Cartucho Aragon 30050
-                    </span>
-                    <Link
-                      href="/#estudios-geyser-euro"
-                      className="text-xs font-bold text-[#047857] underline hover:text-ink"
-                    >
-                      Ver pestañas de estudios y eliminación de bacterias →
-                    </Link>
-                  </div>
-
-                  {/* 1. Eliminación de Bacterias + Plata Activa (Ag+) */}
-                  <div className="rounded-xl border-2 border-[#047857]/30 bg-[#ECFDF5]/60 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold text-ink">
-                        1. 🦠 Retención de Bacterias y Plata Activa (Ag+)
-                      </h3>
-                      <span className="rounded-md bg-[#047857] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                        Polímero Aragon + Ag+
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      El núcleo microporoso <strong>Aragon (Ref. 30050)</strong> retiene bacterias y microorganismos por filtración mecánica laberíntica y adsorción electrocinética, mientras la <strong>plata metálica (Ag+)</strong> integrada en el polímero impide que las bacterias se reproduzcan dentro del cartucho.
-                    </p>
-                  </div>
-
-                  {/* 2. Una sola llave para llenar la jarra y lavar los platos */}
-                  <div className="rounded-xl border border-line bg-bone/50 p-4">
-                    <h3 className="text-sm font-bold text-ink">
-                      2. Una sola llave para llenar la jarra y lavar los platos
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Gira la palanca para servir agua filtrada en tu vaso, llenar el termo o preparar el tinto. Cuando vayas a lavar los platos, vuelve al chorro normal. El kit incluye el filtro <strong>Geyser Euro (Ref. 61005)</strong> y un <strong>cartucho Aragon (Ref. 30050)</strong>.
-                    </p>
-                  </div>
-
-                  {/* 3. ¿Te molesta el sabor a cloro? */}
-                  <div className="rounded-xl border border-line bg-bone/50 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold text-ink">
-                        3. ¿Te molesta el sabor a cloro? (Manual Pág. 35)
-                      </h3>
-                      <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
-                        150 L: 99 % · 1.000 L: 95 % · 3.000 L: 95 %
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Geyser reporta que su filtro Euro redujo el cloro un <strong>99 % a los 150 litros</strong> y un <strong>95 % tanto a los 1.000 como a los 3.000 litros</strong>. El resultado depende del agua de entrada. El fabricante recomienda filtrar a un caudal de <strong>hasta 0,5 litros por minuto</strong>.
-                    </p>
-                    <Link
-                      href="/#estudios-geyser-euro"
-                      className="mt-2 inline-block text-xs font-bold text-[#047857] underline hover:text-ink"
-                    >
-                      Ver tabla completa del manual en español (pág. 35) →
-                    </Link>
-                  </div>
-
-                  {/* 4. ¿Le sirve a mi grifo? Sirve para todo tipo de filtro y grifo */}
-                  <div
-                    id="compatibilidad-grifo"
-                    className="rounded-xl border-2 border-[#047857]/35 bg-[#ECFDF5]/65 p-4"
-                  >
-                    <h3 className="text-sm font-bold text-ink">
-                      4. ✓ Sirve para todo tipo de filtro y grifo de cocina (Adaptadores Universales Incluidos)
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Su sistema de acople universal <strong>sirve para todo tipo de filtro y grifo de cocina</strong>. El manual (pág. 36) incluye <strong>montaje directo en grifos con rosca externa M22 × 1</strong> y <strong>kit de adaptadores universales para rosca interna M24 × 1 y griferías estándar</strong>. Si tienes dudas, envíanos una foto de la boquilla y te confirmamos al instante por WhatsApp.
-                    </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                      <a
-                        href="https://wa.me/573155894782?text=Hola%20VIDECOL%2C%20te%20env%C3%ADo%20una%20foto%20de%20la%20boquilla%20de%20mi%20grifo%20para%20revisar%20si%20es%20compatible%20con%20el%20Geyser%20Euro%2061005."
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-extrabold text-white shadow-2xs hover:bg-[#065F46]"
-                      >
-                        <span>📷 Enviar foto de mi grifo por WhatsApp (+57 315 589 4782)</span>
-                        <span aria-hidden>↗</span>
-                      </a>
-                    </div>
-                  </div>
-
-                  {/* 5. ¿Cuándo toca limpiar o cambiar el cartucho? */}
-                  <div className="rounded-xl border border-line bg-bone/50 p-4">
-                    <h3 className="text-sm font-bold text-ink">
-                      5. ¿Cuándo toca limpiar o cambiar el cartucho?
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Geyser sitúa la regeneración aproximadamente entre <strong>300 y 500 litros</strong>, según el agua de entrada. El máximo total indicado es de <strong>3.000 litros por cartucho</strong>. Si baja el flujo de agua filtrada, revisa las instrucciones de mantenimiento. Cuando toque reemplazarlo, conservas el equipo y compras el cartucho Aragon (Ref. 30050) por separado.
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <Link
-                        href="/products/cartucho-aragon-multietapa"
-                        className="text-xs font-bold text-[#047857] underline hover:text-ink"
-                      >
-                        Ver repuesto Cartucho Aragon Ref. 30050 ($44.999 COP) →
-                      </Link>
-                    </div>
-                  </div>
-
-                  {/* 6. ¿Qué agua puedo usar? */}
-                  <div className="rounded-xl border border-line bg-bone/50 p-4">
-                    <h3 className="text-sm font-bold text-ink">
-                      6. ¿Qué agua puedo usar?
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-ink/85 sm:text-sm">
-                      Úsalo en la llave de <strong>agua fría de una red de agua potable</strong>. Si el acueducto emite una alerta de calidad, sigue las indicaciones de la autoridad local.
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-                      <a
-                        href="https://www.who.int/es/news-room/fact-sheets/detail/drinking-water"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-[#047857] underline hover:text-ink"
-                      >
-                        Guía OMS sobre calidad del agua potable doméstica ↗
-                      </a>
-                      <Link
-                        href="/#comparador-botellones"
-                        className="font-semibold text-[#047857] underline hover:text-ink"
-                      >
-                        Calcular cuánto ahorras frente a botellones →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              )}
+          {/* Bloque Documentado de Guía de Tallas Caninas (cm y kg) y Contenido por Caja */}
+          <div
+            id="guia-medicion"
+            className="mt-8 space-y-4 rounded-2xl border border-[#192B46]/15 bg-white p-5 shadow-2xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+              <span className="rounded-full bg-[#FFF8F0] px-3 py-1 font-mono text-[11px] font-bold text-[#B94417]">
+                Guía de Medición Canina (cm / kg) y Presentaciones · Samba Pet
+              </span>
+              <Link
+                href="/#guia-tallas-perros"
+                className="text-xs font-bold text-[#B94417] underline hover:text-[#192B46]"
+              >
+                Abrir calculadora interactiva de tallas →
+              </Link>
             </div>
-          )}
 
-          {/* Acordeones Específicos según la Línea de Negocio del Producto */}
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="rounded-xl border border-line bg-[#FFF8F0] p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
+                  1. ¿Qué medir en tu perro y en qué unidad?
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#273447]">
+                  Usa una cinta métrica en <strong>centímetros (cm)</strong> para medir el{" "}
+                  <strong>contorno de pecho</strong> detrás de las patas delanteras, el{" "}
+                  <strong>contorno de cuello</strong> y la <strong>altura a la cruz / largo de lomo</strong>, y verifica su{" "}
+                  <strong>peso corporal en kilogramos (kg)</strong>.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-line bg-[#FFF8F0] p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
+                  2. Unidades por Caja y Equivalencia de Stock
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#273447]">
+                  Cada variante indica cuántas unidades incluye. Si eliges la presentación por{" "}
+                  <strong>Caja Mayorista</strong>, el pedido contiene el número exacto de unidades selladas (10, 12 o 20 uds) y descuenta del mismo inventario físico de planta.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Acordeones Documentados del Producto (Materiales, Cuidados, Advertencias y Garantía) */}
           <div className="mt-8 divide-y divide-line border-y border-line text-sm">
             {product.ingredients && (
               <details className="group py-4" open>
-                <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-ink">
-                  <span>
-                    {isEcological
-                      ? "Composición Material y Biopolímeros"
-                      : "Tecnología de Filtración Geyser Aragon"}
-                  </span>
+                <summary className="flex cursor-pointer list-none items-center justify-between font-bold text-[#192B46]">
+                  <span>1. Materiales, Ingredientes y Dimensiones Reales</span>
                   <span className="transition-transform group-open:rotate-45">+</span>
                 </summary>
-                <p className="mt-3 text-mute">{product.ingredients}</p>
+                <p className="mt-3 leading-relaxed text-[#273447]">{product.ingredients}</p>
               </details>
             )}
 
             {product.feedingGuide && (
-              <details className="group py-4">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-ink">
-                  <span>
-                    {isEcological
-                      ? "Guía de Uso, Conservación y Compostaje"
-                      : "Guía de Instalación (3 Minutos) y Mantenimiento"}
-                  </span>
+              <details className="group py-4" open>
+                <summary className="flex cursor-pointer list-none items-center justify-between font-bold text-[#192B46]">
+                  <span>2. Guía de Tallas (cm / kg), Ración Diaria y Cuidados</span>
                   <span className="transition-transform group-open:rotate-45">+</span>
                 </summary>
-                <p className="mt-3 text-mute">{product.feedingGuide}</p>
+                <p className="mt-3 leading-relaxed text-[#273447]">{product.feedingGuide}</p>
               </details>
             )}
 
             {product.additionalInfo && (
-              <details className="group py-4">
-                <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-ink">
-                  <span>
-                    {isEcological
-                      ? "Resistencia, Capacidad y Presentaciones"
-                      : "Capacidad y Rendimiento Certificado"}
-                  </span>
+              <details className="group py-4" open>
+                <summary className="flex cursor-pointer list-none items-center justify-between font-bold text-[#192B46]">
+                  <span>3. Unidades por Caja, Presentaciones y Advertencias</span>
                   <span className="transition-transform group-open:rotate-45">+</span>
                 </summary>
-                <p className="mt-3 text-mute">{product.additionalInfo}</p>
+                <p className="mt-3 leading-relaxed text-[#273447]">{product.additionalInfo}</p>
               </details>
             )}
 
             <details className="group py-4">
-              <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-ink">
-                <span>
-                  {isEcological
-                    ? "Certificación Ecológica y Distribución Mayorista VIDECOL"
-                    : "Especificaciones Técnicas y Garantía VIDECOL"}
-                </span>
+              <summary className="flex cursor-pointer list-none items-center justify-between font-bold text-[#192B46]">
+                <span>4. Garantía Oficial Documentada y Cotización por Volumen</span>
                 <span className="transition-transform group-open:rotate-45">+</span>
               </summary>
-              <p className="mt-3 text-mute">
-                {isEcological ? (
-                  <>
-                    Producto de la línea ecológica y compostable de{" "}
-                    <strong>VIDECOL PRODUCTOS ECOLÓGICOS SAS</strong>. Si deseas comercializar o adquirir cajas al por mayor para tu negocio, restaurante o supermercado, visita nuestro programa{" "}
-                    <Link href="/distribuidores" className="font-semibold text-[#047857] underline hover:text-ink">
-                      Ser Distribuidores VIDECOL
-                    </Link>
-                    .
-                  </>
-                ) : (
-                  <>
-                    Distribuido y respaldado por{" "}
-                    <strong>VIDECOL PRODUCTOS ECOLÓGICOS SAS</strong> con materiales grado alimenticio libres de BPA, rosca universal metálica y tecnología original Geyser Aragon. Para distribuir esta línea en tu ciudad, conoce nuestro programa{" "}
-                    <Link href="/distribuidores" className="font-semibold text-[#047857] underline hover:text-ink">
-                      Ser Distribuidores VIDECOL
-                    </Link>
-                    .
-                  </>
-                )}
+              <p className="mt-3 leading-relaxed text-[#273447]">
+                Fabricado y comercializado directamente por <strong>{site.legalName} (NIT {site.nit})</strong> con garantía de sellado hermético, inocuidad de lote y trazabilidad desde nuestra planta industrial. Si compras para una clínica veterinaria, pet shop o distribuidora, puedes{" "}
+                <Link href="/distribuidores" className="font-bold text-[#B94417] underline hover:text-[#192B46]">
+                  Cotizar por volumen aquí
+                </Link>
+                .
               </p>
             </details>
           </div>
         </ProductDetailInteractive>
       </div>
 
-      {/* Reseñas aisladas estrictamente a este producto */}
+      {/* Reseñas aisladas estrictamente a este SKU (inicia en 0 reseñas para SKUs nuevos) */}
       <div className="mt-20">
         <ReviewsSection
           defaultProductHandle={product.handle}
           defaultBusinessLine={product.businessLine ?? "WATER_FILTERS"}
           strictProductIsolation
           productTitleContext={product.title}
-          mercadoLibreUrl={
-            product.mercadoLibreEnabled !== false ? product.mercadoLibreUrl : null
-          }
         />
       </div>
 
@@ -480,22 +318,16 @@ async function ProductDetailContent({ params }: Props) {
           >
             <div className="flex items-end justify-between gap-4">
               <div>
-                <p className="eyebrow text-[#047857]">
-                  {isEcological
-                    ? "Más Productos Ecológicos VIDECOL"
-                    : "Más Filtros de Agua y Cartuchos VIDECOL"}
-                </p>
-                <h2 id="related-heading" className="display-m mt-2 text-ink">
-                  {isEcological
-                    ? "Explora la Línea Ecológica"
-                    : "Explora la Línea de Filtración"}
+                <p className="eyebrow text-[#B94417]">Más Productos para Perros · Samba Pet</p>
+                <h2 id="related-heading" className="display-m mt-2 text-[#192B46]">
+                  Completa la Nutrición y Paseo de tu Perro
                 </h2>
               </div>
               <Link
-                href={businessLineHref}
-                className="link-underline text-sm font-medium text-ink"
+                href="/products"
+                className="link-underline text-sm font-semibold text-[#192B46]"
               >
-                Ver toda la línea
+                Ver productos para perros
               </Link>
             </div>
 
@@ -515,7 +347,7 @@ async function ProductDetailContent({ params }: Props) {
 
 export default async function ProductDetailPage(props: Props) {
   return (
-    <div className="bg-bone pb-28 pt-[calc(var(--header-h)+1.75rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+2.5rem)] md:pb-32 md:pt-[calc(var(--header-h)+3rem)]">
+    <div className="bg-[#FFF8F0] pb-28 pt-[calc(var(--header-h)+1.75rem)] text-[#192B46] sm:pb-24 sm:pt-[calc(var(--header-h)+2.5rem)] md:pb-32 md:pt-[calc(var(--header-h)+3rem)]">
       <ProductDetailContent {...props} />
     </div>
   );

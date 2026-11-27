@@ -119,17 +119,60 @@ export const CANONICAL_OWNER_EMAIL = (
   .trim()
   .toLowerCase();
 
+export const SAMBA_PET_OWNER_ACCOUNTS = [
+  {
+    id: CANONICAL_OWNER_ID,
+    email: CANONICAL_OWNER_EMAIL,
+    name: "Santiago Munar · Super Admin & Propietario (OWNER) Samba Pet",
+  },
+  {
+    id: "usr-owner-liz",
+    email: "liz@gmail.com",
+    name: "Liz · Super Admin & Propietaria (OWNER) Samba Pet",
+  },
+  {
+    id: "usr-owner-jennifer",
+    email: "jennifer@gmail.com",
+    name: "Jennifer · Super Admin & Propietaria (OWNER) Samba Pet",
+  },
+] as const;
+
+export const SAMBA_PET_OWNER_EMAILS = [
+  CANONICAL_OWNER_EMAIL,
+  "liz@gmail.com",
+  "jennifer@gmail.com",
+] as const;
+
+export const SAMBA_PET_OWNER_IDS = [
+  CANONICAL_OWNER_ID,
+  "usr-owner-liz",
+  "usr-owner-jennifer",
+  "usr-admin-pro-jennifer",
+] as const;
+
 export const CANONICAL_OWNER_ALIAS_EMAILS = [
   CANONICAL_OWNER_EMAIL,
+  "liz@gmail.com",
+  "jennifer@gmail.com",
   "admin@quavite.co",
   "admin@videcol.co",
 ] as const;
+
+export function isCanonicalOwnerId(userId?: string | null): boolean {
+  const clean = (userId ?? "").trim();
+  if (!clean) return false;
+  return (
+    clean === CANONICAL_OWNER_ID ||
+    (SAMBA_PET_OWNER_IDS as readonly string[]).includes(clean)
+  );
+}
 
 export function isCanonicalOwnerEmailOrAlias(email?: string | null): boolean {
   const clean = (email ?? "").trim().toLowerCase();
   if (!clean) return false;
   return (
     clean === CANONICAL_OWNER_EMAIL ||
+    (SAMBA_PET_OWNER_EMAILS as readonly string[]).includes(clean) ||
     clean === "admin@quavite.co" ||
     clean === "admin@videcol.co"
   );
@@ -137,7 +180,6 @@ export function isCanonicalOwnerEmailOrAlias(email?: string | null): boolean {
 
 export const DESIGNATED_ADMIN_PRO_EMAILS = [
   "cristian@gmail.com",
-  "jennifer@gmail.com",
 ] as const;
 
 export function isOwnerRole(role?: UserRole | null): boolean {
@@ -788,6 +830,8 @@ export function verifyAdminLoginCredentials(input: {
     (Boolean(currentMasterEmail) &&
       safeScryptEqual(cleanEmail, currentMasterEmail, "admin-email")) ||
     safeScryptEqual(cleanEmail, CANONICAL_OWNER_EMAIL, "admin-email") ||
+    safeScryptEqual(cleanEmail, "liz@gmail.com", "admin-email") ||
+    safeScryptEqual(cleanEmail, "jennifer@gmail.com", "admin-email") ||
     safeScryptEqual(cleanEmail, "admin@quavite.co", "admin-email") ||
     safeScryptEqual(cleanEmail, "admin@videcol.co", "admin-email");
   const rawStaffPass = matchedStaff?.password?.trim();
@@ -806,23 +850,34 @@ export function verifyAdminLoginCredentials(input: {
     return null;
   }
 
+  const matchedOwnerAccount = SAMBA_PET_OWNER_ACCOUNTS.find(
+    (a) => a.email === cleanEmail,
+  );
   const isCanonicalOwner =
-    matchedStaff?.id === CANONICAL_OWNER_ID || (!matchedStaff && emailOk);
+    isCanonicalOwnerId(matchedStaff?.id) ||
+    Boolean(matchedOwnerAccount) ||
+    (!matchedStaff && emailOk);
+  const isDesignatedSambaOwnerEmail = (
+    SAMBA_PET_OWNER_EMAILS as readonly string[]
+  ).includes(cleanEmail);
   const effectiveRole: UserRole = isCanonicalOwner
-    ? matchedStaff?.role && isOwnerRole(matchedStaff.role) && cleanEmail === CANONICAL_OWNER_EMAIL
+    ? matchedStaff?.role && isOwnerRole(matchedStaff.role) && isDesignatedSambaOwnerEmail
       ? matchedStaff.role
-      : cleanEmail === CANONICAL_OWNER_EMAIL
+      : isDesignatedSambaOwnerEmail
         ? "OWNER"
         : "SUPER_ADMIN"
     : (matchedStaff?.role ?? "VIEWER");
   const now = Date.now();
   return {
-    userId: matchedStaff?.id ?? CANONICAL_OWNER_ID,
+    userId: matchedStaff?.id ?? matchedOwnerAccount?.id ?? CANONICAL_OWNER_ID,
     email:
       cleanEmail === "admin@quavite.co" || cleanEmail === "admin@videcol.co"
         ? cleanEmail
-        : (matchedStaff?.email ?? (cleanEmail || currentMasterEmail)),
-    name: matchedStaff?.name ?? "Santi · Super Admin & Propietario Único (OWNER) VIDECOL",
+        : (matchedStaff?.email ?? matchedOwnerAccount?.email ?? (cleanEmail || currentMasterEmail)),
+    name:
+      matchedStaff?.name ??
+      matchedOwnerAccount?.name ??
+      "Santi · Super Admin & Propietario (OWNER) Samba Pet",
     role: effectiveRole,
     baseRole: effectiveRole,
     customRoleId: matchedStaff?.customRoleId ?? null,
@@ -936,7 +991,7 @@ export function assertPermission(
   requiredPermission: string,
 ): AdminSession {
   if (!session) {
-    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Quavite.");
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
   }
   if (!hasPermission(session.role, requiredPermission)) {
     throw new Error(
@@ -962,9 +1017,9 @@ export function assertOwnerPermission(
       `Acceso denegado: Solo el propietario (OWNER) tiene autorización para ejecutar '${actionLabel}'. Rol actual: ${session.role}.`,
     );
   }
-  if (session.userId !== CANONICAL_OWNER_ID) {
+  if (!isCanonicalOwnerId(session.userId)) {
     throw new Error(
-      `Acceso denegado: Identidad de propietario inválida o ambigua (${session.userId}). Se requiere el ID canónico '${CANONICAL_OWNER_ID}'.`,
+      `Acceso denegado: Identidad de propietario inválida o ambigua (${session.userId}). Se requiere un ID de propietario autorizado de Samba Pet.`,
     );
   }
   return session;
@@ -973,8 +1028,7 @@ export function assertOwnerPermission(
 /**
  * Enforces that an executive action (financial data, SKU costs, margins, gateways,
  * payment authorization, refunds, staff & custom role management) is executed by
- * either the canonical Super Admin OWNER (Santi) OR an authenticated Admin Pro
- * (Cristian or Jennifer).
+ * either an authorized Super Admin OWNER (Santiago, Liz, or Jennifer) OR an authenticated Admin Pro.
  */
 export function assertExecutiveAdminPermission(
   session: AdminSession | null,
@@ -990,9 +1044,9 @@ export function assertExecutiveAdminPermission(
       `Acceso denegado: Solo el propietario (OWNER) o Admin Pro (ADMIN_PRO) tienen autorización para ejecutar '${actionLabel}'. Rol actual: ${activeRole}.`,
     );
   }
-  if (isOwnerRole(activeRole) && session.userId !== CANONICAL_OWNER_ID) {
+  if (isOwnerRole(activeRole) && !isCanonicalOwnerId(session.userId)) {
     throw new Error(
-      `Acceso denegado: Identidad de propietario inválida o ambigua (${session.userId}). Se requiere el ID canónico '${CANONICAL_OWNER_ID}'.`,
+      `Acceso denegado: Identidad de propietario inválida o ambigua (${session.userId}). Se requiere un ID de propietario autorizado de Samba Pet.`,
     );
   }
   return session;
@@ -1095,7 +1149,7 @@ export function resolveEffectiveRolePermissions(
   const isOwner =
     isOwnerRole(role) &&
     isOwnerRole(baseRole) &&
-    session.userId === CANONICAL_OWNER_ID;
+    isCanonicalOwnerId(session.userId);
   const isAdminPro = isAdminProRole(role) && isExecutiveAdminRole(baseRole);
   const isExecutive = isOwner || isAdminPro;
 
@@ -1249,7 +1303,7 @@ export function assertEffectiveModuleAction(
   targetWarehouseId?: string | null,
 ): { session: AdminSession; effectiveAccess: EffectiveRoleAccessSummary } {
   if (!session) {
-    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones VIDECOL.");
+    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
   }
   const effectiveAccess = resolveEffectiveRolePermissions(session, customRoles);
   if (effectiveAccess.isExecutive) {
@@ -1373,15 +1427,17 @@ export function validateActiveStaffSession(
   const isOwnerSimulation =
     isOwnerRole(session.baseRole) &&
     !isOwnerRole(session.role) &&
-    (session.userId === CANONICAL_OWNER_ID ||
+    (isCanonicalOwnerId(session.userId) ||
       (session.userId.startsWith("usr-") && !staffAccounts.some((s) => s.id === session.userId)));
 
   if (isOwnerSimulation) {
-    const ownerAcc = staffAccounts.find((s) => s.id === CANONICAL_OWNER_ID);
+    const ownerAcc =
+      staffAccounts.find((s) => s.id === session.userId) ??
+      staffAccounts.find((s) => s.id === CANONICAL_OWNER_ID);
     if (ownerAcc && !ownerAcc.active) return null;
     return {
       ...session,
-      userId: CANONICAL_OWNER_ID,
+      userId: ownerAcc?.id ?? CANONICAL_OWNER_ID,
       baseRole: ownerAcc?.role ?? "OWNER",
     };
   }
@@ -1392,8 +1448,8 @@ export function validateActiveStaffSession(
       (s) => s.email.trim().toLowerCase() === session.email.trim().toLowerCase(),
     );
   if (!matched) {
-    // If account was deleted from staffAccounts (and isn't the canonical owner fallback), revoke immediately
-    if (session.userId === CANONICAL_OWNER_ID) return session;
+    // If account was deleted from staffAccounts (and isn't a canonical owner fallback), revoke immediately
+    if (isCanonicalOwnerId(session.userId)) return session;
     return null;
   }
   if (!matched.active) {

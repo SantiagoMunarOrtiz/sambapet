@@ -16,15 +16,15 @@ export const revalidate = 0;
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { handle } = await params;
   const data = await getCollectionWithProducts(handle);
-  if (!data) return { title: "Colección No Encontrada" };
+  if (!data) return { title: "Categoría No Encontrada" };
 
   const { collection } = data;
   const description =
     collection.description ||
-    `Explora la línea de ${collection.title} fabricada y empacada por ${site.name}.`;
+    `Explora la categoría ${collection.title} para perros fabricada y empacada por ${site.name}.`;
 
   return {
-    title: `Colección ${collection.title}`,
+    title: `${collection.title} para Perros`,
     description,
     alternates: { canonical: `/collections/${collection.handle}` },
   };
@@ -40,28 +40,12 @@ async function CollectionContent({ params }: Props) {
   if (!data) notFound();
   const { collection, products } = data;
 
-  const isEcoCollection =
-    collection.handle === "ecological-products" || collection.handle === "compostable-bags";
-  const isWaterCollection =
-    collection.handle === "faucet-systems" || collection.handle === "replacement-cartridges";
-  const isBagCollection = collection.handle === "compostable-bags";
-
-  const siblingCollections = collections.filter((c) => {
-    if (isEcoCollection) {
-      return c.handle === "ecological-products" || c.handle === "compostable-bags";
-    }
-    if (isWaterCollection) {
-      return c.handle === "faucet-systems" || c.handle === "replacement-cartridges";
-    }
-    return true;
-  });
-
   const breadcrumbLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     itemListElement: [
       { "@type": "ListItem", position: 1, name: "Inicio", item: absoluteUrl("/") },
-      { "@type": "ListItem", position: 2, name: "Productos", item: absoluteUrl("/products") },
+      { "@type": "ListItem", position: 2, name: "Productos para perros", item: absoluteUrl("/products") },
       {
         "@type": "ListItem",
         position: 3,
@@ -80,21 +64,21 @@ async function CollectionContent({ params }: Props) {
         }}
       />
       <div className="container-x">
-        <nav aria-label="Ruta de navegación" className="text-xs text-mute">
+        <nav aria-label="Ruta de navegación" className="text-xs text-[#273447]">
           <ol className="flex items-center gap-2">
             <li>
-              <Link href="/" className="hover:text-ink">
+              <Link href="/" className="hover:text-[#192B46]">
                 Inicio
               </Link>
             </li>
             <li aria-hidden>/</li>
             <li>
-              <Link href="/products" className="hover:text-ink">
-                Productos
+              <Link href="/products" className="hover:text-[#192B46]">
+                Productos para perros
               </Link>
             </li>
             <li aria-hidden>/</li>
-            <li aria-current="page" className="text-ink">
+            <li aria-current="page" className="font-semibold text-[#192B46]">
               {collection.title}
             </li>
           </ol>
@@ -102,31 +86,21 @@ async function CollectionContent({ params }: Props) {
 
         <div className="mt-5 flex flex-col justify-between gap-6 border-b border-line pb-8 sm:mt-6 sm:pb-10 lg:flex-row lg:items-end">
           <div>
-            <p className="eyebrow text-sage-deep">Colección</p>
-            <h1 className="display-l mt-2.5 text-ink sm:mt-3">{collection.title}</h1>
+            <p className="eyebrow text-[#B94417]">Categoría Canina · Samba Pet</p>
+            <h1 className="display-l mt-2.5 text-[#192B46] sm:mt-3">{collection.title}</h1>
             {collection.description && (
-              <p className="lede mt-3 text-mute sm:mt-4">{collection.description}</p>
+              <p className="lede mt-3 text-[#273447] sm:mt-4">{collection.description}</p>
             )}
           </div>
 
           <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1">
             <Link
-              href={
-                isEcoCollection
-                  ? "/products?linea=ECOLOGICAL_PRODUCTS"
-                  : isWaterCollection
-                    ? "/products?linea=WATER_FILTERS"
-                    : "/products"
-              }
-              className="shrink-0 rounded-full border border-line bg-bone-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-ink"
+              href="/products"
+              className="shrink-0 rounded-full border border-line bg-white px-4 py-2 text-xs font-semibold text-[#192B46] transition-colors hover:border-[#B94417]"
             >
-              {isEcoCollection
-                ? "Línea Ecológica"
-                : isWaterCollection
-                  ? "Línea Filtros de Agua"
-                  : "Todos"}
+              Ver todos
             </Link>
-            {siblingCollections.map((c) => {
+            {collections.map((c) => {
               const active = c.handle === collection.handle;
               return (
                 <Link
@@ -135,8 +109,8 @@ async function CollectionContent({ params }: Props) {
                   aria-current={active ? "page" : undefined}
                   className={
                     active
-                      ? "shrink-0 rounded-full border border-[#047857] bg-[#047857] px-4 py-2 text-xs font-medium text-white"
-                      : "shrink-0 rounded-full border border-line bg-bone-2 px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-[#047857]"
+                      ? "shrink-0 rounded-full border border-[#192B46] bg-[#192B46] px-4 py-2 text-xs font-semibold text-white"
+                      : "shrink-0 rounded-full border border-line bg-white px-4 py-2 text-xs font-semibold text-[#192B46] transition-colors hover:border-[#B94417]"
                   }
                 >
                   {c.title}
@@ -158,21 +132,8 @@ async function CollectionContent({ params }: Props) {
       <div className="mt-16">
         <ReviewsSection
           key={collection.handle}
-          defaultBusinessLine={
-            isEcoCollection
-              ? "ECOLOGICAL_PRODUCTS"
-              : isWaterCollection
-                ? "WATER_FILTERS"
-                : "ALL"
-          }
-          defaultProductHandle={
-            isBagCollection
-              ? "bolsas-biodegradables-compostables-fecula-maiz"
-              : products.length === 1
-                ? products[0].handle
-                : "all"
-          }
-          strictProductIsolation={isBagCollection || products.length === 1}
+          defaultProductHandle={products.length === 1 ? products[0].handle : "all"}
+          strictProductIsolation={products.length === 1}
           productTitleContext={collection.title}
         />
       </div>
@@ -182,7 +143,7 @@ async function CollectionContent({ params }: Props) {
 
 export default async function CollectionPage(props: Props) {
   return (
-    <div className="bg-bone pb-20 pt-[calc(var(--header-h)+2.5rem)] text-ink sm:pb-24 sm:pt-[calc(var(--header-h)+3.5rem)] md:pb-32">
+    <div className="bg-[#FFF8F0] pb-20 pt-[calc(var(--header-h)+2.5rem)] text-[#192B46] sm:pb-24 sm:pt-[calc(var(--header-h)+3.5rem)] md:pb-32">
       <CollectionContent {...props} />
     </div>
   );

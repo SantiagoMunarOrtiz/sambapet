@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, useTransition } from "react";
 import { searchPublicOrderTrackingAction } from "@/app/actions/commerce";
+import { useCart } from "@/components/cart/CartProvider";
 import type { ShipmentStatus } from "@/lib/commerce/types";
+import { site } from "@/lib/utils/site";
 
 const TIMELINE_STEPS: Array<{ status: ShipmentStatus; label: string }> = [
   { status: "ORDER_CONFIRMED", label: "Pedido Confirmado" },
-  { status: "PREPARING_ORDER", label: "Preparando Pedido" },
+  { status: "PREPARING_ORDER", label: "Preparando en Planta" },
   { status: "PACKAGE_READY", label: "Paquete Listo" },
   { status: "SHIPPING_LABEL_CREATED", label: "Guía Generada" },
   { status: "PICKED_UP_BY_CARRIER", label: "Recogido por Transportadora" },
@@ -21,7 +23,7 @@ const TIMELINE_STEPS: Array<{ status: ShipmentStatus; label: string }> = [
 
 const STATUS_BADGE_ES: Record<ShipmentStatus, { label: string; color: string }> = {
   ORDER_CONFIRMED: { label: "Pedido Confirmado", color: "bg-blue-500/15 text-blue-800" },
-  PREPARING_ORDER: { label: "Preparando en Bodega", color: "bg-blue-500/15 text-blue-800" },
+  PREPARING_ORDER: { label: "Preparando en Planta Samba Pet", color: "bg-blue-500/15 text-blue-800" },
   PACKAGE_READY: { label: "Empacado y Listo", color: "bg-cyan-500/15 text-cyan-800" },
   SHIPPING_LABEL_CREATED: { label: "Guía Generada", color: "bg-cyan-500/15 text-cyan-800" },
   PICKED_UP_BY_CARRIER: { label: "Recogido por Transportadora", color: "bg-indigo-500/15 text-indigo-800" },
@@ -40,6 +42,9 @@ const STATUS_BADGE_ES: Record<ShipmentStatus, { label: string; color: string }> 
 
 function TrackingPageContent() {
   const searchParams = useSearchParams();
+  const { addItem } = useCart();
+  const [reorderingSku, setReorderingSku] = useState<string | null>(null);
+  const [reorderBanner, setReorderBanner] = useState<string | null>(null);
   const initialOrder = searchParams.get("orden") ?? searchParams.get("guia") ?? "";
   const initialToken = searchParams.get("token") ?? "";
   const wompiTxId = searchParams.get("id") ?? "";
@@ -99,24 +104,35 @@ function TrackingPageContent() {
   };
 
   return (
-    <div className="bg-bone pb-24 pt-[calc(var(--header-h)+2.5rem)] text-ink">
+    <div className="bg-[#FFF8F0] pb-24 pt-[calc(var(--header-h)+2.5rem)] text-[#192B46]">
       <div className="container-x max-w-5xl">
-        <div className="rounded-3xl border border-line bg-bone-2 p-6 sm:p-10">
+        <div className="rounded-3xl border border-line bg-white p-6 shadow-xs sm:p-10">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="eyebrow text-[#047857]">
-                Centro de Rastreo Logístico · VIDECOL Colombia
-              </p>
-              <h1 className="display-m mt-2 text-ink">Sigue tu Pedido en Tiempo Real</h1>
-              <p className="mt-2 max-w-2xl text-xs text-mute sm:text-sm">
-                Consulta el estado verificado de tu pedido VIDECOL (Filtros de agua y Productos ecológicos compostables) y sus eventos de transporte con Coordinadora, Envia, Servientrega o Inter Rapidísimo ingresando tu número de pedido y el correo o celular de tu compra.
-              </p>
+            <div className="flex items-start gap-3.5">
+              <span className="mt-1 grid size-12 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-[#FFF8F0] p-1">
+                <Image
+                  src={site.logo}
+                  alt="Logo Samba Pet"
+                  width={42}
+                  height={42}
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <div>
+                <p className="eyebrow text-[#B94417]">
+                  Centro de Rastreo Logístico · Samba Pet Colombia
+                </p>
+                <h1 className="display-m mt-1 text-[#192B46]">Sigue el Pedido de tu Perro en Tiempo Real</h1>
+                <p className="mt-2 max-w-2xl text-xs text-[#273447] sm:text-sm">
+                  Consulta el estado verificado de tu pedido en {site.legalName} (galletas de hígado, alimento seco y accesorios para perros) y sus eventos de transporte con Coordinadora, Envia, Servientrega o Inter Rapidísimo.
+                </p>
+              </div>
             </div>
           </div>
 
           <form onSubmit={handleSubmit} className="mt-6 grid gap-3 sm:grid-cols-12">
             <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-ink">
+              <label className="block text-xs font-bold text-[#192B46]">
                 Número de Pedido o Guía de Transportadora *
               </label>
               <input
@@ -124,11 +140,11 @@ function TrackingPageContent() {
                 value={orderOrGuide}
                 onChange={(e) => setOrderOrGuide(e.target.value)}
                 placeholder="Ej. ORD-2026-000001 o 739201849201"
-                className="mt-1 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 font-mono text-sm text-ink focus:border-ink focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 font-mono text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
               />
             </div>
             <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-ink">
+              <label className="block text-xs font-bold text-[#192B46]">
                 Verificación de Seguridad (Correo o Teléfono) *
               </label>
               <input
@@ -138,7 +154,7 @@ function TrackingPageContent() {
                   setToken("");
                 }}
                 placeholder="Tu correo o últimos dígitos de celular"
-                className="mt-1 w-full rounded-xl border border-line bg-bone px-3.5 py-2.5 text-sm text-ink focus:border-ink focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
               />
             </div>
             <div className="flex items-end sm:col-span-2">
@@ -164,15 +180,16 @@ function TrackingPageContent() {
 
         {result && (
           <div className="mt-8 space-y-8">
-            {/* Resumen general del pedido */}
-            <div className="rounded-3xl border border-line bg-bone-2 p-6 sm:p-8">
+            <div className="rounded-3xl border border-line bg-white p-6 shadow-xs sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
                 <div>
-                  <span className="font-mono text-xs text-mute">PEDIDO VERIFICADO</span>
-                  <h2 className="display-s mt-0.5 text-ink">
+                  <span className="font-mono text-xs font-bold text-[#B94417]">
+                    PEDIDO VERIFICADO · SAMBA PET S.A.S.
+                  </span>
+                  <h2 className="display-s mt-0.5 text-[#192B46]">
                     {result.orderNumber} · Hola, {result.customerFirstName}
                   </h2>
-                  <p className="mt-1 text-xs text-mute">
+                  <p className="mt-1 text-xs text-[#273447]">
                     Destino: {result.destinationCity} ({result.destinationDepartment}) · Dirección protegida:{" "}
                     {result.maskedAddress}
                   </p>
@@ -186,63 +203,101 @@ function TrackingPageContent() {
                       : result.paymentProvider === "MANUAL_TRANSFER"
                         ? "Transferencia pendiente de verificación"
                         : result.paymentStatus === "partially_paid"
-                          ? "✓ Envío Prepagado · Saldo Contra Entrega"
+                          ? "✓ Flete Prepagado · Saldo Contra Entrega"
                           : result.paymentProvider === "CASH_ON_DELIVERY"
                             ? "📦 Pago Contra Entrega (Pagar al Recibir)"
                             : "Pago: En Verificación"}
                   </span>
-                  <p className="mt-1.5 font-mono text-xs text-mute">
-                    Envío:{" "}
+                  <p className="mt-1.5 font-mono text-xs text-[#273447]">
+                    Flete:{" "}
                     {result.shippingCostCop === 0
                       ? "Envío gratis ($0 COP)"
                       : `$${result.shippingCostCop.toLocaleString("es-CO")} COP`}{" "}
                     · Total: ${result.totalCop.toLocaleString("es-CO")} COP
                   </p>
-                  <p className="mt-0.5 font-mono text-xs font-bold text-ink">
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#192B46]">
                     Pagas hoy: ${result.amountDueNowCop.toLocaleString("es-CO")} COP · Pagas al recibir: $
                     {result.remainingBalanceOnDeliveryCop.toLocaleString("es-CO")} COP
                   </p>
                 </div>
               </div>
 
-              {/* Artículos del pedido */}
+              {reorderBanner && (
+                <div
+                  role="status"
+                  data-testid="tracking-reorder-confirmation"
+                  className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-950"
+                >
+                  {reorderBanner}
+                </div>
+              )}
+
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {result.items.map((item) => (
                   <div
                     key={item.sku}
-                    className="flex items-center gap-3.5 rounded-2xl border border-line bg-bone p-3.5"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-[#FFF8F0] p-3.5"
                   >
-                    {item.imageUrl && (
-                      <div className="relative aspect-[4/5] w-14 shrink-0 overflow-hidden rounded-lg bg-bone-2">
-                        <Image
-                          src={item.imageUrl}
-                          alt={item.title}
-                          fill
-                          sizes="56px"
-                          className="object-cover"
-                        />
+                    <div className="flex items-center gap-3.5">
+                      {item.imageUrl && (
+                        <div className="relative aspect-square w-14 shrink-0 overflow-hidden rounded-lg bg-white">
+                          <Image
+                            src={item.imageUrl}
+                            alt={item.title}
+                            fill
+                            sizes="56px"
+                            className="object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-[#192B46]">{item.title}</p>
+                        <p className="text-[11px] text-[#273447]">{item.variantTitle}</p>
+                        <p className="mt-1 font-mono text-[11px] font-bold text-[#B94417]">
+                          SKU: {item.sku} · Cantidad: {item.quantity}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] font-extrabold text-emerald-900">
+                          Precio vigente: ${(item.currentUnitPriceCop ?? 24900).toLocaleString("es-CO")} COP c/u
+                        </p>
                       </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-ink">{item.title}</p>
-                      <p className="text-[11px] text-mute">{item.variantTitle}</p>
-                      <p className="mt-1 font-mono text-[11px] text-sage-deep">
-                        SKU: {item.sku} · Cantidad: {item.quantity}
-                      </p>
                     </div>
+
+                    <button
+                      type="button"
+                      data-testid={`tracking-reorder-btn-${item.sku}`}
+                      disabled={Boolean(reorderingSku)}
+                      onClick={async () => {
+                        setReorderingSku(item.sku);
+                        setReorderBanner(null);
+                        const ok = await addItem(
+                          item.variantId || "var-fil-001-ind",
+                          item.quantity,
+                        );
+                        setReorderingSku(null);
+                        if (ok) {
+                          setReorderBanner(
+                            `✓ ${item.quantity}× ${item.title} (${item.variantTitle}) añadido al carrito · Precio vigente confirmado: $${(item.currentUnitPriceCop ?? 24900).toLocaleString("es-CO")} COP c/u.`,
+                          );
+                        }
+                      }}
+                      className="btn btn-primary min-h-9 w-full py-1.5 text-xs"
+                    >
+                      {reorderingSku === item.sku
+                        ? "Añadiendo al carrito…"
+                        : "Volver a comprar"}
+                    </button>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Despachos y Línea de Tiempo de Transportadora */}
             {result.shipments.length === 0 ? (
-              <div className="rounded-3xl border border-line bg-bone-2 p-8 text-center">
-                <h3 className="display-s text-ink">
-                  Tu pedido está en Alistamiento en Bodega
+              <div className="rounded-3xl border border-line bg-white p-8 text-center shadow-xs">
+                <h3 className="display-s text-[#192B46]">
+                  Tu pedido está en Alistamiento en la Planta Samba Pet
                 </h3>
-                <p className="mx-auto mt-2 max-w-xl text-xs text-mute sm:text-sm">
-                  Nuestro equipo de operaciones está preparando el empaque de tus productos y asignando la guía de transporte oficial. Recibirás actualización en tiempo real en esta misma página apenas se emita la guía.
+                <p className="mx-auto mt-2 max-w-xl text-xs text-[#273447] sm:text-sm">
+                  Nuestro equipo logístico de Samba Pet está empacando tus productos con sello hermético y asignando la guía de transporte oficial.
                 </p>
               </div>
             ) : (
@@ -258,25 +313,25 @@ function TrackingPageContent() {
                 return (
                   <div
                     key={shp.shipmentReference}
-                    className="rounded-3xl border border-line bg-bone-2 p-6 sm:p-8"
+                    className="rounded-3xl border border-line bg-white p-6 shadow-xs sm:p-8"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
                       <div>
                         <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="font-mono text-xs font-semibold text-ink">
+                          <span className="font-mono text-xs font-bold text-[#192B46]">
                             Envío {shp.shipmentReference}
                           </span>
                           <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badge.color}`}>
                             {badge.label}
                           </span>
                         </div>
-                        <p className="mt-2 text-sm font-medium text-ink">
+                        <p className="mt-2 text-sm font-medium text-[#192B46]">
                           Transportadora:{" "}
                           <strong>{shp.carrierName}</strong> ({shp.carrierService})
                         </p>
-                        <p className="mt-1 font-mono text-xs text-mute">
+                        <p className="mt-1 font-mono text-xs text-[#273447]">
                           Número de Guía Oficial:{" "}
-                          <strong className="text-ink">
+                          <strong className="text-[#192B46]">
                             {shp.trackingNumber ?? "En proceso de asignación"}
                           </strong>
                         </p>
@@ -284,11 +339,11 @@ function TrackingPageContent() {
 
                       <div className="flex flex-col items-end gap-2">
                         {shp.estimatedDeliveryAt && (
-                          <div className="rounded-xl border border-line bg-bone px-3.5 py-2 text-right text-xs">
-                            <span className="block text-[10px] uppercase tracking-wider text-mute">
+                          <div className="rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2 text-right text-xs">
+                            <span className="block text-[10px] uppercase tracking-wider text-[#273447]">
                               Entrega Estimada
                             </span>
-                            <strong className="text-ink">
+                            <strong className="text-[#192B46]">
                               {new Date(shp.estimatedDeliveryAt).toLocaleDateString("es-CO", {
                                 weekday: "short",
                                 day: "numeric",
@@ -297,22 +352,11 @@ function TrackingPageContent() {
                             </strong>
                           </div>
                         )}
-                        {shp.trackingUrl && shp.trackingNumber && (
-                          <a
-                            href={shp.trackingUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs font-medium text-sage-deep underline hover:text-ink"
-                          >
-                            Verificar en portal oficial de {shp.carrierName} ↗
-                          </a>
-                        )}
                       </div>
                     </div>
 
-                    {/* Barra de progreso de 9 etapas */}
                     <div className="mt-6">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-mute">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#273447]">
                         Progreso Verificado del Envío
                       </p>
                       <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-9">
@@ -324,10 +368,10 @@ function TrackingPageContent() {
                               key={step.status}
                               className={`rounded-xl border p-2.5 text-center transition-colors ${
                                 isCurrent
-                                  ? "border-ink bg-ink text-bone shadow-sm"
+                                  ? "border-[#192B46] bg-[#192B46] text-white shadow-sm"
                                   : completed
-                                    ? "border-emerald-600/40 bg-emerald-600/10 text-ink"
-                                    : "border-line bg-bone/50 text-mute"
+                                    ? "border-emerald-600/40 bg-emerald-600/10 text-[#192B46]"
+                                    : "border-line bg-[#FFF8F0] text-[#273447]"
                               }`}
                             >
                               <div className="font-mono text-[10px] opacity-75">
@@ -342,15 +386,14 @@ function TrackingPageContent() {
                       </div>
                     </div>
 
-                    {/* Historial cronológico de eventos reales */}
                     <div className="mt-8 border-t border-line pt-6">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-semibold text-ink">
+                        <h3 className="text-sm font-bold text-[#192B46]">
                           Historial de Eventos de Transporte
                         </h3>
                         {shp.lastSyncedAt && (
-                          <span className="font-mono text-[11px] text-mute">
-                            Última actualización verificada:{" "}
+                          <span className="font-mono text-[11px] text-[#273447]">
+                            Última actualización:{" "}
                             {new Date(shp.lastSyncedAt).toLocaleString("es-CO")}
                           </span>
                         )}
@@ -360,22 +403,22 @@ function TrackingPageContent() {
                         {[...shp.events].reverse().map((ev, i) => (
                           <li key={ev.id} className="relative">
                             <span
-                              className={`absolute -left-[25px] top-1 size-3 rounded-full border-2 border-bone ${
-                                i === 0 ? "bg-emerald-600" : "bg-mute"
+                              className={`absolute -left-[25px] top-1 size-3 rounded-full border-2 border-white ${
+                                i === 0 ? "bg-[#B94417]" : "bg-[#273447]"
                               }`}
                             />
                             <div className="flex flex-wrap items-baseline justify-between gap-2">
-                              <p className="text-xs font-semibold text-ink sm:text-sm">
+                              <p className="text-xs font-bold text-[#192B46] sm:text-sm">
                                 {ev.title}
                               </p>
-                              <time className="font-mono text-[11px] text-mute">
+                              <time className="font-mono text-[11px] text-[#273447]">
                                 {new Date(ev.occurredAt).toLocaleString("es-CO")}
                               </time>
                             </div>
-                            <p className="mt-0.5 text-xs text-mute">{ev.description}</p>
+                            <p className="mt-0.5 text-xs text-[#273447]">{ev.description}</p>
                             {ev.locationCity && (
-                              <span className="mt-1 inline-block rounded bg-bone px-2 py-0.5 font-mono text-[10px] text-mute">
-                                Ubicación reportada: {ev.locationCity}
+                              <span className="mt-1 inline-block rounded bg-[#FFF8F0] px-2 py-0.5 font-mono text-[10px] text-[#273447]">
+                                Ubicación: {ev.locationCity}
                               </span>
                             )}
                           </li>
@@ -387,19 +430,24 @@ function TrackingPageContent() {
               })
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-bone-2 p-5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-white p-5 text-xs shadow-2xs">
               <div>
-                <strong className="text-ink">¿Necesitas ayuda con tu entrega o garantía?</strong>
-                <p className="mt-0.5 text-mute">
-                  Nuestro equipo de Ingeniería y Logística VIDECOL Colombia atiende tus solicitudes en tiempo real.
+                <strong className="text-[#192B46]">¿Necesitas ayuda con tu entrega o garantía?</strong>
+                <p className="mt-0.5 text-[#273447]">
+                  El equipo de Atención Posventa de {site.legalName} atiende tus solicitudes por WhatsApp.
                 </p>
               </div>
-              <div className="flex gap-2.5">
-                <Link href="/#contact" className="btn btn-ghost min-h-9 px-4 text-xs">
-                  Soporte al Cliente
-                </Link>
-                <Link href="/products/quavite-chrome-pro" className="btn btn-primary min-h-9 px-4 text-xs">
-                  Ver filtro Geyser Euro
+              <div className="flex flex-wrap gap-2.5">
+                <a
+                  href={site.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary min-h-9 px-4 text-xs"
+                >
+                  Soporte Posventa Samba Pet
+                </a>
+                <Link href="/products" className="btn btn-primary min-h-9 px-4 text-xs">
+                  Ver productos para perros
                 </Link>
               </div>
             </div>
@@ -414,8 +462,8 @@ export default function RastrearPage() {
   return (
     <Suspense
       fallback={
-        <div className="container-x py-32 text-center text-sm text-mute">
-          Cargando sistema de rastreo VIDECOL...
+        <div className="container-x py-32 text-center text-sm text-[#273447]">
+          Cargando sistema de rastreo Samba Pet...
         </div>
       }
     >

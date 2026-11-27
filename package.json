@@ -1,6 +1,6 @@
 {
-  "name": "quavite",
-  "version": "0.1.0",
+  "name": "samba-pet",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "predev": "node scripts/ensure-local-files.mjs",
@@ -13,7 +13,8 @@
     "build": "UV_THREADPOOL_SIZE=64 next build",
     "start": "UV_THREADPOOL_SIZE=64 next start",
     "lint": "eslint",
-    "test": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/enterprise-commerce.test.mts tests/postgres-production-verification.test.mts",
+    "test": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/samba-pet-e2e.test.mts",
+    "test:legacy": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/enterprise-commerce.test.mts",
     "test:postgres": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/postgres-production-verification.test.mts",
     "db:migrate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",
     "db:verify": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",

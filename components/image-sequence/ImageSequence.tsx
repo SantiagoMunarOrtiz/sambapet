@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -10,76 +11,72 @@ import {
   shouldUseLiteSequence,
   type FrameSource,
 } from "./frames";
+import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, useGSAP } from "@/lib/animation/gsap";
 import { cn } from "@/lib/utils";
+import { site } from "@/lib/utils/site";
 
 type StoryBeat = {
   index: string;
   label: string;
   headline: string;
   body: string;
-  /** Scroll progress window [start, end] within 0..1 */
   range: [number, number];
-  /** Responsive positioning: centered bottom card on mobile, corner placement on desktop */
   positionClass: string;
 };
 
 const STORY_BEATS: StoryBeat[] = [
   {
     index: "01",
-    label: "COMODIDAD EN TU COCINA",
-    headline: "¿Quién sube el próximo botellón?",
-    body: "Con Geyser Euro (Ref. 61005), la jarra se llena directamente en la llave de tu cocina.",
+    label: "BIENESTAR Y ALEGRÍA CANINA",
+    headline: "Hecho para el momento favorito de tu perro.",
+    body: "En Samba Pet desarrollamos snacks 100 % naturales libres de carnaza, galletas de hígado horneadas y alimento seco balanceado para su vitalidad diaria.",
     range: [0.16, 0.35],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
   },
   {
     index: "02",
-    label: "CLORO DOCUMENTADO (MANUAL P. 35)",
-    headline: "¿El agua de tu llave te sabe a cloro?",
-    body: "Geyser reporta reducción de cloro del 99 % a los 150 L, 95 % a los 1.000 L y 95 % a los 3.000 L (hasta 0,5 L/min).",
+    label: "PLANTA INDUSTRIAL PROPIA",
+    headline: "Ingredientes reales de grado alimenticio.",
+    body: "Dosificamos, deshidratamos y horneamos con hígado seleccionado y proteína cárnica real bajo control estricto de lote e inocuidad.",
     range: [0.38, 0.57],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-20 md:left-[var(--gutter)]",
   },
   {
     index: "03",
-    label: "USO DIARIO · PALANCA DUAL",
-    headline: "Tu próximo tinto empieza en la llave.",
-    body: "Gira la palanca para servir agua filtrada en tu vaso o tinto, y vuelve al chorro normal para lavar los platos.",
+    label: "CIERRE HERMÉTICO DOBLE RIEL",
+    headline: "Frescura, aroma y crocancia en cada bolsa.",
+    body: "Cada empaque Doypack protege los nutrientes de la humedad y conserva intacto el sabor 100 % natural sin conservantes ni colorantes.",
     range: [0.6, 0.78],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:right-[var(--gutter)]",
   },
   {
     index: "04",
-    label: "COMPATIBILIDAD UNIVERSAL",
-    headline: "Sirve para todo tipo de filtro y grifo.",
-    body: "Incluye kit de adaptadores universales (M22×1, M24×1 y acoples estándar). Rinde hasta 3.000 L por cartucho Aragon 30050.",
+    label: "VENTA AL DETAL Y POR VOLUMEN",
+    headline: "Por unidad para tu perro o por caja para tu comercio.",
+    body: "Pide desde una bolsa con envío nacional o cotiza por cajas mayoristas para tu veterinaria, pet shop o distribuidora.",
     range: [0.81, 0.99],
     positionClass: "inset-x-[18px] bottom-14 md:inset-x-auto md:bottom-auto md:top-28 md:left-[var(--gutter)]",
   },
 ];
 
-/**
- * Horizontal focal points across the 195-frame progression so narrow mobile viewports
- * keep the chrome faucet filter, exploded Aragon cartridge, and diverter valve centered.
- */
 const FOCAL_POINTS: Array<[number, number]> = [
-  [0.0, 0.56],
-  [0.25, 0.54],
-  [0.5, 0.48],
+  [0.0, 0.52],
+  [0.25, 0.5],
+  [0.5, 0.5],
   [0.75, 0.5],
-  [1.0, 0.54],
+  [1.0, 0.5],
 ];
 
-const DESKTOP_SOURCE = paddedFrames("/sequence/desktop", 240);
-const MOBILE_SOURCE = paddedFrames("/sequence/mobile", 120);
+const DESKTOP_SOURCE = paddedFrames("/sequence/desktop", 216);
+const MOBILE_SOURCE = paddedFrames("/sequence/mobile", 108);
 
 /**
- * Secuencia Inicial Animada 3D + Hero de Quavite.
- * Muestra el despiece ingenieril del purificador Quavite Chrome Pro y su núcleo Aragon.
+ * 1ª Secuencia Inicial Animada Oficial de SAMBA PET (Carpeta public/sequence/ — 216 Fotogramas del Perro Golden Retriever).
  */
 export function ImageSequence() {
+  const { openFoodFinder } = useSambaPetExperience();
   const sectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
@@ -117,8 +114,7 @@ export function ImageSequence() {
       const images: Array<HTMLImageElement | null> = new Array(source.count).fill(null);
       const loading = new Uint8Array(source.count);
 
-      // Loop de introducción cuando la página carga en el tope (scroll == 0)
-      const introMaxFrame = Math.min(source.count - 1, isLite ? 32 : 64);
+      const introMaxFrame = Math.min(source.count - 1, isLite ? 28 : 56);
       let introFrameFloat = 0;
       let lastTickTime = performance.now();
       let isAtTop = window.scrollY <= 6;
@@ -185,7 +181,6 @@ export function ImageSequence() {
           lastDrawnH = canvas.height;
         }
 
-        // Actualiza la superposición del Hero en el primer 13% del scroll
         if (heroOverlayRef.current) {
           const heroAlpha = Math.max(0, Math.min(1, 1 - progress / 0.13));
           const heroY = -progress * 380;
@@ -195,23 +190,21 @@ export function ImageSequence() {
         }
 
         if (topWashRef.current) {
-          const washAlpha = Math.max(0.22, Math.min(1, 1 - progress / 0.22));
+          const washAlpha = Math.max(0.28, Math.min(1, 1 - progress / 0.22));
           topWashRef.current.style.opacity = washAlpha.toFixed(3);
         }
 
-        // Barra de progreso inferior y contador de fotogramas
         if (progressFillRef.current) {
           progressFillRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
         }
         if (frameReadoutRef.current) {
           const displayFrame = Math.min(
-            240,
-            Math.max(1, Math.round((activeFrameIndex / Math.max(1, source.count - 1)) * 239) + 1),
+            216,
+            Math.max(1, Math.round((activeFrameIndex / Math.max(1, source.count - 1)) * 215) + 1),
           );
-          frameReadoutRef.current.textContent = `${String(displayFrame).padStart(3, "0")} / 240`;
+          frameReadoutRef.current.textContent = `${String(displayFrame).padStart(3, "0")} / 216`;
         }
 
-        // Actualiza los 4 capítulos narrativos (01 -> 04)
         for (let i = 0; i < STORY_BEATS.length; i++) {
           const el = beatRefs.current[i];
           if (!el) continue;
@@ -361,7 +354,7 @@ export function ImageSequence() {
             isMobile: boolean;
           };
 
-          const pinDistance = isDesktop ? "+=340%" : isTablet ? "+=240%" : "+=175%";
+          const pinDistance = isDesktop ? "+=300%" : isTablet ? "+=220%" : "+=160%";
           const scrubAmount = isDesktop ? 0.35 : isTablet ? 0.25 : 0.18;
 
           const tl = gsap.timeline({
@@ -420,103 +413,106 @@ export function ImageSequence() {
       ref={sectionRef}
       id="story-sequence"
       aria-labelledby="hero-title"
-      className="relative bg-char text-bone"
+      className="relative bg-[#192B46] text-[#FFF8F0]"
     >
-      <div ref={stageRef} className="relative h-[100svh] min-h-[580px] w-full overflow-hidden bg-char">
+      <div ref={stageRef} className="relative h-[100svh] min-h-[580px] w-full overflow-hidden bg-[#192B46]">
         <div
           ref={canvasWrapRef}
           className="relative h-full w-full overflow-hidden will-change-transform"
         >
           <canvas
             ref={canvasRef}
-            aria-label="Secuencia 3D del purificador de agua VIDECOL mostrando su núcleo microporoso Aragon"
+            aria-label="Secuencia visual de Samba Pet: perro Golden Retriever, planta industrial de nutrición canina, sellado hermético y galletas de hígado"
             role="img"
             className="block h-full w-full"
           />
 
-          {/* Degradado superior en obsidiana de estudio para máxima legibilidad y contraste del cromo */}
           <div
             ref={topWashRef}
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(8_13_19/0.92)_0%,rgb(8_13_19/0.55)_65%,transparent_100%)]"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(25_43_70/0.88)_0%,rgb(25_43_70/0.52)_62%,transparent_100%)]"
           />
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-char/90 via-char/35 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#192B46]/90 via-[#192B46]/35 to-transparent"
           />
           <div
             ref={exitVeilRef}
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-char opacity-0"
+            className="pointer-events-none absolute inset-0 bg-[#192B46] opacity-0"
           />
         </div>
 
-        {/* Titular Principal y CTAs sobre la animación */}
+        {/* Titular Principal y CTAs sobre la secuencia de 216 fotogramas del perro */}
         <div
           ref={heroOverlayRef}
           className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.75rem,3vh,2.75rem))] text-center will-change-[opacity,transform]"
         >
-          {/* Píldora Estratégica de Reseñas y Confianza Arriba en la Portada */}
-          <Link
-            href="/#reviews"
+          <div
             data-hero-line
-            className="mb-2 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-amber-400/50 bg-char/80 px-3.5 py-1.5 text-[11px] font-bold text-bone shadow-md backdrop-blur-md transition-transform hover:scale-[1.02] hover:border-amber-300"
+            className="mb-2.5 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#E2A856]/45 bg-[#192B46]/85 px-4 py-1.5 text-[11px] font-bold text-[#FFF8F0] shadow-md backdrop-blur-md"
           >
-            <span className="font-mono text-amber-300" aria-hidden>
-              ★★★★★
+            <span className="relative flex size-6 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
+              <Image
+                src={site.logo}
+                alt="Logo Samba Pet"
+                width={22}
+                height={22}
+                className="h-full w-full object-contain"
+              />
             </span>
-            <span className="font-extrabold text-white">4.8 / 5</span>
-            <span className="text-bone/85">· 357 Compras Verificadas en Colombia</span>
-            <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
-              +5 Años · Ver Opiniones ↓
-            </span>
-          </Link>
+            <span className="text-[#E2A856]">SAMBA PET S.A.S.</span>
+            <span className="text-[#FFF8F0]/85">· Snacks 100 % Naturales · Libre de Carnaza</span>
+          </div>
 
-          <p data-hero-line className="eyebrow text-sand">
-            Geyser Euro Ref. 61005 · Cartucho Aragon Ref. 30050 · Colombia
+          <p data-hero-line className="eyebrow text-[#E2A856]">
+            Hígados de Cerdo · Patas de Pollo · Orejas Deshidratadas · Nutrición Horneada
           </p>
-          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[15ch] text-bone sm:mt-4">
+          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[16ch] text-white sm:mt-4">
             <span className="block overflow-hidden pb-1">
-              <span data-hero-mask-line className="block will-change-transform">
-                ¿Otra vez se acabó
+              <span data-hero-mask-line className="block will-change-transform text-white">
+                Nutrición y Premios
               </span>
             </span>
             <span className="block overflow-hidden pb-1.5">
-              <span data-hero-mask-line className="block will-change-transform">
-                el botellón?
+              <span data-hero-mask-line className="block will-change-transform text-[#FFF8F0]">
+                Reales Para Tu Perro.
               </span>
             </span>
           </h1>
-          <p data-hero-line className="lede mt-3 max-w-[36rem] text-bone/85 sm:mt-4">
-            Llena tu jarra directamente en la llave de tu cocina. El Geyser Euro filtra el agua fría del acueducto y trae un cartucho Aragon que rinde hasta 3.000 litros, según la calidad del agua y el mantenimiento.
+          <p data-hero-line className="lede mt-3 max-w-[36rem] text-[#FFF8F0]/90 sm:mt-4">
+            Snacks 100 % naturales libres de carnaza, galletas de hígado horneadas y alimento seco balanceado elaborados en nuestra planta industrial. Compra por unidad para tu perro o por caja mayorista para tu negocio.
           </p>
           <ul
             data-hero-line
-            className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-bone/90"
+            className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-[#FFF8F0]/90"
           >
-            <li>✓ +5 Años de Trayectoria en Colombia</li>
-            <li>✓ Sirve para todo tipo de filtro y grifo (adaptadores incluidos)</li>
-            <li>✓ 🛡️ 1 Mes para devolver el producto + 1 Año de garantía de fabricante</li>
+            <li>✓ 100 % Natural · Libre de carnaza, conservantes y colorantes</li>
+            <li>✓ Alta palatabilidad y fácil digestión para todas las razas</li>
+            <li>✓ Envío gratis pagando en línea o Pago Contra Entrega</li>
           </ul>
           <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
             <Link
               id="hero-cta-products"
-              href="/products/quavite-chrome-pro"
-              className="btn btn-light arrow-link w-full md:w-auto"
+              data-testid="hero-primary-cta"
+              href="/products"
+              className="btn btn-primary arrow-link w-full md:w-auto"
             >
-              Comprar el filtro por $303.999 COP <ArrowRight />
+              Ver productos <ArrowRight />
             </Link>
-            <Link
-              id="hero-cta-process"
-              href="/products/quavite-chrome-pro#compatibilidad-grifo"
-              className="btn btn-ghost-light w-full bg-char/55 backdrop-blur-md md:w-auto"
+            <button
+              type="button"
+              id="hero-cta-food-finder"
+              data-testid="hero-food-finder-cta"
+              onClick={openFoodFinder}
+              className="btn btn-ghost-light w-full bg-[#192B46]/65 backdrop-blur-md md:w-auto"
             >
-              ¿Le sirve a mi grifo?
-            </Link>
+              🐾 Encuentra su alimento
+            </button>
           </div>
         </div>
 
-        {/* Capítulos de la secuencia (01 ACERO Y CROMO -> 04 AGUA VIVA AL INSTANTE) */}
+        {/* Capítulos de la secuencia (01 -> 04) */}
         <div className="pointer-events-none absolute inset-0 z-10">
           {STORY_BEATS.map((beat, idx) => (
             <div
@@ -526,17 +522,17 @@ export function ImageSequence() {
               }}
               style={{ opacity: 0 }}
               className={cn(
-                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/15 bg-char/80 p-4 text-bone shadow-[0_0_50px_-15px_rgba(14,165,233,0.28)] backdrop-blur-md will-change-[opacity,transform] sm:max-w-[25rem] sm:p-6 md:mx-0",
+                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/20 bg-[#192B46]/85 p-4 text-[#FFF8F0] shadow-xl backdrop-blur-md will-change-[opacity,transform] sm:max-w-[25rem] sm:p-6 md:mx-0",
                 beat.positionClass,
               )}
             >
               <div className="flex items-center gap-2.5 sm:gap-3">
-                <span className="font-mono text-xs tracking-widest text-sand">{beat.index}</span>
-                <span className="h-px w-6 bg-bone/25" aria-hidden />
-                <span className="eyebrow text-sand">{beat.label}</span>
+                <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
+                <span className="h-px w-6 bg-white/25" aria-hidden />
+                <span className="eyebrow text-[#E2A856]">{beat.label}</span>
               </div>
-              <p className="display-s mt-2 text-bone sm:mt-2.5">{beat.headline}</p>
-              <p className="mt-1.5 text-xs leading-relaxed text-bone/80 sm:mt-2 sm:text-[0.95rem]">
+              <p className="display-s mt-2 text-white sm:mt-2.5">{beat.headline}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8F0]/85 sm:mt-2 sm:text-[0.95rem]">
                 &ldquo;{beat.body}&rdquo;
               </p>
             </div>
@@ -545,16 +541,16 @@ export function ImageSequence() {
 
         {/* Barra de progreso inferior */}
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 sm:bottom-5">
-          <div className="container-x flex items-center justify-between gap-4 text-xs text-bone/80 sm:gap-6">
-            <span className="eyebrow hidden sm:inline">Despiece 3D · Purificador de Grifo VIDECOL</span>
-            <div className="relative h-px flex-1 overflow-hidden bg-bone/25 sm:max-w-xs">
+          <div className="container-x flex items-center justify-between gap-4 text-xs text-[#FFF8F0]/85 sm:gap-6">
+            <span className="eyebrow hidden sm:inline">Recorrido Industrial y Bienestar Canino · Samba Pet</span>
+            <div className="relative h-px flex-1 overflow-hidden bg-white/25 sm:max-w-xs">
               <span
                 ref={progressFillRef}
-                className="block h-full w-full origin-left scale-x-0 bg-sand transition-none will-change-transform"
+                className="block h-full w-full origin-left scale-x-0 bg-[#E2A856] transition-none will-change-transform"
               />
             </div>
             <span ref={frameReadoutRef} className="font-mono text-[11px] tracking-widest tabular-nums">
-              001 / 240
+              001 / 216
             </span>
           </div>
         </div>

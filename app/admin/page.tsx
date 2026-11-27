@@ -6,9 +6,9 @@ import { AdminLoginGate } from "@/components/admin/AdminLoginGate";
 import { EnterpriseAdminClient } from "@/components/admin/EnterpriseAdminClient";
 
 export const metadata: Metadata = {
-  title: "Panel de Administración Empresarial · Quavite Colombia",
+  title: "Panel de Administración Empresarial · Samba Pet Colombia",
   description:
-    "Centro de operaciones, inventario multi-bodega, pedidos, compras, logística y analítica de Quavite.",
+    "Centro de operaciones, catálogo canino, inventario unificado unidad/caja, pedidos, cotizaciones por volumen, logística y posventa de Samba Pet.",
   robots: { index: false, follow: false },
 };
 
@@ -35,8 +35,8 @@ export default function AdminPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh bg-[#0F172A] pt-28 text-center text-sm text-slate-300">
-          Verificando seguridad Zero-Trust del Centro de Operaciones...
+        <div className="min-h-dvh bg-[#192B46] pt-28 text-center text-sm text-[#FFF8F0]">
+          Verificando seguridad Zero-Trust del Centro de Operaciones Samba Pet...
         </div>
       }
     >

@@ -1,8 +1,9 @@
 /**
- * Enterprise Commerce Domain Types — Quavite Colombia (COP)
- * Covers Products, BOM Bundles, Multi-Warehouse Inventory Ledger, Suppliers,
- * Purchase Orders, Orders, Payments (Wompi / Mercado Pago), Shipments,
- * Colombian Carrier Adapters, Returns (RMA), CRM, Discounts, RBAC & Real-Time Events.
+ * Enterprise Commerce Domain Types — SAMBA PET S.A.S. Colombia (COP)
+ * Covers Dog Products, Unit/Box Inventory Equivalence (baseStockVariantId + unitsPerPack),
+ * BOM Bundles, Multi-Warehouse Inventory Ledger, Suppliers, Purchase Orders,
+ * Orders, Payments (Wompi / Mercado Pago), Shipments, Colombian Carrier Adapters,
+ * Returns (RMA), B2B Volume Quotations CRM, Discounts, RBAC & Real-Time Events.
  */
 
 export type UserRole =
@@ -116,8 +117,8 @@ export interface StaffAccount {
 export type BusinessLine = "WATER_FILTERS" | "ECOLOGICAL_PRODUCTS";
 
 export const BUSINESS_LINE_LABELS: Record<BusinessLine, string> = {
-  WATER_FILTERS: "Filtros de agua",
-  ECOLOGICAL_PRODUCTS: "Desechables ecológicos",
+  WATER_FILTERS: "Alimento Seco y Snacks para Perros",
+  ECOLOGICAL_PRODUCTS: "Snacks y Galletas Horneadas para Perros",
 };
 
 export interface ProductCardVisualConfig {
@@ -326,17 +327,17 @@ export interface EnterpriseVariant {
   requiresShipping: boolean;
   availableForSale: boolean;
   imageUrl: string | null;
-  /** Explicit stock unit label (e.g., "unidad", "paquete x 50 uds", "cartucho") */
+  /** Explicit stock unit label (e.g., "bolsa x 200 g", "caja x 12 bolsas") */
   stockUnitLabel?: string;
-  /** Explicit pack-to-unit conversion factor (e.g., 1 for base unit, 10 for box of 10 packs) */
+  /** Explicit pack-to-unit conversion factor (e.g., 1 for base unit, 12 for box of 12 bags) */
   unitsPerPack?: number;
-  /** Optional base variant ID if this pack draws stock directly from a base unit variant */
+  /** Optional base variant ID if this box/pack draws stock directly from a base unit variant */
   baseStockVariantId?: string | null;
 }
 
 export interface EnterpriseProduct {
   id: string;
-  reference: string; // FIL-001, CAR-001, KIT-001, ECO-001
+  reference: string;
   handle: string;
   title: string;
   description: string;
@@ -344,7 +345,7 @@ export interface EnterpriseProduct {
   seoTitle: string | null;
   seoDescription: string | null;
   brand: string;
-  /** Required business line independent from category */
+  /** Business line classification */
   businessLine: BusinessLine;
   category: string;
   subcategory: string;
@@ -366,13 +367,12 @@ export interface EnterpriseProduct {
   bundleComponents: ProductBundleComponent[];
   cardConfig?: ProductCardVisualConfig;
   sustainability?: ProductSustainabilityInfo;
-  technicalSpecs: string | null; // maps to storefront ingredients accordion
-  installationGuide: string | null; // maps to storefront feedingGuide accordion
-  capacityInfo: string | null; // maps to storefront additionalInfo accordion
-  warrantyInfo: string | null;
+  technicalSpecs: string | null; // Ingredientes, Materiales y Dimensiones
+  installationGuide: string | null; // Qué medir en el perro (cm/kg), Cuidados y Conservación
+  capacityInfo: string | null; // Unidades por Caja y Advertencias de Uso
+  warrantyInfo: string | null; // Garantía Documentada Samba Pet
   compatibility: string[];
   documentationUrls: string[];
-  /** Optional external Mercado Libre marketplace listing URL & toggle */
   mercadoLibreUrl?: string | null;
   mercadoLibreEnabled?: boolean;
   createdAt: string;
@@ -381,7 +381,7 @@ export interface EnterpriseProduct {
 
 export interface Warehouse {
   id: string;
-  code: string; // BOG-01, MED-01, CAL-01
+  code: string;
   name: string;
   address: string;
   city: string;
@@ -428,7 +428,7 @@ export interface InventoryLevel {
 
 export interface InventoryMovement {
   id: string;
-  reference: string; // MOV-2026-000001
+  reference: string;
   productId: string;
   variantId: string;
   sku: string;
@@ -478,7 +478,7 @@ export interface StockTransferLine {
 
 export interface StockTransfer {
   id: string;
-  reference: string; // TRF-2026-000001
+  reference: string;
   sourceWarehouseId: string;
   destinationWarehouseId: string;
   status: StockTransferStatus;
@@ -523,7 +523,7 @@ export interface PurchaseOrderLine {
 
 export interface PurchaseOrder {
   id: string;
-  reference: string; // PO-2026-000001
+  reference: string;
   supplierId: string;
   warehouseId: string;
   status: PurchaseOrderStatus;
@@ -563,6 +563,19 @@ export type CustomerOriginType =
   | "COMPRADOR_Y_FORMULARIO"
   | "MANUAL_ADMIN";
 
+export interface WholesaleQuoteLineItem {
+  variantId: string;
+  sku: string;
+  productTitle: string;
+  variantTitle: string;
+  quantity: number;
+  unitsPerPack: number;
+  totalBaseUnits: number;
+  listUnitPriceCop: number;
+  wholesaleUnitPriceCop: number;
+  lineTotalCop: number;
+}
+
 export interface CustomerLeadFormDetails {
   inquiryId: string;
   submittedAt: string;
@@ -574,6 +587,11 @@ export interface CustomerLeadFormDetails {
   productType: string;
   volume: string;
   message: string;
+  quoteItems?: WholesaleQuoteLineItem[];
+  estimatedSubtotalCop?: number;
+  appliedWholesaleTier?: string;
+  convertedOrderId?: string | null;
+  convertedOrderNumber?: string | null;
 }
 
 export interface Customer {
@@ -754,11 +772,8 @@ export interface CustomerReview {
   orderId: string | null;
   orderNumber: string | null;
   orderItemId?: string | null;
-  /** True ONLY when an actual qualifying order in db.orders supports it */
   verifiedPurchase: boolean;
-  /** Origin classification separating real store purchases from demo/historical seeds */
   reviewOrigin?: "VERIFIED_STORE_ORDER" | "EXTERNAL_MARKETPLACE_IMPORT" | "DEMO_SIMULATION";
-  /** True ONLY for isolated QA / staging synthetic fixtures; never shown in production */
   isTestData?: boolean;
   adminResponse?: string | null;
   adminRespondedAt?: string | null;
@@ -792,8 +807,8 @@ export interface OrderTransferReconciliationInfo {
 
 export interface Order {
   id: string;
-  orderNumber: string; // ORD-2026-000001
-  trackingToken: string; // Signed/cryptographic token for /rastrear
+  orderNumber: string;
+  trackingToken: string;
   checkoutIdempotencyKey?: string | null;
   reservationExpiresAt?: string | null;
   transferChannel?: TransferChannelCode | null;
@@ -816,18 +831,12 @@ export interface Order {
   discountCode: string | null;
   taxTotal: number;
   shippingCost: number;
-  /** Internal carrier expense tracked even when customer gets Free Shipping ($0 COP) */
   internalCarrierCostCop?: number;
   total: number;
-  /** Amount payable online immediately at checkout */
   amountDueNowCop?: number;
-  /** Amount already paid online */
   paidAmountCop?: number;
-  /** Cumulative amount refunded via payment gateway across completed RMAs */
   refundedAmountCop?: number;
-  /** Remaining balance to collect upon delivery (0 for full prepaid orders) */
   remainingBalanceOnDeliveryCop?: number;
-  /** Marks synthetic or Vercel Preview test orders so they remain isolated from production metrics */
   isTestOrder?: boolean;
   codControl?: OrderCodControlInfo;
   paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
@@ -848,11 +857,8 @@ export interface Order {
   attributionMedium?: string | null;
   attributionCampaign?: string | null;
   attributionDevice?: "MOBILE" | "TABLET" | "DESKTOP" | null;
-  /** Customer-chosen cartridge replenishment reminder cadence in days (90, 180, or 365) */
   cartridgeReplenishmentReminderDays?: 90 | 180 | 365 | null;
-  /** Scheduled ISO timestamp for the cartridge replenishment reminder */
   cartridgeReplenishmentScheduledFor?: string | null;
-  /** ISO timestamp when the cartridge replenishment reminder was dispatched */
   cartridgeReplenishmentSentAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -880,7 +886,7 @@ export interface ShipmentTrackingEvent {
 
 export interface Shipment {
   id: string;
-  shipmentReference: string; // SHP-2026-000001
+  shipmentReference: string;
   orderId: string;
   orderNumber: string;
   warehouseId: string;
@@ -894,7 +900,7 @@ export interface Shipment {
   carrierName: string;
   carrierService: string;
   externalCarrierShipmentId: string | null;
-  trackingNumber: string | null; // Real carrier guide number (never fabricated)
+  trackingNumber: string | null;
   trackingUrl: string | null;
   shippingLabelUrl: string | null;
   status: ShipmentStatus;
@@ -929,7 +935,7 @@ export interface ReturnItem {
 
 export interface ReturnRequest {
   id: string;
-  rmaReference: string; // RMA-2026-000001
+  rmaReference: string;
   orderId: string;
   orderNumber: string;
   customerId: string;
@@ -960,11 +966,8 @@ export interface Discount {
   minQuantity: number;
   appliesToProductIds: string[];
   appliesToCollections: string[];
-  /** Optional list of individual SKUs eligible for this coupon (e.g. ["FIL-001-IND", "CAR-001-UNI"] for VIDECOL5) */
   eligibleSkus?: string[];
-  /** Exclude packs, multi-unit presentations, and BOM bundles from the discount calculation */
   excludePacksAndBundles?: boolean;
-  /** Exclude wholesale / B2B (NIT) orders from using this retail coupon */
   excludeWholesale?: boolean;
   customerEligibility: "ALL" | "WHOLESALE_ONLY" | "REPEAT_CUSTOMERS";
   allowStacking: boolean;

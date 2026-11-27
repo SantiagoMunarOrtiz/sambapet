@@ -2,95 +2,218 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   submitB2BInquiryAction,
   type B2BActionResult,
   type B2BFormPayload,
 } from "@/app/actions/contact";
-import { ArrowRight, CheckIcon, VerifiedBadgeIcon } from "@/components/ui/Icons";
+import { ArrowRight, CheckIcon, MinusIcon, PlusIcon } from "@/components/ui/Icons";
 import { site } from "@/lib/utils/site";
 
-const SUPPLIER_WEB3FORMS_KEY = process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY ?? "";
-const SUPPLIER_FORMSPREE_URL = process.env.NEXT_PUBLIC_FORMSPREE_ENDPOINT ?? "";
-const SUPPLIER_CUSTOM_ENDPOINT =
-  process.env.NEXT_PUBLIC_SUPPLIER_FORM_ENDPOINT ?? "";
-
-const INITIAL_FORM: B2BFormPayload = {
-  name: "",
-  company: "",
-  email: "",
-  phone: "",
-  country: "",
-  productType: "Distribución de Productos Ecológicos y Bolsas Compostables VIDECOL",
-  volume: "100 – 500 Unidades o Paquetes / Mes",
-  message: "",
+type WholesaleCatalogRef = {
+  variantId: string;
+  sku: string;
+  productTitle: string;
+  variantTitle: string;
+  unitsPerPack: number;
+  unitLabel: string;
+  listPriceCop: number;
+  imageUrl: string;
+  defaultQty: number;
 };
 
+const WHOLESALE_REFERENCES: WholesaleCatalogRef[] = [
+  {
+    variantId: "var-snk-001-caja12",
+    sku: "SNK-001-CAJA12",
+    productTitle: "Galletas de Hígado Horneadas para Perros",
+    variantTitle: "Caja Mayorista x 12 Bolsas (2,4 kg · Contiene 12 Unidades de 200 g)",
+    unitsPerPack: 12,
+    unitLabel: "Caja x 12 bolsas",
+    listPriceCop: 249000,
+    imageUrl: "/images/products/liver-biscuits-1.webp",
+    defaultQty: 2,
+  },
+  {
+    variantId: "var-ali-001-caja10",
+    sku: "ALI-001-CAJA10",
+    productTitle: "Alimento Seco Balanceado Horneado para Perros",
+    variantTitle: "Caja Mayorista x 10 Bolsas (10 kg · Contiene 10 Unidades de 1 kg)",
+    unitsPerPack: 10,
+    unitLabel: "Caja x 10 bolsas",
+    listPriceCop: 379000,
+    imageUrl: "/images/products/dry-food-1.webp",
+    defaultQty: 1,
+  },
+  {
+    variantId: "var-eco-001-c500",
+    sku: "ACC-001-CAJA20",
+    productTitle: "Alimento Seco Horneado Cachorros y Razas Pequeñas",
+    variantTitle: "Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)",
+    unitsPerPack: 10,
+    unitLabel: "Caja x 10 bolsas (5 kg)",
+    listPriceCop: 209000,
+    imageUrl: "/images/products/dry-food-2.webp",
+    defaultQty: 0,
+  },
+  {
+    variantId: "var-fil-001-ind",
+    sku: "SNK-001-UND",
+    productTitle: "Galletas de Hígado Horneadas para Perros (Unidades Sueltas)",
+    variantTitle: "Bolsa Doypack Resellable x 200 g (1 Unidad)",
+    unitsPerPack: 1,
+    unitLabel: "Unidad x 200 g",
+    listPriceCop: 24900,
+    imageUrl: "/images/products/liver-biscuits-2.webp",
+    defaultQty: 0,
+  },
+  {
+    variantId: "var-car-001-uni",
+    sku: "ALI-001-UND",
+    productTitle: "Alimento Seco Balanceado Horneado (Unidades Sueltas)",
+    variantTitle: "Bolsa Doypack x 1 kg (1 Unidad)",
+    unitsPerPack: 1,
+    unitLabel: "Unidad x 1 kg",
+    listPriceCop: 42900,
+    imageUrl: "/images/products/dry-food-2.webp",
+    defaultQty: 0,
+  },
+];
+
 const DISTRIBUTOR_LINES = [
-  "Distribución de Productos Ecológicos y Bolsas Compostables VIDECOL",
-  "Distribución de Filtros de Agua y Cartuchos Geyser Aragon",
-  "Portafolio Completo VIDECOL (Filtros de Agua + Productos Ecológicos)",
-  "Alianza para Restaurantes, Cafés, Hoteles y Supermercados (HORECA)",
-  "Comercializadora Regional / Punto de Venta Autorizado",
+  "Portafolio Completo de Alimentos para Perros Samba Pet (Alimento Seco + Snacks Horneados)",
+  "Snacks y Galletas de Hígado Horneadas por Caja Mayorista (x12 bolsas · 2,4 kg)",
+  "Alimento Seco Balanceado Horneado Adultos por Caja Mayorista (x10 bolsas · 10 kg)",
+  "Alimento Seco Cachorros y Razas Pequeñas por Caja Mayorista (x10 bolsas · 5 kg)",
+  "Dotación para Clínicas Veterinarias, Pet Shops, Guarderías y Criaderos",
 ];
 
-const VOLUME_OPTIONS = [
-  "Kit Inicial de Distribuidor (25 – 100 Unidades / Paquetes)",
-  "100 – 500 Unidades o Paquetes / Mes",
-  "500 – 2.000 Unidades o Cajas Mayoristas / Mes",
-  "2.000+ Unidades / Distribución Regional Exclusiva",
-];
-
-const DISTRIBUTOR_TIERS = [
+const WHOLESALE_TIERS = [
   {
-    badge: "Nivel 01 · Punto de Venta & Eco-Market",
-    title: "Aliado Comercial",
-    highlight: "Pedido mínimo flexible",
+    badge: "Escala 01 · Pet Shop & Guardería Canina",
+    title: "Aliado Pet Shop (-5% adicional)",
+    highlight: "Desde 1 caja (12+ uds base)",
     description:
-      "Ideal para tiendas ecológicas, mercados saludables, ferreterías especializadas y emprendedores en cualquier ciudad de Colombia.",
+      "Para tiendas de mascotas, peluquerías caninas y emprendedores que inician con cajas cerradas de alta rotación.",
     perks: [
-      "Precios mayoristas por caja y pack desde la primera orden",
-      "Catálogo digital y fichas técnicas certificadas",
-      "Despacho en 24–72h desde Bogotá y Medellín",
+      "Mínimo mayorista desde 1 caja (10 a 20 unidades base)",
+      "5% de descuento adicional sobre el precio de caja mayorista",
+      "Despacho en 24–48h desde nuestra planta en Bogotá",
     ],
   },
   {
-    badge: "Nivel 02 · HORECA & Supermercados",
-    title: "Distribuidor Autorizado",
-    highlight: "Escala mayorista preferencial",
+    badge: "Escala 02 · Clínicas Veterinarias & Agroveterinarias",
+    title: "Distribuidor Veterinario (-10% adicional)",
+    highlight: "Desde 3 cajas (36+ uds base)",
     description:
-      "Diseñado para comercializadoras de empaques, cadenas gastronómicas, hoteles y distribuidores de soluciones de agua purificada.",
+      "Para clínicas veterinarias, cadenas de pet shops y comercios con reposición mensual programada.",
     perks: [
-      "Lista de precios escalonada con margen preferencial",
-      "Certificados ASTM D6400, EN 13432, BPI y Geyser Aragon",
-      "Asesor comercial dedicado y reposición programada",
+      "10% de descuento adicional sobre precios de caja mayorista",
+      "Lotes recién horneados con fecha de vencimiento extendida",
+      "Fichas nutricionales y material de exhibición Samba Pet",
     ],
   },
   {
-    badge: "Nivel 03 · Cobertura Departamental",
-    title: "Mayorista Regional",
-    highlight: "Volumen institucional",
+    badge: "Escala 03 · Comercializadoras Regionales",
+    title: "Mayorista Regional (-15% adicional)",
+    highlight: "Desde 10 cajas (120+ uds base)",
     description:
-      "Para operadores logísticos y distribuidores regionales que abastecen comercios, clínicas, colegios e industria.",
+      "Para distribuidores departamentales que abastecen múltiples veterinarias y puntos de venta en Colombia.",
     perks: [
-      "Condiciones comerciales corporativas y facturación DIAN",
-      "Prioridad de stock en bodegas principales VIDECOL",
-      "Acompañamiento técnico y material promocional de marca",
+      "15% de descuento adicional institucional y facturación DIAN",
+      "Reserva prioritaria de lotes en Planta y CEDI Principal Bogotá",
+      "Acompañamiento comercial dedicado y conversión directa a pedido",
     ],
   },
 ];
 
 export function B2BSection({ standalonePage = false }: { standalonePage?: boolean }) {
   const formInputRef = useRef<HTMLInputElement>(null);
-  const [values, setValues] = useState<B2BFormPayload>(INITIAL_FORM);
+
+  // Estado de cantidades por referencia en el constructor "Cotizar por volumen"
+  const [quantitiesByVariant, setQuantitiesByVariant] = useState<Record<string, number>>(() => {
+    const init: Record<string, number> = {};
+    for (const ref of WHOLESALE_REFERENCES) {
+      init[ref.variantId] = ref.defaultQty;
+    }
+    return init;
+  });
+
+  const [values, setValues] = useState<Omit<B2BFormPayload, "quoteSelections">>({
+    name: "",
+    company: "",
+    email: "",
+    phone: "",
+    country: "",
+    productType: DISTRIBUTOR_LINES[0]!,
+    volume: "Cajas Mayoristas Seleccionadas en Cotizador",
+    message: "",
+  });
+
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<B2BActionResult | null>(null);
 
-  const updateField = <K extends keyof B2BFormPayload>(
-    key: K,
-    val: B2BFormPayload[K],
-  ) => {
+  const selectedRefsSummary = useMemo(() => {
+    const selected = WHOLESALE_REFERENCES.map((ref) => {
+      const qty = Math.max(0, quantitiesByVariant[ref.variantId] ?? 0);
+      const totalBaseUnits = qty * ref.unitsPerPack;
+      return {
+        ...ref,
+        quantity: qty,
+        totalBaseUnits,
+      };
+    }).filter((r) => r.quantity > 0);
+
+    const totalBaseUnits = selected.reduce((sum, r) => sum + r.totalBaseUnits, 0);
+    const totalBoxesOrPacks = selected.reduce((sum, r) => sum + r.quantity, 0);
+
+    let tierMultiplier = 1;
+    let tierLabel = "Tarifa Comercial Base (Agrega 12+ uds base / 1+ caja para escala mayorista)";
+    if (totalBaseUnits >= 120) {
+      tierMultiplier = 0.85;
+      tierLabel = "Escala Mayorista Regional (-15% adicional · 120+ uds base)";
+    } else if (totalBaseUnits >= 36) {
+      tierMultiplier = 0.9;
+      tierLabel = "Escala Distribuidor Veterinario (-10% adicional · 36+ uds base)";
+    } else if (totalBaseUnits >= 12) {
+      tierMultiplier = 0.95;
+      tierLabel = "Escala Aliado Pet Shop (-5% adicional · 12+ uds base)";
+    }
+
+    const lines = selected.map((r) => {
+      const wholesaleUnitPriceCop = Math.round(r.listPriceCop * tierMultiplier);
+      const lineTotalCop = wholesaleUnitPriceCop * r.quantity;
+      return {
+        ...r,
+        wholesaleUnitPriceCop,
+        lineTotalCop,
+      };
+    });
+
+    const listSubtotalCop = lines.reduce((sum, l) => sum + l.listPriceCop * l.quantity, 0);
+    const estimatedSubtotalCop = lines.reduce((sum, l) => sum + l.lineTotalCop, 0);
+    const wholesaleSavingsCop = Math.max(0, listSubtotalCop - estimatedSubtotalCop);
+
+    return {
+      lines,
+      totalBaseUnits,
+      totalBoxesOrPacks,
+      tierLabel,
+      listSubtotalCop,
+      estimatedSubtotalCop,
+      wholesaleSavingsCop,
+    };
+  }, [quantitiesByVariant]);
+
+  const setRefQuantity = (variantId: string, nextQty: number) => {
+    setQuantitiesByVariant((prev) => ({
+      ...prev,
+      [variantId]: Math.max(0, Math.min(500, Math.round(nextQty))),
+    }));
+  };
+
+  const updateField = <K extends keyof typeof values>(key: K, val: (typeof values)[K]) => {
     setValues((prev) => ({ ...prev, [key]: val }));
     if (result?.fieldErrors?.[key]) {
       setResult((prev) =>
@@ -109,52 +232,33 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
     if (submitting) return;
     setSubmitting(true);
     setResult(null);
-    try {
-      const res = await submitB2BInquiryAction(values);
-      setResult(res);
-      if (res.ok) {
-        const targetUrl = SUPPLIER_WEB3FORMS_KEY
-          ? "https://api.web3forms.com/submit"
-          : SUPPLIER_FORMSPREE_URL || SUPPLIER_CUSTOM_ENDPOINT;
 
-        if (targetUrl) {
-          window
-            .fetch(targetUrl, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-              },
-              body: JSON.stringify(
-                SUPPLIER_WEB3FORMS_KEY
-                  ? {
-                      access_key: SUPPLIER_WEB3FORMS_KEY,
-                      subject: `[VIDECOL · Ser Distribuidor] ${values.company} — ${values.name}`,
-                      from_name: "VIDECOL Distribuidores",
-                      replyto: values.email,
-                      Referencia: res.inquiryId ?? "DIST",
-                      ...values,
-                    }
-                  : {
-                      _subject: `[VIDECOL · Ser Distribuidor] ${values.company} — ${values.name}`,
-                      _replyto: values.email,
-                      _template: "table",
-                      Referencia: res.inquiryId ?? "DIST",
-                      Nombre: values.name,
-                      Empresa: values.company,
-                      Telefono_WhatsApp: values.phone ?? "",
-                      Correo: values.email,
-                      Ciudad_Departamento: values.country,
-                      Linea_Distribucion: values.productType,
-                      Volumen_Mensual: values.volume,
-                      Mensaje: values.message,
-                    },
-              ),
-            })
-            .catch(() => undefined);
-        }
-        setValues(INITIAL_FORM);
-      }
+    try {
+      const quoteSelections = selectedRefsSummary.lines.map((l) => ({
+        variantId: l.variantId,
+        sku: l.sku,
+        quantity: l.quantity,
+      }));
+
+      const autoVolumeLabel =
+        selectedRefsSummary.lines.length > 0
+          ? `${selectedRefsSummary.totalBoxesOrPacks} presentaciones (${selectedRefsSummary.totalBaseUnits} uds base · $${selectedRefsSummary.estimatedSubtotalCop.toLocaleString("es-CO")} COP)`
+          : values.volume;
+
+      const autoMessage =
+        values.message.trim() ||
+        `Solicitud de cotización por volumen (${selectedRefsSummary.tierLabel}): ${selectedRefsSummary.lines
+          .map((l) => `${l.quantity}x [${l.sku}] ${l.variantTitle}`)
+          .join(", ")}.`;
+
+      const res = await submitB2BInquiryAction({
+        ...values,
+        volume: autoVolumeLabel,
+        message: autoMessage,
+        quoteSelections,
+      });
+
+      setResult(res);
     } finally {
       setSubmitting(false);
     }
@@ -162,98 +266,86 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
 
   return (
     <section
-      id="distribuidores"
+      id="cotizar-por-volumen"
       aria-labelledby="distribuidores-heading"
-      className={`relative overflow-hidden bg-gradient-to-b from-[#062E22] via-[#0B231C] to-[#0F172A] text-bone ${
+      className={`relative overflow-hidden bg-[#192B46] text-[#FFF8F0] ${
         standalonePage ? "py-12 sm:py-16" : "py-16 sm:py-24 md:py-28"
       }`}
     >
-      {/* Efectos sutiles de iluminación */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-40 left-1/4 size-[32rem] rounded-full bg-emerald-500/10 blur-3xl"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -bottom-40 right-1/4 size-[30rem] rounded-full bg-teal-400/10 blur-3xl"
-      />
-
       <div className="container-x relative z-10">
-        {/* Cabecera Hero de "Ser Distribuidores" */}
+        {/* Cabecera de Cotizar por Volumen */}
         <div className="mx-auto max-w-3xl text-center">
-          <div className="inline-flex items-center gap-2.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-1.5 text-xs font-semibold text-emerald-300 backdrop-blur-md">
+          <div className="inline-flex items-center gap-2.5 rounded-full border border-[#E2A856]/40 bg-white/10 px-4 py-1.5 text-xs font-semibold text-[#E2A856] backdrop-blur-md">
             <span className="relative flex size-6 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
               <Image
                 src={site.logo}
-                alt="VIDECOL"
+                alt="Samba Pet"
                 width={22}
                 height={22}
                 className="h-full w-full object-contain"
               />
             </span>
-            <span>Programa Oficial de Alianzas · VIDECOL PRODUCTOS ECOLÓGICOS SAS</span>
+            <span>Canal Mayorista y Distribuidores · {site.legalName}</span>
           </div>
 
-          <h2
+          <h1
             id="distribuidores-heading"
             className="display-l mt-4 text-balance text-white"
           >
-            Conviértete en Distribuidor Autorizado VIDECOL
-          </h2>
-          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-bone/80">
-            Distribuye en tu ciudad nuestras dos líneas de alta rotación: <strong className="text-emerald-300">Desechables ecológicos 100% compostables</strong> (bolsas de fécula de maíz, vasos, contenedores de bagazo y cubiertos CPLA) y <strong className="text-sky-300">Filtros de agua con tecnología Geyser Aragon</strong>.
+            Cotizar por Volumen · Samba Pet
+          </h1>
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-[#FFF8F0]/85">
+            Selecciona varias referencias y cantidades por caja o unidad para tu <strong className="text-[#E2A856]">pet shop, clínica veterinaria o distribuidora</strong>. Envía una sola solicitud y recíbela en nuestro CRM con la escala mayorista aplicada.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => formInputRef.current?.focus()}
-              className="btn bg-[#10B981] text-[#052E16] font-bold hover:bg-[#34D399]"
+              data-testid="section-distributor-btn"
+              onClick={() => {
+                const formEl = document.getElementById("formulario-distribuidor");
+                formEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+                window.setTimeout(() => formInputRef.current?.focus({ preventScroll: true }), 350);
+              }}
+              className="btn btn-primary"
             >
-              <span>Postularme como Distribuidor</span>
+              <span>Quiero ser distribuidor</span>
               <ArrowRight size={16} />
             </button>
             <Link
-              href="/products?linea=ECOLOGICAL_PRODUCTS"
-              className="btn border border-white/20 bg-white/5 text-white hover:bg-white/10"
+              href="/products"
+              className="btn border border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#192B46]"
             >
-              Ver Desechables Ecológicos
-            </Link>
-            <Link
-              href="/products?linea=WATER_FILTERS"
-              className="btn border border-white/20 bg-white/5 text-white hover:bg-white/10"
-            >
-              Ver Línea Filtros de Agua
+              Ver productos
             </Link>
           </div>
         </div>
 
-        {/* Tarjetas de Niveles de Distribución */}
+        {/* Escalas Mayoristas Definidas */}
         <div className="mt-12 grid gap-6 md:grid-cols-3">
-          {DISTRIBUTOR_TIERS.map((tier) => (
+          {WHOLESALE_TIERS.map((tier) => (
             <div
               key={tier.title}
-              className="flex flex-col justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-6 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 hover:border-emerald-400/40 hover:bg-white/[0.08]"
+              className="flex flex-col justify-between rounded-2xl border border-white/15 bg-white/[0.06] p-6 backdrop-blur-md"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#E2A856]">
                     {tier.badge}
                   </span>
-                  <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  <span className="rounded-full bg-[#B94417] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                     {tier.highlight}
                   </span>
                 </div>
-                <h3 className="display-s mt-3 text-white">{tier.title}</h3>
-                <p className="mt-2 text-xs leading-relaxed text-bone/75">
+                <h2 className="display-s mt-3 text-white">{tier.title}</h2>
+                <p className="mt-2 text-xs leading-relaxed text-[#FFF8F0]/80">
                   {tier.description}
                 </p>
-
-                <ul className="mt-5 space-y-2.5 border-t border-white/10 pt-4 text-xs text-bone/90">
+                <ul className="mt-4 space-y-2 border-t border-white/10 pt-4 text-xs text-[#FFF8F0]/90">
                   {tier.perks.map((perk) => (
                     <li key={perk} className="flex items-start gap-2">
-                      <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-emerald-500/25 text-emerald-300">
-                        <CheckIcon size={11} />
+                      <span className="mt-0.5 text-[#E2A856]">
+                        <CheckIcon size={14} />
                       </span>
                       <span>{perk}</span>
                     </li>
@@ -264,324 +356,298 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
           ))}
         </div>
 
-        {/* Bloque Principal: Beneficios de Distribución + Formulario de Postulación */}
-        <div className="mt-12 grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Columna Izquierda: Líneas Disponibles para Distribución */}
-          <div className="space-y-6 lg:col-span-5">
-            <div className="rounded-3xl border border-emerald-400/25 bg-emerald-950/50 p-6 sm:p-7">
-              <p className="eyebrow text-emerald-300">Portafolio Mayorista VIDECOL</p>
-              <h3 className="display-s mt-2 text-white">
-                Dos líneas con demanda creciente en toda Colombia
-              </h3>
+        {/* Constructor Multi-Referencia + Formulario Único al CRM */}
+        <div className="mt-12 grid items-start gap-8 lg:grid-cols-12">
+          {/* Paso 1: Selección de múltiples referencias y cantidades */}
+          <div className="rounded-3xl border border-white/15 bg-white text-[#192B46] p-6 shadow-xl sm:p-8 lg:col-span-7">
+            <span className="rounded-full bg-[#FFF8F0] px-3 py-1 font-mono text-xs font-bold text-[#B94417]">
+              PASO 1 · SELECCIONA REFERENCIAS Y CANTIDADES
+            </span>
+            <h2 className="display-m mt-2.5 text-[#192B46]">
+              Referencias disponibles por caja y unidad
+            </h2>
+            <p className="mt-1 text-xs text-[#273447] sm:text-sm">
+              Ajusta las cantidades de cada SKU. Las cajas mayoristas indican cuántas unidades individuales contienen y aplican escala automática por volumen:
+            </p>
 
-              <div className="mt-5 space-y-4">
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-300">
-                      🌱 LÍNEA 1 · DESECHABLES ECOLÓGICOS
-                    </span>
-                    <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200">
-                      Cajas x 50 a 500 uds
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-bone/80">
-                    Bolsas biodegradables de fécula de maíz, vasos de bagazo de caña 12 oz, contenedores portacomidas y cubiertos CPLA con certificaciones ASTM D6400, EN 13432 y OK Compost.
-                  </p>
-                </div>
+            <div className="mt-5 divide-y divide-line border-y border-line">
+              {WHOLESALE_REFERENCES.map((ref) => {
+                const qty = quantitiesByVariant[ref.variantId] ?? 0;
+                const totalUnits = qty * ref.unitsPerPack;
+                return (
+                  <div
+                    key={ref.variantId}
+                    className={`flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center ${
+                      qty > 0 ? "bg-[#FFF8F0]/70 -mx-3 px-3 rounded-xl" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-line bg-[#FFF8F0]">
+                        <Image
+                          src={ref.imageUrl}
+                          alt={ref.productTitle}
+                          fill
+                          sizes="64px"
+                          className="object-cover"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[#192B46] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                            {ref.sku}
+                          </span>
+                          <span className="rounded-full bg-[#F5EBDD] px-2.5 py-0.5 text-[11px] font-bold text-[#B94417]">
+                            {ref.unitsPerPack > 1
+                              ? `Contiene ${ref.unitsPerPack} unidades`
+                              : "1 unidad individual"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-[#192B46]">
+                          {ref.productTitle}
+                        </p>
+                        <p className="text-xs text-[#273447]">{ref.variantTitle}</p>
+                        <p className="mt-1 font-mono text-xs font-bold text-[#192B46]">
+                          Precio lista: ${ref.listPriceCop.toLocaleString("es-CO")} COP / {ref.unitLabel}
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-sky-300">
-                      💧 LÍNEA 2 · FILTROS DE AGUA Y CARTUCHOS
-                    </span>
-                    <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-sky-200">
-                      Alta recompra de cartuchos
-                    </span>
+                    <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end">
+                      <div className="inline-flex items-center rounded-full border border-[#192B46]/25 bg-white">
+                        <button
+                          type="button"
+                          onClick={() => setRefQuantity(ref.variantId, qty - 1)}
+                          className="grid size-9 place-items-center rounded-full text-[#192B46] hover:bg-[#FFF8F0]"
+                          aria-label={`Disminuir cantidad de ${ref.sku}`}
+                        >
+                          <MinusIcon />
+                        </button>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={500}
+                          value={qty}
+                          onChange={(e) => setRefQuantity(ref.variantId, Number(e.target.value) || 0)}
+                          aria-label={`Cantidad de ${ref.sku}`}
+                          className="w-12 text-center font-mono text-sm font-bold text-[#192B46] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRefQuantity(ref.variantId, qty + 1)}
+                          className="grid size-9 place-items-center rounded-full text-[#192B46] hover:bg-[#FFF8F0]"
+                          aria-label={`Aumentar cantidad de ${ref.sku}`}
+                        >
+                          <PlusIcon />
+                        </button>
+                      </div>
+                      <span className="font-mono text-[11px] font-semibold text-[#273447]">
+                        {qty > 0
+                          ? `${totalUnits} uds base · $${(qty * ref.listPriceCop).toLocaleString("es-CO")} COP`
+                          : "Sin seleccionar"}
+                      </span>
+                    </div>
                   </div>
-                  <p className="mt-2 text-xs leading-relaxed text-bone/80">
-                    Purificador de grifo VIDECOL (Tecnología Geyser Euro) junto con cartuchos de repuesto Aragon 5 etapas (3.000 L), generando ingresos recurrentes por recambio.
-                  </p>
-                </div>
+                );
+              })}
+            </div>
+
+            {/* Resumen Dinámico de Escala Mayorista */}
+            <div className="mt-5 rounded-2xl border border-[#192B46]/15 bg-[#FFF8F0] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
+                  Escala Aplicada:
+                </span>
+                <span className="rounded-full bg-[#192B46] px-3 py-1 text-xs font-bold text-white">
+                  {selectedRefsSummary.tierLabel}
+                </span>
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3 border-t border-white/10 pt-5 text-xs">
-                <div className="rounded-xl bg-white/5 p-3">
-                  <p className="font-mono text-lg font-bold text-emerald-300">24–72h</p>
-                  <p className="mt-0.5 text-bone/70">Despacho nacional desde Bogotá y Medellín</p>
+              <div className="mt-4 grid grid-cols-3 gap-3 border-t border-line pt-3 text-center">
+                <div>
+                  <span className="block text-[11px] text-[#273447]">Referencias</span>
+                  <strong className="font-mono text-base text-[#192B46]">
+                    {selectedRefsSummary.lines.length} SKUs
+                  </strong>
                 </div>
-                <div className="rounded-xl bg-white/5 p-3">
-                  <p className="font-mono text-lg font-bold text-emerald-300">100% DIAN</p>
-                  <p className="mt-0.5 text-bone/70">Facturación electrónica NIT 901.674.642</p>
+                <div>
+                  <span className="block text-[11px] text-[#273447]">Unidades Físicas Totales</span>
+                  <strong className="font-mono text-base text-[#192B46]">
+                    {selectedRefsSummary.totalBaseUnits} uds
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-[#273447]">Subtotal Mayorista Est.</span>
+                  <strong className="font-mono text-base text-[#B94417]">
+                    ${selectedRefsSummary.estimatedSubtotalCop.toLocaleString("es-CO")} COP
+                  </strong>
                 </div>
               </div>
+              {selectedRefsSummary.wholesaleSavingsCop > 0 && (
+                <p className="mt-2.5 text-right text-xs font-bold text-[#B94417]">
+                  Ahorro por escala de volumen: -${selectedRefsSummary.wholesaleSavingsCop.toLocaleString("es-CO")} COP
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Columna Derecha: Formulario "Solicitud para Ser Distribuidor" */}
-          <div className="lg:col-span-7">
-            <div className="rounded-3xl border border-white/15 bg-white p-6 text-ink shadow-2xl sm:p-9">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5">
+          {/* Paso 2: Datos del Comercio y Envío de Solicitud Única al CRM */}
+          <div
+            id="formulario-distribuidor"
+            className="scroll-mt-28 rounded-3xl border border-white/15 bg-white text-[#192B46] p-6 shadow-xl sm:p-8 lg:col-span-5"
+          >
+            <span className="rounded-full bg-[#FFF8F0] px-3 py-1 font-mono text-xs font-bold text-[#B94417]">
+              PASO 2 · FORMULARIO PARA DISTRIBUIDORES SAMBA PET
+            </span>
+            <h2 className="display-s mt-2.5 text-[#192B46]">
+              Quiero ser distribuidor · Solicitud al CRM
+            </h2>
+
+            <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
+              <div>
+                <label htmlFor="b2b-name" className="block text-xs font-bold text-[#192B46]">
+                  Nombre completo de contacto *
+                </label>
+                <input
+                  ref={formInputRef}
+                  id="b2b-name"
+                  type="text"
+                  required
+                  value={values.name}
+                  onChange={(e) => updateField("name", e.target.value)}
+                  placeholder="Ej. Dra. Juliana Mejía"
+                  className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                />
+                {result?.fieldErrors?.name && (
+                  <p className="mt-1 text-xs text-red-700">{result.fieldErrors.name}</p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="b2b-company" className="block text-xs font-bold text-[#192B46]">
+                  Pet Shop, Clínica Veterinaria o Empresa (NIT) *
+                </label>
+                <input
+                  id="b2b-company"
+                  type="text"
+                  required
+                  value={values.company}
+                  onChange={(e) => updateField("company", e.target.value)}
+                  placeholder="Ej. Clínica Veterinaria & Pet Shop Sabuesos SAS"
+                  className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                />
+                {result?.fieldErrors?.company && (
+                  <p className="mt-1 text-xs text-red-700">{result.fieldErrors.company}</p>
+                )}
+              </div>
+
+              <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#047857]">
-                    <VerifiedBadgeIcon size={14} />
-                    <span>Formulario Oficial · Ser Distribuidores</span>
-                  </span>
-                  <h3 className="display-s mt-2 text-ink">
-                    Solicita la lista de precios mayorista
-                  </h3>
-                  <p className="mt-1 text-xs text-mute">
-                    Completa tus datos comerciales y nuestro equipo de distribución te enviará el catálogo mayorista y escalas de descuento.
-                  </p>
+                  <label htmlFor="b2b-email" className="block text-xs font-bold text-[#192B46]">
+                    Correo corporativo *
+                  </label>
+                  <input
+                    id="b2b-email"
+                    type="email"
+                    required
+                    value={values.email}
+                    onChange={(e) => updateField("email", e.target.value)}
+                    placeholder="compras@petshop.co"
+                    className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                  />
+                  {result?.fieldErrors?.email && (
+                    <p className="mt-1 text-xs text-red-700">{result.fieldErrors.email}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="b2b-phone" className="block text-xs font-bold text-[#192B46]">
+                    Celular / WhatsApp *
+                  </label>
+                  <input
+                    id="b2b-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    value={values.phone}
+                    onChange={(e) => updateField("phone", e.target.value)}
+                    placeholder="315 589 4782"
+                    className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                  />
+                  {result?.fieldErrors?.phone && (
+                    <p className="mt-1 text-xs text-red-700">{result.fieldErrors.phone}</p>
+                  )}
                 </div>
               </div>
 
-              {result?.ok ? (
-                <div className="mt-6 rounded-2xl border border-emerald-600/30 bg-emerald-50 p-6 text-emerald-950">
-                  <div className="flex items-center gap-3">
-                    <span className="grid size-10 place-items-center rounded-full bg-[#047857] text-white">
-                      <CheckIcon size={20} />
-                    </span>
-                    <div>
-                      <p className="text-base font-bold">
-                        ¡Solicitud de Distribuidor Recibida!
-                      </p>
-                      <p className="text-xs text-emerald-800">
-                        Radicado #{result.inquiryId ?? "DIST-VIDECOL"}
-                      </p>
-                    </div>
-                  </div>
-                  <p className="mt-3 text-sm leading-relaxed text-emerald-900">
-                    {result.message}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setResult(null)}
-                    className="btn mt-5 bg-[#047857] text-white hover:bg-[#065f46]"
-                  >
-                    Enviar otra solicitud
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
-                  {result && !result.ok && (
-                    <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-                      {result.message}
-                    </div>
+              <div>
+                <label htmlFor="b2b-city" className="block text-xs font-bold text-[#192B46]">
+                  Ciudad y Departamento en Colombia *
+                </label>
+                <input
+                  id="b2b-city"
+                  type="text"
+                  required
+                  value={values.country}
+                  onChange={(e) => updateField("country", e.target.value)}
+                  placeholder="Ej. Medellín, Antioquia"
+                  className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                />
+                {result?.fieldErrors?.country && (
+                  <p className="mt-1 text-xs text-red-700">{result.fieldErrors.country}</p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="b2b-notes" className="block text-xs font-bold text-[#192B46]">
+                  Notas adicionales o frecuencia de entrega
+                </label>
+                <textarea
+                  id="b2b-notes"
+                  rows={3}
+                  value={values.message}
+                  onChange={(e) => updateField("message", e.target.value)}
+                  placeholder="Indica tu NIT, dirección de entrega o si requieres facturación electrónica mensual..."
+                  className="mt-1 w-full rounded-xl border border-line bg-[#FFF8F0] px-3.5 py-2.5 text-sm text-[#192B46] focus:border-[#B94417] focus:outline-none"
+                />
+                {result?.fieldErrors?.message && (
+                  <p className="mt-1 text-xs text-red-700">{result.fieldErrors.message}</p>
+                )}
+              </div>
+
+              {result && (
+                <div
+                  role="status"
+                  className={`rounded-2xl border p-4 text-xs leading-relaxed ${
+                    result.ok
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                      : "border-red-300 bg-red-50 text-red-900"
+                  }`}
+                >
+                  <p className="font-bold">{result.message}</p>
+                  {result.ok && result.quoteItems && result.quoteItems.length > 0 && (
+                    <ul className="mt-2 space-y-1 font-mono text-[11px]">
+                      {result.quoteItems.map((item) => (
+                        <li key={item.sku}>
+                          • {item.quantity}× [{item.sku}] ({item.totalBaseUnits} uds) = $
+                          {item.lineTotalCop.toLocaleString("es-CO")} COP
+                        </li>
+                      ))}
+                    </ul>
                   )}
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label
-                        htmlFor="dist-name"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Nombre completo *
-                      </label>
-                      <input
-                        ref={formInputRef}
-                        id="dist-name"
-                        type="text"
-                        required
-                        autoComplete="name"
-                        value={values.name}
-                        onChange={(e) => updateField("name", e.target.value)}
-                        placeholder="Ej. Andrés Felipe Morales"
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      />
-                      {result?.fieldErrors?.name && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {result.fieldErrors.name}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="dist-company"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Negocio / Empresa / Comercializadora *
-                      </label>
-                      <input
-                        id="dist-company"
-                        type="text"
-                        required
-                        autoComplete="organization"
-                        value={values.company}
-                        onChange={(e) => updateField("company", e.target.value)}
-                        placeholder="Ej. EcoEmpaques del Valle SAS"
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      />
-                      {result?.fieldErrors?.company && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {result.fieldErrors.company}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="dist-email"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Correo electrónico *
-                      </label>
-                      <input
-                        id="dist-email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={values.email}
-                        onChange={(e) => updateField("email", e.target.value)}
-                        placeholder="compras@tuempresa.com"
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      />
-                      {result?.fieldErrors?.email && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {result.fieldErrors.email}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="dist-phone"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Teléfono / WhatsApp (🇨🇴 Colombia) *
-                      </label>
-                      <div className="mt-1.5 flex h-12 items-center overflow-hidden rounded-xl border border-line bg-bone/40 focus-within:border-[#047857] focus-within:bg-white">
-                        <span className="flex h-full shrink-0 items-center gap-1 border-r border-line bg-emerald-50/80 px-3 font-mono text-xs font-bold text-[#047857]">
-                          <span>🇨🇴</span>
-                          <span>+57</span>
-                        </span>
-                        <input
-                          id="dist-phone"
-                          type="tel"
-                          required
-                          autoComplete="tel"
-                          value={values.phone ?? ""}
-                          onChange={(e) => updateField("phone", e.target.value)}
-                          placeholder="300 123 4567"
-                          className="h-full w-full bg-transparent px-3.5 text-base text-ink focus:outline-none sm:text-sm"
-                        />
-                      </div>
-                      {result?.fieldErrors?.phone && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {result.fieldErrors.phone}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label
-                        htmlFor="dist-city"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Ciudad y Departamento *
-                      </label>
-                      <input
-                        id="dist-city"
-                        type="text"
-                        required
-                        value={values.country}
-                        onChange={(e) => updateField("country", e.target.value)}
-                        placeholder="Ej. Medellín, Antioquia / Bogotá D.C."
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-4 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      />
-                      {result?.fieldErrors?.country && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {result.fieldErrors.country}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="dist-line"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Línea de interés para distribuir *
-                      </label>
-                      <select
-                        id="dist-line"
-                        value={values.productType}
-                        onChange={(e) => updateField("productType", e.target.value)}
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      >
-                        {DISTRIBUTOR_LINES.map((line) => (
-                          <option key={line} value={line}>
-                            {line}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="dist-volume"
-                        className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                      >
-                        Volumen mensual proyectado *
-                      </label>
-                      <select
-                        id="dist-volume"
-                        value={values.volume}
-                        onChange={(e) => updateField("volume", e.target.value)}
-                        className="mt-1.5 h-12 w-full rounded-xl border border-line bg-bone/40 px-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                      >
-                        {VOLUME_OPTIONS.map((vol) => (
-                          <option key={vol} value={vol}>
-                            {vol}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="dist-message"
-                      className="block text-xs font-semibold uppercase tracking-wider text-mute"
-                    >
-                      Cuéntanos sobre tu canal de distribución o requerimiento *
-                    </label>
-                    <textarea
-                      id="dist-message"
-                      rows={3}
-                      required
-                      value={values.message}
-                      onChange={(e) => updateField("message", e.target.value)}
-                      placeholder="Indícanos tu teléfono/WhatsApp de contacto, tipo de clientes que atiendes y qué referencias deseas distribuir (bolsas compostables, vasos, contenedores, filtros de agua, etc.)..."
-                      className="mt-1.5 w-full rounded-xl border border-line bg-bone/40 p-3.5 text-base text-ink focus:border-[#047857] focus:bg-white focus:outline-none sm:text-sm"
-                    />
-                    {result?.fieldErrors?.message && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {result.fieldErrors.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs text-mute">
-                      Respuesta prioritaria por el equipo mayorista de VIDECOL SAS.
-                    </p>
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="btn w-full bg-[#047857] text-white hover:bg-[#065f46] disabled:opacity-50 sm:w-auto"
-                    >
-                      <span>
-                        {submitting
-                          ? "Enviando postulación…"
-                          : "Quiero Ser Distribuidor VIDECOL"}
-                      </span>
-                      <ArrowRight size={16} />
-                    </button>
-                  </div>
-                </form>
+                </div>
               )}
-            </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn btn-primary w-full"
+              >
+                {submitting
+                  ? "Enviando cotización por volumen..."
+                  : `Enviar cotización por volumen (${selectedRefsSummary.lines.length} referencias)`}
+              </button>
+            </form>
           </div>
         </div>
       </div>
