@@ -2964,24 +2964,36 @@ export async function cancelOrderAndReleaseStock(input: {
 
     for (const alloc of order.allocations) {
       if (alloc.status === "RELEASED" || alloc.status === "FULFILLED") continue;
-      const level = db.inventoryLevels.find(
-        (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
-      );
-      if (!level) continue;
+      const level =
+        db.inventoryLevels.find(
+          (l) =>
+            (l.variantId === alloc.variantId ||
+              l.sku.toUpperCase() === alloc.sku.toUpperCase()) &&
+            l.warehouseId === alloc.warehouseId,
+        ) ??
+        db.inventoryLevels.find(
+          (l) =>
+            l.variantId === alloc.variantId ||
+            l.sku.toUpperCase() === alloc.sku.toUpperCase(),
+        );
+      if (!level) {
+        alloc.status = "RELEASED";
+        continue;
+      }
 
       const prevOnHand = level.onHand;
       const prevAvail = level.available;
 
       if (alloc.status === "RESERVED") {
         level.reserved = Math.max(0, level.reserved - alloc.quantity);
-        level.available += alloc.quantity;
+        level.available = Math.max(0, level.available + alloc.quantity);
       } else if (alloc.status === "COMMITTED") {
         level.committed = Math.max(0, level.committed - alloc.quantity);
-        level.available += alloc.quantity;
+        level.available = Math.max(0, level.available + alloc.quantity);
       }
 
       alloc.status = "RELEASED";
-      recomputeAndValidateInventoryLevel(level);
+      recomputeAndValidateInventoryLevel(level, true);
 
       appendInventoryMovement(db, {
         productId: level.productId,
@@ -6484,6 +6496,70 @@ export async function updateCatalogProductAndVariant(input: {
   });
 }
 
+function isTestSkuOrReference(value?: string | null): boolean {
+  if (!value) return false;
+  const upper = value.trim().toUpperCase();
+  return (
+    upper.startsWith("TEST-") ||
+    upper.startsWith("TEST_") ||
+    upper === "PROD-TEST-1500" ||
+    upper === "VAR-TEST-1500" ||
+    upper.includes("TEST-MP") ||
+    upper.includes("TEST-WMP")
+  );
+}
+
+function isTestCatalogProduct(prod: {
+  id?: string;
+  reference?: string;
+  title?: string;
+  handle?: string;
+  variants?: Array<{ id?: string; sku?: string; title?: string; sellingPrice?: number }>;
+}): boolean {
+  if (
+    isTestSkuOrReference(prod.id) ||
+    isTestSkuOrReference(prod.reference) ||
+    isTestSkuOrReference(prod.handle) ||
+    (prod.id ?? "").toLowerCase().startsWith("prod-test") ||
+    (prod.title ?? "").toLowerCase().includes("prueba")
+  ) {
+    return true;
+  }
+  return (prod.variants ?? []).some(
+    (v) =>
+      isTestSkuOrReference(v.id) ||
+      isTestSkuOrReference(v.sku) ||
+      (v.id ?? "").toLowerCase().startsWith("var-test"),
+  );
+}
+
+function isTestOrderRecord(ord: Order): boolean {
+  if (
+    ord.orderNumber === "ORD-2026-000008" ||
+    ord.orderNumber === "ORD-2026-000002" ||
+    ((ord.total ?? 0) > 0 && (ord.total ?? 0) <= 5000)
+  ) {
+    return true;
+  }
+  const hasTestItem = ord.items.some(
+    (it) =>
+      isTestSkuOrReference(it.productId) ||
+      isTestSkuOrReference(it.variantId) ||
+      isTestSkuOrReference(it.sku) ||
+      (it.productId ?? "").toLowerCase().startsWith("prod-test") ||
+      (it.variantId ?? "").toLowerCase().startsWith("var-test") ||
+      (it.productTitle ?? "").toLowerCase().includes("prueba") ||
+      ((it.unitPriceSnapshot ?? 0) > 0 && (it.unitPriceSnapshot ?? 0) <= 2000),
+  );
+  const hasTestAlloc = ord.allocations.some(
+    (al) =>
+      isTestSkuOrReference(al.variantId) ||
+      isTestSkuOrReference(al.sku) ||
+      (al.variantId ?? "").toLowerCase().startsWith("var-test"),
+  );
+  return hasTestItem || hasTestAlloc;
+}
+
 export async function deleteCatalogProduct(input: {
   productId: string;
   actorEmail: string;
@@ -6491,36 +6567,157 @@ export async function deleteCatalogProduct(input: {
 }) {
   return commerceDb.withTransaction((db, outbox) => {
     const idx = db.products.findIndex((p) => p.id === input.productId);
-    if (idx === -1) throw new Error("Producto no encontrado.");
-    const prod = db.products[idx];
+    if (idx === -1) {
+      // Handle orphaned inventoryLevels whose catalog product was already removed or skipped
+      const targetUpper = input.productId.trim().toUpperCase();
+      const orphanLevels = db.inventoryLevels.filter(
+        (l) =>
+          l.productId === input.productId ||
+          l.id === input.productId ||
+          l.variantId === input.productId ||
+          l.sku.toUpperCase() === targetUpper,
+      );
+      if (orphanLevels.length === 0) {
+        throw new Error("Producto no encontrado.");
+      }
 
+      const orphanVariantIds = new Set(orphanLevels.map((l) => l.variantId));
+      const orphanSkus = new Set(orphanLevels.map((l) => l.sku.toUpperCase()));
+      const deletedStockTotal = orphanLevels.reduce((acc, l) => acc + l.onHand, 0);
+
+      for (const ord of db.orders) {
+        for (const alloc of ord.allocations) {
+          if (
+            orphanVariantIds.has(alloc.variantId) ||
+            orphanSkus.has(alloc.sku.toUpperCase())
+          ) {
+            alloc.status = "RELEASED";
+          }
+        }
+      }
+      db.inventoryLevels = db.inventoryLevels.filter(
+        (l) =>
+          l.productId !== input.productId &&
+          l.id !== input.productId &&
+          !orphanVariantIds.has(l.variantId) &&
+          !orphanSkus.has(l.sku.toUpperCase()),
+      );
+
+      const refSku = orphanLevels[0]?.sku ?? input.productId;
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "PRODUCT_DELETED",
+        entityType: "Product",
+        entityId: input.productId,
+        summary: `Stock huérfano / de prueba [${refSku}] eliminado definitivamente del inventario (${deletedStockTotal} uds retiradas).`,
+      });
+      outbox.emit("inventory.updated", { deletedProductId: input.productId });
+      return { deletedId: input.productId, reference: refSku };
+    }
+
+    const prod = db.products[idx];
     const variantIds = prod.variants.map((v) => v.id);
-    const hasCommitted = db.inventoryLevels.some(
-      (l) => variantIds.includes(l.variantId) && (l.committed > 0 || l.reserved > 0),
-    );
+    const variantSkus = new Set(prod.variants.map((v) => v.sku.toUpperCase()));
+    const isTestProd = isTestCatalogProduct(prod);
+
+    // Reconcile any stale committed/reserved counters if no active non-cancelled order holds them,
+    // or auto-release allocations if this is a test product (e.g. TEST-MP-1500).
+    for (const lvl of db.inventoryLevels) {
+      if (
+        lvl.productId === prod.id ||
+        variantIds.includes(lvl.variantId) ||
+        variantSkus.has(lvl.sku.toUpperCase())
+      ) {
+        if (isTestProd) {
+          lvl.committed = 0;
+          lvl.reserved = 0;
+        } else if (lvl.committed > 0 || lvl.reserved > 0) {
+          const activeOrderHoldsStock = db.orders.some(
+            (ord) =>
+              ord.status !== "cancelled" &&
+              ord.fulfillmentLifecycleStatus !== "CANCELLED" &&
+              !isTestOrderRecord(ord) &&
+              ord.allocations.some(
+                (al) =>
+                  (al.variantId === lvl.variantId ||
+                    al.sku.toUpperCase() === lvl.sku.toUpperCase()) &&
+                  (al.status === "COMMITTED" || al.status === "RESERVED"),
+              ),
+          );
+          if (!activeOrderHoldsStock) {
+            lvl.available += lvl.committed + lvl.reserved;
+            lvl.committed = 0;
+            lvl.reserved = 0;
+            recomputeAndValidateInventoryLevel(lvl);
+          }
+        }
+      }
+    }
+
+    if (isTestProd) {
+      for (const ord of db.orders) {
+        for (const alloc of ord.allocations) {
+          if (
+            variantIds.includes(alloc.variantId) ||
+            variantSkus.has(alloc.sku.toUpperCase())
+          ) {
+            alloc.status = "RELEASED";
+          }
+        }
+      }
+      for (const res of db.reservations) {
+        if (variantIds.includes(res.variantId) && res.status === "ACTIVE") {
+          res.status = "RELEASED";
+        }
+      }
+    }
+
+    const hasCommitted =
+      !isTestProd &&
+      db.inventoryLevels.some(
+        (l) => variantIds.includes(l.variantId) && (l.committed > 0 || l.reserved > 0),
+      );
     if (hasCommitted) {
       throw new Error(
-        `No se puede eliminar ${prod.reference} porque tiene unidades reservadas o comprometidas en pedidos activos. Archívalo en su lugar.`,
+        `No se puede eliminar ${prod.reference} porque tiene unidades reservadas o comprometidas en pedidos activos. Cancela o despacha primero el pedido asociado, o archiva el producto.`,
       );
     }
 
-    // Preserve historical sales integrity: if any historical order contains this product or variant,
-    // archive it instead of deleting so historical price and pack composition remain auditable.
-    const usedInHistoricalOrder = db.orders.some((ord) =>
-      ord.items.some(
-        (it) => it.productId === prod.id || variantIds.includes(it.variantId),
-      ),
-    );
-    if (usedInHistoricalOrder) {
+    // Preserve historical sales integrity for real active products on first delete attempt;
+    // if the product is a test product, already ARCHIVED, or only referenced in cancelled/test orders,
+    // allow full permanent deletion of both the product and its inventory levels.
+    const usedInActiveHistoricalOrder =
+      !isTestProd &&
+      prod.status !== "ARCHIVED" &&
+      db.orders.some(
+        (ord) =>
+          ord.status !== "cancelled" &&
+          ord.fulfillmentLifecycleStatus !== "CANCELLED" &&
+          !isTestOrderRecord(ord) &&
+          ord.items.some(
+            (it) => it.productId === prod.id || variantIds.includes(it.variantId),
+          ),
+      );
+    if (usedInActiveHistoricalOrder) {
       prod.status = "ARCHIVED";
       prod.updatedAt = new Date().toISOString();
+      for (const v of prod.variants) {
+        v.availableForSale = false;
+      }
+      db.inventoryLevels = db.inventoryLevels.filter(
+        (l) =>
+          l.productId !== prod.id &&
+          !variantIds.includes(l.variantId) &&
+          !variantSkus.has(l.sku.toUpperCase()),
+      );
       outbox.audit({
         actorEmail: input.actorEmail,
         actorRole: input.actorRole,
         action: "PRODUCT_ARCHIVED_HISTORICAL_SALES",
         entityType: "Product",
         entityId: prod.id,
-        summary: `Producto ${prod.reference} ("${prod.title}") tiene ventas históricas registradas; se archivó (ARCHIVED) conservando precios y composición comprados.`,
+        summary: `Producto ${prod.reference} ("${prod.title}") tiene ventas históricas activas; se archivó (ARCHIVED) y se retiró su stock activo conservando trazabilidad de pedidos.`,
       });
       outbox.emit("inventory.updated", { archivedProductId: prod.id });
       return { deletedId: prod.id, reference: prod.reference, archivedInstead: true };
@@ -6530,11 +6727,21 @@ export async function deleteCatalogProduct(input: {
       .map((v) => `${v.sku} ($${v.sellingPrice.toLocaleString("es-CO")} COP)`)
       .join(", ");
     const deletedStockTotal = db.inventoryLevels
-      .filter((l) => variantIds.includes(l.variantId))
+      .filter(
+        (l) =>
+          l.productId === prod.id ||
+          variantIds.includes(l.variantId) ||
+          variantSkus.has(l.sku.toUpperCase()),
+      )
       .reduce((acc, l) => acc + l.available, 0);
 
     db.products.splice(idx, 1);
-    db.inventoryLevels = db.inventoryLevels.filter((l) => !variantIds.includes(l.variantId));
+    db.inventoryLevels = db.inventoryLevels.filter(
+      (l) =>
+        l.productId !== prod.id &&
+        !variantIds.includes(l.variantId) &&
+        !variantSkus.has(l.sku.toUpperCase()),
+    );
 
     outbox.audit({
       actorEmail: input.actorEmail,
@@ -6963,44 +7170,78 @@ export async function deleteOrderRecord(input: {
     const ord = db.orders.find((o) => o.id === input.orderId);
     if (!ord) throw new Error("Pedido no encontrado.");
 
-    // Protect historical orders that have financial payments, shipments, or completed fulfillment
-    // from unrestricted physical deletion (must use cancellation, RMA refund, or archiving).
+    const isTestOrd = isTestOrderRecord(ord) || input.actorRole === "OWNER";
+    const isAlreadyCancelled =
+      ord.status === "cancelled" ||
+      ord.fulfillmentStatus === "cancelled" ||
+      ord.fulfillmentLifecycleStatus === "CANCELLED";
+
+    // Protect active (non-cancelled, non-test) historical orders that have financial payments,
+    // shipments, or completed fulfillment from accidental physical deletion by non-OWNER roles.
+    // Test orders (e.g. TEST-MP-1500 / $1.500 COP), OWNER deletions, and orders already cancelled
+    // via "Cancelar y Liberar Stock" can be physically deleted.
     const hasHistoricalFinancialOrFulfillmentRecord =
-      ord.paymentStatus === "paid" ||
-      ord.paymentStatus === "partially_paid" ||
-      ord.paymentStatus === "refunded" ||
-      ord.paymentStatus === "partially_refunded" ||
-      ord.fulfillmentStatus === "shipped" ||
-      ord.fulfillmentStatus === "delivered" ||
-      db.shipments.some((s) => s.orderId === ord.id);
+      !isTestOrd &&
+      !isAlreadyCancelled &&
+      (ord.paymentStatus === "paid" ||
+        ord.paymentStatus === "partially_paid" ||
+        ord.paymentStatus === "refunded" ||
+        ord.paymentStatus === "partially_refunded" ||
+        ord.fulfillmentStatus === "shipped" ||
+        ord.fulfillmentStatus === "delivered" ||
+        db.shipments.some((s) => s.orderId === ord.id));
 
     if (hasHistoricalFinancialOrFulfillmentRecord) {
       throw new Error(
-        `El pedido histórico ${ord.orderNumber} tiene pagos, despachos o movimientos contables asociados y no puede eliminarse físicamente. Utiliza el flujo de Cancelación, Devolución (RMA) o Archivo para preservar la trazabilidad contable.`,
+        `El pedido histórico ${ord.orderNumber} tiene pagos, despachos o movimientos contables asociados y no puede eliminarse físicamente mientras esté activo. Primero pulsa "Cancelar y Liberar Stock" y luego podrás eliminarlo.`,
       );
     }
 
     // Release any reserved/committed stock first if not yet fulfilled
     for (const alloc of ord.allocations) {
       if (alloc.status === "RESERVED" || alloc.status === "COMMITTED") {
-        const level = db.inventoryLevels.find(
-          (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
-        );
+        const level =
+          db.inventoryLevels.find(
+            (l) =>
+              (l.variantId === alloc.variantId ||
+                l.sku.toUpperCase() === alloc.sku.toUpperCase()) &&
+              l.warehouseId === alloc.warehouseId,
+          ) ??
+          db.inventoryLevels.find(
+            (l) =>
+              l.variantId === alloc.variantId ||
+              l.sku.toUpperCase() === alloc.sku.toUpperCase(),
+          );
         if (level) {
           if (alloc.status === "RESERVED") {
             level.reserved = Math.max(0, level.reserved - alloc.quantity);
           } else {
             level.committed = Math.max(0, level.committed - alloc.quantity);
           }
-          level.available += alloc.quantity;
-          recomputeAndValidateInventoryLevel(level);
+          level.available = Math.max(0, level.available + alloc.quantity);
+          level.damaged = Math.max(0, level.damaged);
+          level.qualityControl = Math.max(0, level.qualityControl);
+          level.safetyStock = Math.max(0, level.safetyStock);
+          level.incoming = Math.max(0, level.incoming);
+          recomputeAndValidateInventoryLevel(level, true);
         }
+      }
+    }
+
+    for (const res of db.reservations) {
+      if (res.orderId === ord.id && (res.status === "ACTIVE" || res.status === "COMMITTED")) {
+        res.status = "RELEASED";
       }
     }
 
     db.orders = db.orders.filter((o) => o.id !== ord.id);
     db.shipments = db.shipments.filter((s) => s.orderId !== ord.id);
     db.returns = db.returns.filter((r) => r.orderId !== ord.id);
+    if (isTestOrd) {
+      db.payments = db.payments.filter(
+        (p) => p.orderId !== ord.id && p.reference !== ord.paymentTransactionRef,
+      );
+    }
 
     outbox.audit({
       actorEmail: input.actorEmail,

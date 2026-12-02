@@ -2252,13 +2252,40 @@ export function EnterpriseAdminClient({
                                   : "Listo para preparar paquete y generar guía de envío."}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleShortcutViewOrders(true)}
-                          className="rounded-xl bg-slate-900 px-3.5 py-2 font-bold text-white hover:bg-slate-800"
-                        >
-                          Atender pedido →
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startTransition(async () => {
+                                try {
+                                  const res = await adminDeleteOrderAction(ord.id);
+                                  if (!res || ("ok" in res && !res.ok)) {
+                                    showToast(
+                                      "err",
+                                      (res && "error" in res && res.error) ||
+                                        "No se pudo eliminar el pedido.",
+                                    );
+                                    return;
+                                  }
+                                  await refreshSnapshot();
+                                  showToast("ok", `Pedido ${ord.orderNumber} eliminado y stock liberado.`);
+                                } catch (e) {
+                                  showToast("err", e instanceof Error ? e.message : "Error");
+                                }
+                              })
+                            }
+                            className="rounded-xl border border-red-200 bg-white px-3 py-2 font-semibold text-red-700 hover:bg-red-50"
+                          >
+                            🗑 Eliminar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleShortcutViewOrders(true)}
+                            className="rounded-xl bg-slate-900 px-3.5 py-2 font-bold text-white hover:bg-slate-800"
+                          >
+                            Atender pedido →
+                          </button>
+                        </div>
                       </li>
                     ))}
 
@@ -2330,9 +2357,9 @@ export function EnterpriseAdminClient({
               </div>
 
               {/* Resumen de Productos e Inventario + Movimientos Recientes */}
-              <div className="grid gap-6 lg:grid-cols-12">
+              <div className="grid gap-6 xl:grid-cols-12">
                 {/* Columna Izquierda: ¿Qué productos tengo y cuántas unidades puedo vender? */}
-                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-7">
+                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 xl:col-span-8">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
@@ -2421,24 +2448,32 @@ export function EnterpriseAdminClient({
 
                   {/* Tabla para Tablet y Escritorio (>= 768px) */}
                   <div className="mt-4 hidden overflow-x-auto md:block">
-                    <table className="min-w-[620px] w-full text-left text-xs">
+                    <table className="w-full text-left text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500">
-                          <th className="pb-2.5 font-bold">Producto</th>
-                          <th className="pb-2.5 text-right font-bold">Existencias</th>
-                          <th className="pb-2.5 text-right font-bold">Reservadas</th>
-                          <th className="pb-2.5 text-right font-bold text-[#047857]">
-                            Disponibles para vender
+                          <th className="pb-2.5 pr-3 font-bold">Producto</th>
+                          <th className="px-2.5 pb-2.5 text-right font-bold whitespace-nowrap">
+                            Existencias
                           </th>
-                          <th className="pb-2.5 text-center font-bold">Estado</th>
-                          <th className="pb-2.5 text-right font-bold">Acción</th>
+                          <th className="px-2.5 pb-2.5 text-right font-bold whitespace-nowrap">
+                            Reservadas
+                          </th>
+                          <th className="px-2.5 pb-2.5 text-right font-bold text-[#047857] whitespace-nowrap">
+                            Disponibles
+                          </th>
+                          <th className="px-2.5 pb-2.5 text-center font-bold whitespace-nowrap">
+                            Estado
+                          </th>
+                          <th className="pl-2.5 pb-2.5 text-right font-bold whitespace-nowrap">
+                            Acción
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {productInventoryOverview.map((item) => (
                           <tr key={item.product.id}>
-                            <td className="py-3 pr-2">
-                              <div className="flex items-center gap-2.5">
+                            <td className="py-3 pr-3">
+                              <div className="flex min-w-0 items-center gap-2.5">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={
@@ -2448,7 +2483,7 @@ export function EnterpriseAdminClient({
                                   alt={item.product.title}
                                   className="size-9 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-contain p-0.5"
                                 />
-                                <div>
+                                <div className="min-w-0">
                                   <span className="font-mono text-[11px] font-bold text-[#047857]">
                                     {item.product.reference}
                                   </span>{" "}
@@ -2462,18 +2497,18 @@ export function EnterpriseAdminClient({
                                 </div>
                               </div>
                             </td>
-                            <td className="py-3 text-right font-mono font-semibold text-slate-800">
+                            <td className="px-2.5 py-3 text-right font-mono font-semibold whitespace-nowrap text-slate-800">
                               {item.existencias}
                             </td>
-                            <td className="py-3 text-right font-mono text-blue-800">
+                            <td className="px-2.5 py-3 text-right font-mono whitespace-nowrap text-blue-800">
                               {item.reservadas}
                             </td>
-                            <td className="py-3 text-right">
-                              <span className="rounded-lg bg-[#ECFDF5] px-2 py-0.5 font-mono font-bold text-[#047857]">
+                            <td className="px-2.5 py-3 text-right whitespace-nowrap">
+                              <span className="inline-block rounded-lg bg-[#ECFDF5] px-2 py-0.5 font-mono font-bold text-[#047857]">
                                 {item.disponibles} uds
                               </span>
                             </td>
-                            <td className="py-3 text-center">
+                            <td className="px-2.5 py-3 text-center whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${item.statusInfo.badgeClass}`}
                               >
@@ -2483,7 +2518,7 @@ export function EnterpriseAdminClient({
                                 {item.statusInfo.label}
                               </span>
                             </td>
-                            <td className="py-3 text-right">
+                            <td className="py-3 pl-2.5 text-right whitespace-nowrap">
                               {canWriteInventory && item.product.variants[0] && (
                                 <button
                                   type="button"
@@ -2506,7 +2541,7 @@ export function EnterpriseAdminClient({
                 </div>
 
                 {/* Columna Derecha: Movimientos Recientes de Inventario ("¿Qué cambió y por qué?") */}
-                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-5">
+                <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 xl:col-span-4">
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
@@ -2872,10 +2907,14 @@ export function EnterpriseAdminClient({
                                   onClick={() =>
                                     startTransition(async () => {
                                       try {
-                                        await adminUpdateOrderStatusAction({
+                                        const res = await adminUpdateOrderStatusAction({
                                           orderId: ord.id,
                                           action: "CONFIRM_PAYMENT",
                                         });
+                                        if (res && "ok" in res && !res.ok) {
+                                          showToast("err", res.error || "No se pudo confirmar el recaudo.");
+                                          return;
+                                        }
                                         await refreshSnapshot();
                                         showToast(
                                           "ok",
@@ -2918,11 +2957,15 @@ export function EnterpriseAdminClient({
                                   onClick={() =>
                                     startTransition(async () => {
                                       try {
-                                        await adminUpdateOrderStatusAction({
+                                        const res = await adminUpdateOrderStatusAction({
                                           orderId: ord.id,
                                           action: "CANCEL_ORDER",
                                           reason: "Cancelado por operador administrativo",
                                         });
+                                        if (res && "ok" in res && !res.ok) {
+                                          showToast("err", res.error || "No se pudo cancelar el pedido.");
+                                          return;
+                                        }
                                         await refreshSnapshot();
                                         showToast(
                                           "ok",
@@ -2958,7 +3001,15 @@ export function EnterpriseAdminClient({
                               onClick={() =>
                                 startTransition(async () => {
                                   try {
-                                    await adminDeleteOrderAction(ord.id);
+                                    const res = await adminDeleteOrderAction(ord.id);
+                                    if (!res || ("ok" in res && !res.ok)) {
+                                      showToast(
+                                        "err",
+                                        (res && "error" in res && res.error) ||
+                                          "No se pudo eliminar el pedido.",
+                                      );
+                                      return;
+                                    }
                                     await refreshSnapshot();
                                     showToast("ok", `Pedido ${ord.orderNumber} eliminado y auditado.`);
                                   } catch (e) {
@@ -4309,7 +4360,12 @@ export function EnterpriseAdminClient({
                     return;
                   }
                   await refreshSnapshot();
-                  showToast("ok", `Producto "${productTitle}" eliminado correctamente.`);
+                  showToast(
+                    "ok",
+                    res.archivedInstead
+                      ? `Producto "${productTitle}" (${res.reference}) archivado y retirado del stock activo.`
+                      : `Producto "${productTitle}" eliminado correctamente.`,
+                  );
                 } catch (e) {
                   showToast(
                     "err",

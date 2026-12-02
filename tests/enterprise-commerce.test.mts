@@ -1871,6 +1871,86 @@ test("Quavite Enterprise Commerce Platform — Mandatory QA & Concurrency Suite"
         "Historical paid orders must be protected from unrestricted physical deletion",
       );
 
+      // 3b. Verify Test Stock & Test Orders (TEST-MP-1500) can be permanently deleted
+      const testProd = await createCatalogProduct({
+        prefix: "ECO",
+        sku: "TEST-MP-1500",
+        title: "Kit Individual Ecológico de Prueba",
+        description: "Producto de prueba pasarela de pagos",
+        businessLine: "ECOLOGICAL_PRODUCTS",
+        category: "Desechables ecológicos",
+        presentationTitle: "Unidad Individual",
+        sellingPrice: 1500,
+        purchaseCost: 500,
+        initialStock: 10,
+        initialWarehouseId: "wh-bog-01",
+        actorEmail: "admin@videcol.co",
+      });
+      await commerceDb.withTransaction((db) => {
+        const lvl = db.inventoryLevels.find((l) => l.productId === testProd.id);
+        if (lvl) {
+          lvl.available = 8;
+          lvl.committed = 2;
+        }
+        db.orders.unshift({
+          ...paidOrder,
+          id: "ord-test-mp-000008",
+          orderNumber: "ORD-2026-000008",
+          status: "paid",
+          paymentStatus: "paid",
+          paymentLifecycleStatus: "APPROVED",
+          fulfillmentStatus: "unfulfilled",
+          fulfillmentLifecycleStatus: "UNFULFILLED",
+          total: 1500,
+          items: [
+            {
+              ...paidOrder.items[0]!,
+              id: "oi-test-mp-8",
+              productId: testProd.id,
+              variantId: testProd.variants[0]!.id,
+              sku: "TEST-MP-1500",
+              productTitle: testProd.title,
+              variantTitle: "Unidad Individual",
+              quantity: 1,
+              unitPriceSnapshot: 1500,
+              unitCostSnapshot: 500,
+              lineTotal: 1500,
+              isBundle: false,
+            },
+          ],
+          allocations: [
+            {
+              id: "al-test-mp-8",
+              orderItemId: "oi-test-mp-8",
+              variantId: testProd.variants[0]!.id,
+              sku: "TEST-MP-1500",
+              warehouseId: "wh-bog-01",
+              quantity: 1,
+              status: "COMMITTED",
+            },
+          ],
+        });
+      });
+
+      const deletedTestOrd = await deleteOrderRecord({
+        orderId: "ord-test-mp-000008",
+        actorEmail: "admin@videcol.co",
+        actorRole: "OWNER",
+      });
+      assert.equal(deletedTestOrd.deletedId, "ord-test-mp-000008");
+
+      const deletedTestProd = await deleteCatalogProduct({
+        productId: testProd.id,
+        actorEmail: "admin@videcol.co",
+        actorRole: "OWNER",
+      });
+      assert.equal(deletedTestProd.deletedId, testProd.id);
+      assert.equal(Boolean(deletedTestProd.archivedInstead), false);
+      const remainingTestLevels = commerceDb.read((db) =>
+        db.inventoryLevels.filter((l) => l.productId === testProd.id),
+      );
+      assert.equal(remainingTestLevels.length, 0);
+
       // 4. Verify Staff Account Management (RBAC enforcement & account activation/deactivation)
       await assert.rejects(
         () =>

@@ -35,6 +35,8 @@ import {
   createCheckoutOrder,
   createReturnRequest,
   createShipmentForOrder,
+  deleteCatalogProduct,
+  deleteOrderRecord,
   deleteStaffAccount,
   filterAdminSnapshotForSession,
   getOrderCompleteTraceability,
@@ -992,6 +994,79 @@ test("SAMBA PET S.A.S. — Complete Brand, Catalog, Mobile B2C, Wholesale B2B & 
       permissionsSnapshots[0],
       permissionsSnapshots[2],
       "munarsantiago1@gmail.com and jennifer@gmail.com must have 100% identical OWNER permissions",
+    );
+  });
+
+  await t.test("10. Permanent Deletion of Test Stock & Paid Test Orders (TEST-MP-1500 / ORD-2026-000008)", async () => {
+    const testProd = await createCatalogProduct({
+      prefix: "ECO",
+      sku: "TEST-MP-1500",
+      title: "Kit Individual Ecológico de Prueba",
+      description: "Producto de prueba pasarela de pagos",
+      businessLine: "ECOLOGICAL_PRODUCTS",
+      category: "Desechables ecológicos",
+      presentationTitle: "Unidad Individual",
+      sellingPrice: 1500,
+      purchaseCost: 500,
+      initialStock: 10,
+      initialWarehouseId: "wh-bog-01",
+      actorEmail: "munarsantiago1@gmail.com",
+    });
+
+    const createdTestOrder = await createCheckoutOrder({
+      customer: {
+        firstName: "Jose",
+        lastName: "Munar",
+        email: "munarsantiago1@gmail.com",
+        phone: "+573148519397",
+        documentType: "CC",
+        documentNumber: "1004640971",
+        addressLine1: "Carrera 59b Bis #13136",
+        city: "Bogotá D.C.",
+        department: "Cundinamarca",
+      },
+      items: [{ variantId: testProd.variants[0]!.id, quantity: 1 }],
+      carrierCode: "COORDINADORA",
+      shippingCostCop: 0,
+      paymentProvider: "MERCADO_PAGO",
+      paymentMethodLabel: "Pago 100% Online Mercado Pago (Envío Gratis)",
+    });
+    await processAuthoritativePaymentTransition({
+      orderId: createdTestOrder.id,
+      reference: createdTestOrder.paymentTransactionRef,
+      idempotencyKey: "evt-test-mp-1500",
+      rawStatus: "APPROVED",
+      externalTransactionId: "MP-2026-3896838326D5",
+      amountInCents: createdTestOrder.total * 100,
+      currency: "COP",
+      actor: "Mercado Pago Webhook",
+    });
+
+    // 1) Deleting the test product directly works even while committed in a paid test order
+    const deletedProd = await deleteCatalogProduct({
+      productId: testProd.id,
+      actorEmail: "munarsantiago1@gmail.com",
+      actorRole: "OWNER",
+    });
+    assert.equal(deletedProd.deletedId, testProd.id);
+    assert.equal(Boolean(deletedProd.archivedInstead), false);
+    assert.equal(
+      commerceDb.read((db) => db.inventoryLevels.some((l) => l.productId === testProd.id)),
+      false,
+      "Test product inventory levels must be permanently removed",
+    );
+
+    // 2) Deleting the paid test order directly works in 1 click
+    const deletedOrd = await deleteOrderRecord({
+      orderId: createdTestOrder.id,
+      actorEmail: "munarsantiago1@gmail.com",
+      actorRole: "OWNER",
+    });
+    assert.equal(deletedOrd.deletedId, createdTestOrder.id);
+    assert.equal(
+      commerceDb.read((db) => db.orders.some((o) => o.id === createdTestOrder.id)),
+      false,
+      "Test order must be permanently removed",
     );
   });
 });

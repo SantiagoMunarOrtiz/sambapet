@@ -1941,45 +1941,63 @@ export async function adminUpdateOrderStatusAction(input: {
   bankMovementReference?: string;
   reason?: string;
 }) {
-  const session = await getAdminSessionAction();
-  if (!session) {
-    throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
-  }
+  try {
+    const session = await getAdminSessionAction();
+    if (!session) {
+      throw new Error("No autorizado: Debes iniciar sesión en el Centro de Operaciones Samba Pet.");
+    }
 
-  if (input.action === "CONFIRM_PAYMENT") {
-    const res = await reconcileManualTransferPayment({
-      orderId: input.orderId,
-      confirmedAmountCop: input.confirmedAmountCop,
-      bankMovementReference: input.bankMovementReference,
+    if (input.action === "CONFIRM_PAYMENT") {
+      const res = await reconcileManualTransferPayment({
+        orderId: input.orderId,
+        confirmedAmountCop: input.confirmedAmountCop,
+        bankMovementReference: input.bankMovementReference,
+        session,
+      });
+      try {
+        safeRevalidatePaths("/admin");
+        safeRevalidatePaths("/rastrear");
+      } catch {
+        // Ignore revalidation context errors
+      }
+      return res.order;
+    }
+
+    const { customRoles, targetWhId } = commerceDb.read((db) => ({
+      customRoles: db.customRoles ?? [],
+      targetWhId: db.orders.find((o) => o.id === input.orderId)?.allocations[0]?.warehouseId ?? null,
+    }));
+    assertEffectiveModuleAction(
       session,
+      customRoles,
+      "orders",
+      ["edit", "void"],
+      "orders:write",
+      targetWhId,
+    );
+    const ord = await cancelOrderAndReleaseStock({
+      orderId: input.orderId,
+      reason: input.reason ?? "Cancelado desde Panel Administrativo",
+      actorEmail: session.email,
     });
-    safeRevalidatePaths("/admin");
-    safeRevalidatePaths("/rastrear");
-    return res.order;
+
+    try {
+      safeRevalidatePaths("/");
+      safeRevalidatePaths("/products");
+      safeRevalidatePaths("/admin");
+    } catch {
+      // Ignore revalidation context errors
+    }
+    return ord;
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "No se pudo actualizar el estado del pedido.",
+    };
   }
-
-  const { customRoles, targetWhId } = commerceDb.read((db) => ({
-    customRoles: db.customRoles ?? [],
-    targetWhId: db.orders.find((o) => o.id === input.orderId)?.allocations[0]?.warehouseId ?? null,
-  }));
-  assertEffectiveModuleAction(
-    session,
-    customRoles,
-    "orders",
-    ["edit", "void"],
-    "orders:write",
-    targetWhId,
-  );
-  const ord = await cancelOrderAndReleaseStock({
-    orderId: input.orderId,
-    reason: input.reason ?? "Cancelado desde Panel Administrativo",
-    actorEmail: session.email,
-  });
-
-  safeRevalidatePaths("/");
-  safeRevalidatePaths("/products");
-  safeRevalidatePaths("/admin");
-  return ord;
 }
 
 /**
@@ -2562,26 +2580,40 @@ export async function adminRestoreCustomerAction(customerId: string) {
 }
 
 export async function adminDeleteOrderAction(orderId: string) {
-  const rawSession = await getAdminSessionAction();
-  const { customRoles, targetWhId } = commerceDb.read((db) => ({
-    customRoles: db.customRoles ?? [],
-    targetWhId: db.orders.find((o) => o.id === orderId)?.allocations[0]?.warehouseId ?? null,
-  }));
-  const { session } = assertEffectiveModuleAction(
-    rawSession,
-    customRoles,
-    "orders",
-    ["void", "edit"],
-    "orders:write",
-    targetWhId,
-  );
-  const res = await deleteOrderRecord({
-    orderId,
-    actorEmail: session.email,
-    actorRole: session.role,
-  });
-  safeRevalidatePaths("/admin");
-  return res;
+  try {
+    const rawSession = await getAdminSessionAction();
+    const { customRoles, targetWhId } = commerceDb.read((db) => ({
+      customRoles: db.customRoles ?? [],
+      targetWhId: db.orders.find((o) => o.id === orderId)?.allocations[0]?.warehouseId ?? null,
+    }));
+    const { session } = assertEffectiveModuleAction(
+      rawSession,
+      customRoles,
+      "orders",
+      ["void", "edit"],
+      "orders:write",
+      targetWhId,
+    );
+    const res = await deleteOrderRecord({
+      orderId,
+      actorEmail: session.email,
+      actorRole: session.role,
+    });
+    try {
+      safeRevalidatePaths("/admin");
+    } catch {
+      // Ignore revalidation context errors
+    }
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error:
+        err instanceof Error
+          ? err.message
+          : "No se pudo eliminar el pedido.",
+    };
+  }
 }
 
 export async function adminDeleteDiscountAction(discountId: string) {

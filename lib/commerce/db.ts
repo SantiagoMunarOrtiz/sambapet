@@ -346,6 +346,63 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     }
   }
 
+  if (!process.env.NODE_TEST_CONTEXT) {
+    parsed.products = parsed.products.filter(
+      (p) =>
+        p.id !== "prod-test-1500" &&
+        p.reference !== "TEST-MP-1500" &&
+        !(p.variants ?? []).some((v) => (v.sku ?? "").toUpperCase().startsWith("TEST-MP")),
+    );
+    parsed.inventoryLevels = parsed.inventoryLevels.filter(
+      (l) =>
+        l.productId !== "prod-test-1500" &&
+        l.variantId !== "var-test-1500" &&
+        !(l.sku ?? "").toUpperCase().startsWith("TEST-MP"),
+    );
+    const deletedOrderIdsInAudit = new Set(
+      (parsed.auditLogs ?? [])
+        .filter((a) => a.action === "ORDER_DELETED")
+        .map((a) => a.entityId),
+    );
+    if (Array.isArray(parsed.orders)) {
+      const retiredTestOrders = parsed.orders.filter(
+        (o) =>
+          o.orderNumber === "ORD-2026-000008" ||
+          o.orderNumber === "ORD-2026-000002" ||
+          deletedOrderIdsInAudit.has(o.id),
+      );
+      for (const tOrd of retiredTestOrders) {
+        for (const alloc of tOrd.allocations ?? []) {
+          if (alloc.status === "COMMITTED" || alloc.status === "RESERVED") {
+            const lvl = parsed.inventoryLevels.find(
+              (l) =>
+                (l.variantId === alloc.variantId ||
+                  (l.sku ?? "").toUpperCase() === (alloc.sku ?? "").toUpperCase()) &&
+                l.warehouseId === alloc.warehouseId,
+            );
+            if (lvl) {
+              if (alloc.status === "RESERVED") {
+                lvl.reserved = Math.max(0, lvl.reserved - alloc.quantity);
+              } else {
+                lvl.committed = Math.max(0, lvl.committed - alloc.quantity);
+              }
+              lvl.available = Math.max(0, lvl.available + alloc.quantity);
+              lvl.unavailable =
+                lvl.reserved + lvl.damaged + lvl.qualityControl + lvl.safetyStock;
+              lvl.onHand = lvl.available + lvl.committed + lvl.unavailable;
+            }
+          }
+        }
+      }
+      if (retiredTestOrders.length > 0) {
+        const retiredIds = new Set(retiredTestOrders.map((o) => o.id));
+        parsed.orders = parsed.orders.filter((o) => !retiredIds.has(o.id));
+        parsed.payments = (parsed.payments ?? []).filter((p) => !retiredIds.has(p.orderId));
+        parsed.shipments = (parsed.shipments ?? []).filter((s) => !retiredIds.has(s.orderId));
+      }
+    }
+  }
+
   parsed.products = sortProductsWaterFilterFirst(parsed.products);
 
   for (const seedLvl of seedRef.inventoryLevels) {

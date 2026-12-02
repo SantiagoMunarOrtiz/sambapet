@@ -1127,7 +1127,7 @@ export function AdminInventorySection({
                               type="button"
                               onClick={() =>
                                 void onDeleteProductShortcut(
-                                  row.level.productId,
+                                  row.level.productId || row.level.id,
                                   row.productName,
                                 )
                               }
@@ -1288,7 +1288,7 @@ export function AdminInventorySection({
                         type="button"
                         onClick={() =>
                           void onDeleteProductShortcut(
-                            row.level.productId,
+                            row.level.productId || row.level.id,
                             row.productName,
                           )
                         }
