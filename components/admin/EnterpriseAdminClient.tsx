@@ -1178,7 +1178,7 @@ export function EnterpriseAdminClient({
                         >
                           {ordersRequiringAttention.length > 0
                             ? `${ordersRequiringAttention.length} por atender`
-                            : data.orders.length}
+                            : confirmedAndTransferOrders.length}
                         </span>
                       )}
                       {item.id === "inventory" && lowStockProductsList.length > 0 && (
@@ -1493,7 +1493,7 @@ export function EnterpriseAdminClient({
             <div className="no-scrollbar mb-5 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xs sm:mb-6 sm:p-3">
               <span className="shrink-0 px-1.5 text-xs font-bold text-slate-500">Pedidos:</span>
               {[
-                { id: "orders" as const, label: `📋 Pedidos (${data.orders.length})` },
+                { id: "orders" as const, label: `📋 Pedidos (${confirmedAndTransferOrders.length})` },
                 { id: "shipping" as const, label: `🚚 Envíos y guías (${data.shipments.length})` },
                 { id: "returns" as const, label: `↩ Devoluciones (${data.returns.length})` },
               ].map((sub) => (
@@ -2962,11 +2962,11 @@ export function EnterpriseAdminClient({
                                           action: "CANCEL_ORDER",
                                           reason: "Cancelado por operador administrativo",
                                         });
+                                        await refreshSnapshot();
                                         if (res && "ok" in res && !res.ok) {
                                           showToast("err", res.error || "No se pudo cancelar el pedido.");
                                           return;
                                         }
-                                        await refreshSnapshot();
                                         showToast(
                                           "ok",
                                           `Pedido ${ord.orderNumber} cancelado y stock liberado a Disponible.`,
@@ -3002,6 +3002,7 @@ export function EnterpriseAdminClient({
                                 startTransition(async () => {
                                   try {
                                     const res = await adminDeleteOrderAction(ord.id);
+                                    await refreshSnapshot();
                                     if (!res || ("ok" in res && !res.ok)) {
                                       showToast(
                                         "err",
@@ -3010,7 +3011,6 @@ export function EnterpriseAdminClient({
                                       );
                                       return;
                                     }
-                                    await refreshSnapshot();
                                     showToast("ok", `Pedido ${ord.orderNumber} eliminado y auditado.`);
                                   } catch (e) {
                                     showToast("err", e instanceof Error ? e.message : "Error");

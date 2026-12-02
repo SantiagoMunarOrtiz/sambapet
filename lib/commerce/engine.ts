@@ -3390,8 +3390,21 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
         : typeof mpRes.amountCop === "number"
           ? mpRes.amountCop
           : 0;
-    if (metaOrderId && metaOrderNum && metaTotalCop > 0) {
+    const metaPrimarySku =
+      typeof meta.primary_sku === "string" ? meta.primary_sku.trim().toUpperCase() : "";
+    const isRetiredTestPayment =
+      metaOrderNum === "ORD-2026-000008" ||
+      metaOrderNum === "ORD-2026-000002" ||
+      metaPrimarySku.startsWith("TEST-") ||
+      (metaTotalCop > 0 && metaTotalCop <= 5000);
+    if (metaOrderId && metaOrderNum && metaTotalCop > 0 && !isRetiredTestPayment) {
       targetOrder = await commerceDb.withTransaction((db) => {
+        const wasDeletedByAdmin = (db.auditLogs ?? []).some(
+          (a) =>
+            a.action === "ORDER_DELETED" &&
+            (a.entityId === metaOrderId || (metaOrderNum && a.summary.includes(metaOrderNum))),
+        );
+        if (wasDeletedByAdmin) return undefined;
         const existing = db.orders.find(
           (o) => o.id === metaOrderId || o.orderNumber.toUpperCase() === metaOrderNum,
         );
@@ -3766,7 +3779,7 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
               ? p.metadata.order_number.trim().toUpperCase()
               : "";
 
-          // Only import VIDECOL store orders (never personal Meli+ subscriptions where collector != store order)
+          // Only import VIDECOL store orders (never personal Meli+ subscriptions or retired/deleted test orders)
           const isVidecolOrder =
             extRef.startsWith("ord-") ||
             extRef.toUpperCase().startsWith("ORD-") ||
@@ -3774,17 +3787,41 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
             metaOrderNum.startsWith("ORD-");
           if (!isVidecolOrder) continue;
 
+          const metaPrimarySku =
+            p.metadata && typeof p.metadata.primary_sku === "string"
+              ? p.metadata.primary_sku.trim().toUpperCase()
+              : "";
+          const metaTotalCop =
+            p.metadata && typeof p.metadata.total_cop === "number"
+              ? p.metadata.total_cop
+              : 0;
+          if (
+            metaOrderNum === "ORD-2026-000008" ||
+            metaOrderNum === "ORD-2026-000002" ||
+            metaPrimarySku.startsWith("TEST-") ||
+            (metaTotalCop > 0 && metaTotalCop <= 5000)
+          ) {
+            continue;
+          }
+
           const paymentIdStr = String(p.id);
-          const alreadySynced = commerceDb.read((db) =>
-            db.orders.some(
+          const alreadySyncedOrDeleted = commerceDb.read((db) => {
+            const wasDeleted = (db.auditLogs ?? []).some(
+              (a) =>
+                a.action === "ORDER_DELETED" &&
+                (a.entityId === (metaOrderId || extRef) ||
+                  (metaOrderNum && a.summary.includes(metaOrderNum))),
+            );
+            if (wasDeleted) return true;
+            return db.orders.some(
               (o) =>
                 (o.id === (metaOrderId || extRef) ||
                   (metaOrderNum && o.orderNumber.toUpperCase() === metaOrderNum)) &&
                 o.externalProviderRef === paymentIdStr &&
                 (o.paymentStatus === "paid" || o.paymentStatus === "partially_paid"),
-            ),
-          );
-          if (alreadySynced) continue;
+            );
+          });
+          if (alreadySyncedOrDeleted) continue;
 
           const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
             mpPaymentId: paymentIdStr,
@@ -7167,8 +7204,12 @@ export async function deleteOrderRecord(input: {
   actorRole: UserRole;
 }) {
   return commerceDb.withTransaction((db, outbox) => {
-    const ord = db.orders.find((o) => o.id === input.orderId);
-    if (!ord) throw new Error("Pedido no encontrado.");
+    const ord = db.orders.find(
+      (o) => o.id === input.orderId || o.orderNumber === input.orderId,
+    );
+    if (!ord) {
+      return { deletedId: input.orderId, alreadyDeleted: true };
+    }
 
     const isTestOrd = isTestOrderRecord(ord) || input.actorRole === "OWNER";
     const isAlreadyCancelled =

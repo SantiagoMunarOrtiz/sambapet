@@ -369,6 +369,16 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         (o) =>
           o.orderNumber === "ORD-2026-000008" ||
           o.orderNumber === "ORD-2026-000002" ||
+          ((o.total ?? 0) > 0 && (o.total ?? 0) <= 5000) ||
+          (o.paymentStatus === "pending" &&
+            ((o.customerEmail ?? "").toLowerCase().includes("munarsantiago") ||
+              (o.customerName ?? "").toLowerCase().includes("jose munar") ||
+              (o.items ?? []).some(
+                (it) =>
+                  (it.sku ?? "").toUpperCase().startsWith("TEST-") ||
+                  it.productId === "prod-test-1500" ||
+                  ((it.unitPriceSnapshot ?? 0) > 0 && (it.unitPriceSnapshot ?? 0) <= 5000),
+              ))) ||
           deletedOrderIdsInAudit.has(o.id),
       );
       for (const tOrd of retiredTestOrders) {
