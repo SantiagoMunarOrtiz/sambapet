@@ -1128,6 +1128,15 @@ test("SAMBA PET S.A.S. — Complete Brand, Catalog, Mobile B2C, Wholesale B2B & 
       seqSource.includes("img.decode"),
       "ImageSequence must pre-decode frames off the main thread via img.decode()",
     );
+    assert.ok(
+      seqSource.includes("autoTourProgress") && seqSource.includes("AUTO_TOUR_DELAY_SEC"),
+      "ImageSequence must automatically advance the 216-frame story & chapters when the user stays at the top without scrolling",
+    );
+    assert.ok(
+      seqSource.includes("hero-scroll-to-products-peek") &&
+        seqSource.includes("scrollToProductsCatalog"),
+      "ImageSequence must render the interactive Product Peek bar and 1-tap scroll-to-catalog buttons to eliminate the False Floor effect",
+    );
 
     const layoutSource = fs.readFileSync(
       path.resolve(process.cwd(), "app/layout.tsx"),

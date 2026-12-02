@@ -92,6 +92,21 @@ export function ImageSequence() {
 
   const [reducedMotion, setReducedMotion] = useState(false);
 
+  const scrollToProductsCatalog = () => {
+    if (typeof window === "undefined") return;
+    const productsEl = document.getElementById("products");
+    if (productsEl) {
+      productsEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (sectionRef.current) {
+      window.scrollTo({
+        top: sectionRef.current.offsetTop + sectionRef.current.offsetHeight,
+        behavior: "smooth",
+      });
+    }
+  };
+
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReducedMotion(mq.matches);
@@ -129,6 +144,14 @@ export function ImageSequence() {
       let scrollIdleTimer = 0;
       let coarseKeyframesReady = false;
       let posterHidden = false;
+
+      // Auto-Storytelling state for visitors who stay at the top without scrolling:
+      // After 3.0s at scrollY == 0, automatically plays through 0..1 (all 216 frames & chapters 01..04),
+      // then pauses at the Hero for 3.2s before repeating. Any scroll gesture immediately takes over.
+      let topIdleElapsedSec = 0;
+      let autoTourProgress = 0;
+      const AUTO_TOUR_DELAY_SEC = 3.0;
+      const AUTO_TOUR_DURATION_SEC = 11.5;
 
       let progress = 0;
       let lastDrawnIndex = -1;
@@ -200,12 +223,17 @@ export function ImageSequence() {
 
         applyCanvasSizeIfNeeded();
 
+        const effectiveProgress =
+          isAtTop && progress < 0.005 && !reducedMotion && autoTourProgress > 0.001
+            ? autoTourProgress
+            : progress;
+
         const rawIndex =
-          isAtTop && progress < 0.005 && !reducedMotion
+          isAtTop && effectiveProgress < 0.005 && !reducedMotion
             ? Math.min(introMaxFrame, Math.floor(introFrameFloat))
             : Math.min(
                 source.count - 1,
-                Math.max(0, Math.round(progress * (source.count - 1))),
+                Math.max(0, Math.round(effectiveProgress * (source.count - 1))),
               );
 
         const stride = governor.frameStride;
@@ -242,33 +270,35 @@ export function ImageSequence() {
         }
 
         if (heroOverlayRef.current) {
-          const heroAlpha = Math.max(0, Math.min(1, 1 - progress / 0.13));
-          const heroY = -progress * (profile.isMobileViewport ? 220 : 380);
+          const heroAlpha = Math.max(0, Math.min(1, 1 - effectiveProgress / 0.13));
+          const heroY = -effectiveProgress * (profile.isMobileViewport ? 220 : 380);
           heroOverlayRef.current.style.opacity = heroAlpha.toFixed(3);
           heroOverlayRef.current.style.transform = `translate3d(0, ${heroY.toFixed(1)}px, 0)`;
           heroOverlayRef.current.style.pointerEvents = heroAlpha > 0.25 ? "auto" : "none";
         }
 
         if (topWashRef.current) {
-          const washAlpha = Math.max(0.28, Math.min(1, 1 - progress / 0.22));
+          const washAlpha = Math.max(0.28, Math.min(1, 1 - effectiveProgress / 0.22));
           topWashRef.current.style.opacity = washAlpha.toFixed(3);
         }
 
         if (exitVeilRef.current) {
-          const exitProgress = progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
+          const exitProgress =
+            !isAtTop && progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
           const veilOpacity = Math.max(0, Math.min(0.55, exitProgress * 0.55));
           exitVeilRef.current.style.opacity = veilOpacity.toFixed(3);
         }
 
         if (!profile.isMobileViewport && canvasWrap) {
-          const exitProgress = progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
+          const exitProgress =
+            !isAtTop && progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
           const wrapScale = 1 + Math.max(0, Math.min(1, exitProgress)) * 0.03;
           canvasWrap.style.transform =
             wrapScale > 1.001 ? `scale3d(${wrapScale.toFixed(4)}, ${wrapScale.toFixed(4)}, 1)` : "none";
         }
 
         if (progressFillRef.current) {
-          progressFillRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+          progressFillRef.current.style.transform = `scaleX(${effectiveProgress.toFixed(4)})`;
         }
         if (frameReadoutRef.current) {
           const displayFrame = Math.min(
@@ -286,13 +316,13 @@ export function ImageSequence() {
           let alpha = 0;
           let yOffset = 16;
 
-          if (progress >= start && progress <= end) {
-            if (progress < start + fadeWindow) {
-              const t = (progress - start) / fadeWindow;
+          if (effectiveProgress >= start && effectiveProgress <= end) {
+            if (effectiveProgress < start + fadeWindow) {
+              const t = (effectiveProgress - start) / fadeWindow;
               alpha = t;
               yOffset = (1 - t) * 16;
-            } else if (progress > end - fadeWindow) {
-              const t = (end - progress) / fadeWindow;
+            } else if (effectiveProgress > end - fadeWindow) {
+              const t = (end - effectiveProgress) / fadeWindow;
               alpha = t;
               yOffset = -(1 - t) * 12;
             } else {
@@ -363,16 +393,34 @@ export function ImageSequence() {
 
         const dt = Math.min(0.1, (now - lastTickTime) / 1000);
         lastTickTime = now;
+        topIdleElapsedSec += dt;
 
-        const fps = profile.introFps;
-        const step = governor.frameStride;
-        const nextFloat = (introFrameFloat + dt * fps) % (introMaxFrame + 1);
-        const candidateIdx =
-          step > 1 ? Math.min(introMaxFrame, Math.round(nextFloat / step) * step) : Math.floor(nextFloat);
-
-        if (images[candidateIdx] || images[0]) {
-          introFrameFloat = nextFloat;
+        // If visitor stays at the top without scrolling for > 3.0s, automatically play through
+        // the full 216-frame story & chapters 01..04 so they see the entire experience without scrolling!
+        if (topIdleElapsedSec >= AUTO_TOUR_DELAY_SEC && coarseKeyframesReady) {
+          const tourTime = topIdleElapsedSec - AUTO_TOUR_DELAY_SEC;
+          const cycleDuration = AUTO_TOUR_DURATION_SEC + AUTO_TOUR_DELAY_SEC;
+          const phaseInCycle = tourTime % cycleDuration;
+          if (phaseInCycle <= AUTO_TOUR_DURATION_SEC) {
+            autoTourProgress = Math.min(0.985, phaseInCycle / AUTO_TOUR_DURATION_SEC);
+          } else {
+            autoTourProgress = 0;
+          }
           scheduleRender();
+        } else {
+          autoTourProgress = 0;
+          const fps = profile.introFps;
+          const step = governor.frameStride;
+          const nextFloat = (introFrameFloat + dt * fps) % (introMaxFrame + 1);
+          const candidateIdx =
+            step > 1
+              ? Math.min(introMaxFrame, Math.round(nextFloat / step) * step)
+              : Math.floor(nextFloat);
+
+          if (images[candidateIdx] || images[0]) {
+            introFrameFloat = nextFloat;
+            scheduleRender();
+          }
         }
 
         introTickerId = window.requestAnimationFrame(tickIntro);
@@ -426,10 +474,12 @@ export function ImageSequence() {
               await new Promise((r) => window.setTimeout(r, 95));
               continue;
             }
-            // Dynamically prioritize the frame corresponding to the user's current scroll progress
+            // Dynamically prioritize the frame corresponding to the user's current scroll or auto-tour progress
+            const activeProg =
+              isAtTop && autoTourProgress > 0.001 ? autoTourProgress : progress;
             const currentScrollTarget = Math.min(
               source.count - 1,
-              Math.max(0, Math.round(progress * (source.count - 1))),
+              Math.max(0, Math.round(activeProg * (source.count - 1))),
             );
             const snappedTarget =
               stride > 1
@@ -493,6 +543,8 @@ export function ImageSequence() {
         isAtTop = scrollY <= 6 && progress < 0.005;
 
         if (!isAtTop) {
+          topIdleElapsedSec = 0;
+          autoTourProgress = 0;
           stopIntroTicker();
         } else {
           startIntroTickerIfNeeded();
@@ -574,7 +626,7 @@ export function ImageSequence() {
       ref={sectionRef}
       id="story-sequence"
       aria-labelledby="hero-title"
-      className="relative h-[225svh] bg-[#192B46] text-[#FFF8F0] md:h-[290svh] lg:h-[360svh]"
+      className="relative h-[175svh] bg-[#192B46] text-[#FFF8F0] md:h-[245svh] lg:h-[310svh]"
     >
       <div
         ref={stageRef}
@@ -621,18 +673,18 @@ export function ImageSequence() {
         {/* Titular Principal y CTAs sobre la secuencia de 216 fotogramas del perro */}
         <div
           ref={heroOverlayRef}
-          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.75rem,3vh,2.75rem))] text-center will-change-[opacity,transform]"
+          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.5rem,2.5vh,2.25rem))] text-center will-change-[opacity,transform]"
         >
           <div
             data-hero-line
-            className="mb-2.5 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#E2A856]/45 bg-[#192B46]/92 px-4 py-1.5 text-[11px] font-bold text-[#FFF8F0] shadow-md md:bg-[#192B46]/85 md:backdrop-blur-md"
+            className="mb-2 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#E2A856]/45 bg-[#192B46]/92 px-3.5 py-1 text-[11px] font-bold text-[#FFF8F0] shadow-md md:bg-[#192B46]/85 md:backdrop-blur-md"
           >
-            <span className="relative flex size-6 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
+            <span className="relative flex size-5 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
               <Image
                 src={site.logo}
                 alt="Logo Samba Pet"
-                width={22}
-                height={22}
+                width={20}
+                height={20}
                 className="h-full w-full object-contain"
               />
             </span>
@@ -643,7 +695,7 @@ export function ImageSequence() {
           <p data-hero-line className="eyebrow text-[#E2A856]">
             Hígados de Cerdo · Patas de Pollo · Orejas Deshidratadas · Nutrición Horneada
           </p>
-          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[16ch] text-white sm:mt-4">
+          <h1 id="hero-title" className="display-xl mt-2 max-w-[16ch] text-white sm:mt-3.5">
             <span className="block overflow-hidden pb-1">
               <span data-hero-mask-line className="block will-change-transform text-white">
                 Nutrición y Premios
@@ -655,18 +707,18 @@ export function ImageSequence() {
               </span>
             </span>
           </h1>
-          <p data-hero-line className="lede mt-3 max-w-[36rem] text-[#FFF8F0]/90 sm:mt-4">
+          <p data-hero-line className="lede mt-2.5 max-w-[36rem] text-[#FFF8F0]/90 sm:mt-3.5">
             Snacks 100 % naturales libres de carnaza, galletas de hígado horneadas y alimento seco balanceado elaborados en nuestra planta industrial. Compra por unidad para tu perro o por caja mayorista para tu negocio.
           </p>
           <ul
             data-hero-line
-            className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-[#FFF8F0]/90"
+            className="mt-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-[#FFF8F0]/90"
           >
             <li>✓ 100 % Natural · Libre de carnaza, conservantes y colorantes</li>
             <li>✓ Alta palatabilidad y fácil digestión para todas las razas</li>
             <li>✓ Envío gratis pagando en línea o Pago Contra Entrega</li>
           </ul>
-          <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
+          <div data-hero-line className="mt-4 flex w-full flex-col gap-2 sm:mt-5 md:w-auto md:flex-row md:gap-3">
             <Link
               id="hero-cta-products"
               data-testid="hero-primary-cta"
@@ -685,9 +737,48 @@ export function ImageSequence() {
               🐾 Encuentra su alimento
             </button>
           </div>
+
+          {/* Product Peek Strip + Indicador Animado para romper el "Falso Piso" si el usuario no hace scroll */}
+          <button
+            type="button"
+            data-hero-line
+            data-testid="hero-scroll-to-products-peek"
+            onClick={scrollToProductsCatalog}
+            className="group mt-3.5 inline-flex max-w-full items-center gap-3 rounded-2xl border border-[#E2A856]/55 bg-[#111E33]/92 px-3.5 py-2 text-left text-xs text-[#FFF8F0] shadow-lg transition-all hover:border-[#E2A856] hover:bg-[#192B46] sm:mt-4 sm:px-4 sm:py-2.5"
+          >
+            <div className="flex -space-x-2 overflow-hidden">
+              {[
+                "/images/products/IMG_7046.webp",
+                "/images/products/IMG_7057.webp",
+                "/images/products/IMG_7050.webp",
+              ].map((thumbUrl, i) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={thumbUrl}
+                  src={thumbUrl}
+                  alt={`Vista previa producto Samba Pet ${i + 1}`}
+                  className="size-8 rounded-full border-2 border-[#192B46] bg-white object-cover"
+                />
+              ))}
+            </div>
+            <div className="min-w-0">
+              <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#E2A856]">
+                Tienda Abajo · Desde $18.900 COP
+              </span>
+              <span className="block truncate font-semibold text-white">
+                Toca o desliza para ver los paquetes y precios
+              </span>
+            </div>
+            <span
+              aria-hidden="true"
+              className="grid size-7 shrink-0 animate-bounce place-items-center rounded-full bg-[#B94417] text-xs font-bold text-white"
+            >
+              ↓
+            </span>
+          </button>
         </div>
 
-        {/* Capítulos de la secuencia (01 -> 04) */}
+        {/* Capítulos de la secuencia (01 -> 04) — se activan por scroll O automáticamente tras 3s */}
         <div className="pointer-events-none absolute inset-0 z-10">
           {STORY_BEATS.map((beat, idx) => (
             <div
@@ -701,10 +792,19 @@ export function ImageSequence() {
                 beat.positionClass,
               )}
             >
-              <div className="flex items-center gap-2.5 sm:gap-3">
-                <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
-                <span className="h-px w-6 bg-white/25" aria-hidden />
-                <span className="eyebrow text-[#E2A856]">{beat.label}</span>
+              <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
+                  <span className="h-px w-5 bg-white/25" aria-hidden />
+                  <span className="eyebrow text-[#E2A856]">{beat.label}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={scrollToProductsCatalog}
+                  className="pointer-events-auto shrink-0 rounded-full bg-[#B94417] px-2.5 py-1 text-[10px] font-bold text-white shadow-xs transition-colors hover:bg-[#963510]"
+                >
+                  Ver precios ↓
+                </button>
               </div>
               <p className="display-s mt-2 text-white sm:mt-2.5">{beat.headline}</p>
               <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8F0]/85 sm:mt-2 sm:text-[0.95rem]">
@@ -714,19 +814,31 @@ export function ImageSequence() {
           ))}
         </div>
 
-        {/* Barra de progreso inferior */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 sm:bottom-5">
-          <div className="container-x flex items-center justify-between gap-4 text-xs text-[#FFF8F0]/85 sm:gap-6">
-            <span className="eyebrow hidden sm:inline">Recorrido Industrial y Bienestar Canino · Samba Pet</span>
-            <div className="relative h-px flex-1 overflow-hidden bg-white/25 sm:max-w-xs">
+        {/* Barra de progreso inferior + Botón persistente para saltar al catálogo en 1 toque */}
+        <div className=" absolute inset-x-0 bottom-3 z-20 sm:bottom-4">
+          <div className="container-x flex items-center justify-between gap-3 text-xs text-[#FFF8F0]/85 sm:gap-6">
+            <span className="eyebrow hidden md:inline">
+              Recorrido Industrial y Bienestar Canino · Samba Pet
+            </span>
+            <div className="pointer-events-none relative h-1 flex-1 overflow-hidden rounded-full bg-white/25 sm:max-w-xs">
               <span
                 ref={progressFillRef}
                 className="block h-full w-full origin-left scale-x-0 bg-[#E2A856] transition-none will-change-transform"
               />
             </div>
-            <span ref={frameReadoutRef} className="font-mono text-[11px] tracking-widest tabular-nums">
-              001 / 216
-            </span>
+            <button
+              type="button"
+              onClick={scrollToProductsCatalog}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2A856]/60 bg-[#111E33]/92 px-3 py-1 text-[11px] font-bold text-[#FFF8F0] shadow-md transition-colors hover:bg-[#B94417] hover:text-white"
+            >
+              <span>↓ Ir al catálogo</span>
+              <span
+                ref={frameReadoutRef}
+                className="hidden font-mono text-[10px] tracking-widest text-[#E2A856] tabular-nums sm:inline"
+              >
+                001 / 216
+              </span>
+            </button>
           </div>
         </div>
       </div>
