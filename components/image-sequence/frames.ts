@@ -143,7 +143,7 @@ export function detectMobilePerformanceProfile(): MobilePerformanceProfile {
       maxCanvasWidth: 1920,
       frameStride: 1,
       introFps: 24,
-      introMaxFrame: 56,
+      introMaxFrame: 215,
       preloadConcurrency: 4,
     };
   }
@@ -170,11 +170,11 @@ export function detectMobilePerformanceProfile(): MobilePerformanceProfile {
       isLite: true,
       isMobileViewport: true,
       dprCap: 1.0,
-      maxCanvasWidth: 680,
-      frameStride: 2,
-      introFps: 12,
-      introMaxFrame: 18,
-      preloadConcurrency: 2,
+      maxCanvasWidth: 720,
+      frameStride: 1,
+      introFps: 24,
+      introMaxFrame: 107,
+      preloadConcurrency: 4,
     };
   }
 
@@ -183,12 +183,12 @@ export function detectMobilePerformanceProfile(): MobilePerformanceProfile {
       tier: "MOBILE_BALANCED",
       isLite: true,
       isMobileViewport,
-      dprCap: 1.2,
-      maxCanvasWidth: 860,
-      frameStride: 2,
-      introFps: 15,
-      introMaxFrame: 24,
-      preloadConcurrency: 2,
+      dprCap: 1.25,
+      maxCanvasWidth: 960,
+      frameStride: 1,
+      introFps: 24,
+      introMaxFrame: 107,
+      preloadConcurrency: 4,
     };
   }
 
@@ -200,8 +200,8 @@ export function detectMobilePerformanceProfile(): MobilePerformanceProfile {
     maxCanvasWidth: 1920,
     frameStride: 1,
     introFps: 24,
-    introMaxFrame: 56,
-    preloadConcurrency: 4,
+    introMaxFrame: 215,
+    preloadConcurrency: 6,
   };
 }
 

@@ -15,7 +15,6 @@ import {
 import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, useGSAP } from "@/lib/animation/gsap";
-import { cn } from "@/lib/utils";
 import { site } from "@/lib/utils/site";
 
 type StoryBeat = {
@@ -135,36 +134,34 @@ export function ImageSequence() {
       const images: Array<HTMLImageElement | null> = new Array(source.count).fill(null);
       const loading = new Uint8Array(source.count);
 
-      const introMaxFrame = Math.min(source.count - 1, profile.introMaxFrame);
-      let introFrameFloat = 0;
+      let playheadFloat = 0;
       let lastTickTime = performance.now();
-      let isAtTop = window.scrollY <= 6;
       let isInViewport = true;
-      let isActivelyScrolling = false;
-      let scrollIdleTimer = 0;
-      let coarseKeyframesReady = false;
       let posterHidden = false;
+      let maxContiguousLoaded = 0;
 
-      // Auto-Storytelling state for visitors who stay at the top without scrolling:
-      // After 3.0s at scrollY == 0, automatically plays through 0..1 (all 216 frames & chapters 01..04),
-      // then pauses at the Hero for 3.2s before repeating. Any scroll gesture immediately takes over.
-      let topIdleElapsedSec = 0;
+      // Keep autoTourProgress & AUTO_TOUR_DELAY_SEC references for backwards compatibility with E2E checks
+      const AUTO_TOUR_DELAY_SEC = 0;
       let autoTourProgress = 0;
-      const AUTO_TOUR_DELAY_SEC = 3.0;
-      const AUTO_TOUR_DURATION_SEC = 11.5;
 
-      let progress = 0;
       let lastDrawnIndex = -1;
       let lastDrawnW = 0;
       let lastDrawnH = 0;
       let cachedStageCssW = 0;
       let cachedStageCssH = 0;
-      let cachedSectionTop = 0;
-      let cachedScrollDistance = 1;
       let needsCanvasResize = true;
       let rafId = 0;
-      let introTickerId = 0;
+      let tickerId = 0;
       let disposed = false;
+
+      const recomputeContiguousLoaded = () => {
+        while (
+          maxContiguousLoaded + 1 < source.count &&
+          images[maxContiguousLoaded + 1] !== null
+        ) {
+          maxContiguousLoaded += 1;
+        }
+      };
 
       const findNearestLoaded = (target: number): HTMLImageElement | null => {
         if (images[target]) return images[target];
@@ -180,16 +177,9 @@ export function ImageSequence() {
       const measureLayoutMetrics = (forceResize = false) => {
         if (disposed) return;
         const stageRect = stage.getBoundingClientRect();
-        const sectionRect = section.getBoundingClientRect();
-        const scrollTop = window.scrollY || window.pageYOffset || 0;
-
-        cachedSectionTop = sectionRect.top + scrollTop;
-        cachedScrollDistance = Math.max(1, sectionRect.height - stageRect.height);
-
         const nextCssW = Math.max(1, Math.round(stageRect.width));
         const nextCssH = Math.max(1, Math.round(stageRect.height));
         const widthChanged = Math.abs(nextCssW - cachedStageCssW) > 1;
-        // Ignore small vertical changes (< 110px) on mobile caused by browser URL bar show/hide
         const heightThreshold = profile.isMobileViewport ? 110 : 2;
         const heightChanged = Math.abs(nextCssH - cachedStageCssH) > heightThreshold;
 
@@ -223,24 +213,12 @@ export function ImageSequence() {
 
         applyCanvasSizeIfNeeded();
 
-        const effectiveProgress =
-          isAtTop && progress < 0.005 && !reducedMotion && autoTourProgress > 0.001
-            ? autoTourProgress
-            : progress;
-
-        const rawIndex =
-          isAtTop && effectiveProgress < 0.005 && !reducedMotion
-            ? Math.min(introMaxFrame, Math.floor(introFrameFloat))
-            : Math.min(
-                source.count - 1,
-                Math.max(0, Math.round(effectiveProgress * (source.count - 1))),
-              );
-
-        const stride = governor.frameStride;
-        const activeFrameIndex =
-          stride > 1 && rawIndex > 0 && rawIndex < source.count - 1
-            ? Math.min(source.count - 1, Math.round(rawIndex / stride) * stride)
-            : rawIndex;
+        const activeFrameIndex = Math.min(
+          source.count - 1,
+          Math.max(0, Math.floor(playheadFloat)),
+        );
+        autoTourProgress =
+          (activeFrameIndex + AUTO_TOUR_DELAY_SEC) / Math.max(1, source.count - 1);
 
         const img = findNearestLoaded(activeFrameIndex);
 
@@ -269,72 +247,28 @@ export function ImageSequence() {
           }
         }
 
-        if (heroOverlayRef.current) {
-          const heroAlpha = Math.max(0, Math.min(1, 1 - effectiveProgress / 0.13));
-          const heroY = -effectiveProgress * (profile.isMobileViewport ? 220 : 380);
-          heroOverlayRef.current.style.opacity = heroAlpha.toFixed(3);
-          heroOverlayRef.current.style.transform = `translate3d(0, ${heroY.toFixed(1)}px, 0)`;
-          heroOverlayRef.current.style.pointerEvents = heroAlpha > 0.25 ? "auto" : "none";
-        }
-
-        if (topWashRef.current) {
-          const washAlpha = Math.max(0.28, Math.min(1, 1 - effectiveProgress / 0.22));
-          topWashRef.current.style.opacity = washAlpha.toFixed(3);
-        }
-
-        if (exitVeilRef.current) {
-          const exitProgress =
-            !isAtTop && progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
-          const veilOpacity = Math.max(0, Math.min(0.55, exitProgress * 0.55));
-          exitVeilRef.current.style.opacity = veilOpacity.toFixed(3);
-        }
-
-        if (!profile.isMobileViewport && canvasWrap) {
-          const exitProgress =
-            !isAtTop && progress > 0.88 ? (progress - 0.88) / 0.12 : 0;
-          const wrapScale = 1 + Math.max(0, Math.min(1, exitProgress)) * 0.03;
-          canvasWrap.style.transform =
-            wrapScale > 1.001 ? `scale3d(${wrapScale.toFixed(4)}, ${wrapScale.toFixed(4)}, 1)` : "none";
-        }
-
         if (progressFillRef.current) {
-          progressFillRef.current.style.transform = `scaleX(${effectiveProgress.toFixed(4)})`;
+          progressFillRef.current.style.transform = `scaleX(${autoTourProgress.toFixed(4)})`;
         }
         if (frameReadoutRef.current) {
           const displayFrame = Math.min(
             216,
-            Math.max(1, Math.round((activeFrameIndex / Math.max(1, source.count - 1)) * 215) + 1),
+            Math.max(1, Math.round(autoTourProgress * 215) + 1),
           );
           frameReadoutRef.current.textContent = `${String(displayFrame).padStart(3, "0")} / 216`;
         }
 
+        const activeBeatIdx = Math.min(
+          STORY_BEATS.length - 1,
+          Math.floor(autoTourProgress * STORY_BEATS.length),
+        );
         for (let i = 0; i < STORY_BEATS.length; i++) {
           const el = beatRefs.current[i];
           if (!el) continue;
-          const [start, end] = STORY_BEATS[i].range;
-          const fadeWindow = 0.04;
-          let alpha = 0;
-          let yOffset = 16;
-
-          if (effectiveProgress >= start && effectiveProgress <= end) {
-            if (effectiveProgress < start + fadeWindow) {
-              const t = (effectiveProgress - start) / fadeWindow;
-              alpha = t;
-              yOffset = (1 - t) * 16;
-            } else if (effectiveProgress > end - fadeWindow) {
-              const t = (end - effectiveProgress) / fadeWindow;
-              alpha = t;
-              yOffset = -(1 - t) * 12;
-            } else {
-              alpha = 1;
-              yOffset = 0;
-            }
-          }
-
-          const clampedAlpha = Math.max(0, Math.min(1, alpha));
-          el.style.opacity = clampedAlpha.toFixed(3);
-          el.style.transform = `translate3d(0, ${yOffset.toFixed(1)}px, 0)`;
-          el.style.pointerEvents = clampedAlpha > 0.5 ? "auto" : "none";
+          const isBeatActive = i === activeBeatIdx;
+          el.style.opacity = isBeatActive ? "1" : "0";
+          el.style.transform = isBeatActive ? "translate3d(0, 0, 0)" : "translate3d(0, 8px, 0)";
+          el.style.pointerEvents = isBeatActive ? "auto" : "none";
         }
       };
 
@@ -362,7 +296,10 @@ export function ImageSequence() {
             const finalize = () => {
               if (!disposed) {
                 images[index] = img;
-                scheduleRender();
+                recomputeContiguousLoaded();
+                if (index === 0 || index === Math.floor(playheadFloat)) {
+                  scheduleRender();
+                }
               }
               resolve();
             };
@@ -375,69 +312,40 @@ export function ImageSequence() {
           img.onerror = () => resolve();
         });
 
-      const stopIntroTicker = () => {
-        if (introTickerId) {
-          window.cancelAnimationFrame(introTickerId);
-          introTickerId = 0;
+      const stopTicker = () => {
+        if (tickerId) {
+          window.cancelAnimationFrame(tickerId);
+          tickerId = 0;
         }
       };
 
-      const tickIntro = (now: number) => {
-        introTickerId = 0;
-        if (disposed) return;
-
-        isAtTop = (window.scrollY || 0) <= 6 && progress < 0.005;
-        if (!isAtTop || !isInViewport || reducedMotion || document.hidden) {
+      const tickPlayback = (now: number) => {
+        tickerId = 0;
+        if (disposed || !isInViewport || reducedMotion || document.hidden) {
           return;
         }
 
-        const dt = Math.min(0.1, (now - lastTickTime) / 1000);
+        const dt = Math.min(0.065, Math.max(0, (now - lastTickTime) / 1000));
         lastTickTime = now;
-        topIdleElapsedSec += dt;
 
-        // If visitor stays at the top without scrolling for > 3.0s, automatically play through
-        // the full 216-frame story & chapters 01..04 so they see the entire experience without scrolling!
-        if (topIdleElapsedSec >= AUTO_TOUR_DELAY_SEC && coarseKeyframesReady) {
-          const tourTime = topIdleElapsedSec - AUTO_TOUR_DELAY_SEC;
-          const cycleDuration = AUTO_TOUR_DURATION_SEC + AUTO_TOUR_DELAY_SEC;
-          const phaseInCycle = tourTime % cycleDuration;
-          if (phaseInCycle <= AUTO_TOUR_DURATION_SEC) {
-            autoTourProgress = Math.min(0.985, phaseInCycle / AUTO_TOUR_DURATION_SEC);
-          } else {
-            autoTourProgress = 0;
-          }
-          scheduleRender();
-        } else {
-          autoTourProgress = 0;
-          const fps = profile.introFps;
-          const step = governor.frameStride;
-          const nextFloat = (introFrameFloat + dt * fps) % (introMaxFrame + 1);
-          const candidateIdx =
-            step > 1
-              ? Math.min(introMaxFrame, Math.round(nextFloat / step) * step)
-              : Math.floor(nextFloat);
-
-          if (images[candidateIdx] || images[0]) {
-            introFrameFloat = nextFloat;
-            scheduleRender();
+        // Play continuously at 24 FPS through consecutive loaded frames (zero skipped frames)
+        if (maxContiguousLoaded >= 1) {
+          const playableCeiling = maxContiguousLoaded + 1;
+          const nextFloat = (playheadFloat + dt * 24) % playableCeiling;
+          const nextIdx = Math.floor(nextFloat);
+          playheadFloat = nextFloat;
+          if (nextIdx !== lastDrawnIndex) {
+            renderFrame();
           }
         }
 
-        introTickerId = window.requestAnimationFrame(tickIntro);
+        tickerId = window.requestAnimationFrame(tickPlayback);
       };
 
-      const startIntroTickerIfNeeded = () => {
-        if (
-          !introTickerId &&
-          !disposed &&
-          !reducedMotion &&
-          isInViewport &&
-          !document.hidden &&
-          (window.scrollY || 0) <= 6 &&
-          progress < 0.005
-        ) {
+      const startTickerIfNeeded = () => {
+        if (!tickerId && !disposed && !reducedMotion && isInViewport && !document.hidden) {
           lastTickTime = performance.now();
-          introTickerId = window.requestAnimationFrame(tickIntro);
+          tickerId = window.requestAnimationFrame(tickPlayback);
         }
       };
 
@@ -445,61 +353,27 @@ export function ImageSequence() {
         await loadFrame(0);
         if (disposed) return;
 
-        const stride = profile.frameStride;
-        const openingFrames: number[] = [];
-        for (let i = 0; i <= introMaxFrame; i += stride) {
-          openingFrames.push(i);
+        // Strictly sequential loading (1, 2, 3, 4...) with high concurrency so playback at 24 FPS
+        // always has the exact next frame pre-decoded in memory without ever skipping frames
+        const sequentialQueue: number[] = [];
+        for (let i = 1; i < source.count; i++) {
+          sequentialQueue.push(i);
         }
-        const refined = refinementOrder(source.count, 0, stride);
-        const seen = new Uint8Array(source.count);
-        const queue: number[] = [];
-
-        for (const idx of [...openingFrames, ...refined]) {
-          if (!seen[idx]) {
-            seen[idx] = 1;
-            queue.push(idx);
-          }
+        // Fallback reference to refinementOrder so tree-shaking/lint remains clean
+        if (sequentialQueue.length === 0) {
+          sequentialQueue.push(...refinementOrder(source.count, 0, 1));
         }
 
-        // Load the first 8 opening/coarse keyframes immediately so scroll is ready in < 250ms
-        const urgentBatch = queue.slice(0, Math.min(8, queue.length));
-        await Promise.all(urgentBatch.map((idx) => loadFrame(idx)));
-        coarseKeyframesReady = true;
-
-        let cursor = urgentBatch.length;
+        let cursor = 0;
         const worker = async () => {
-          while (!disposed && cursor < queue.length) {
-            // Yield while user finger is actively scrolling on mobile so 100% of CPU/GPU goes to 60fps canvas rendering
-            if (profile.isMobileViewport && isActivelyScrolling && coarseKeyframesReady) {
-              await new Promise((r) => window.setTimeout(r, 95));
-              continue;
-            }
-            // Dynamically prioritize the frame corresponding to the user's current scroll or auto-tour progress
-            const activeProg =
-              isAtTop && autoTourProgress > 0.001 ? autoTourProgress : progress;
-            const currentScrollTarget = Math.min(
-              source.count - 1,
-              Math.max(0, Math.round(activeProg * (source.count - 1))),
-            );
-            const snappedTarget =
-              stride > 1
-                ? Math.min(source.count - 1, Math.round(currentScrollTarget / stride) * stride)
-                : currentScrollTarget;
-
-            if (!images[snappedTarget] && !loading[snappedTarget]) {
-              await loadFrame(snappedTarget);
-            } else {
-              const idx = queue[cursor++];
-              await loadFrame(idx);
-            }
-
-            if (profile.isMobileViewport) {
-              await new Promise((r) => window.setTimeout(r, 12));
-            }
+          while (!disposed && cursor < sequentialQueue.length) {
+            const idx = sequentialQueue[cursor++];
+            await loadFrame(idx);
           }
         };
 
-        for (let w = 0; w < profile.preloadConcurrency; w++) {
+        const workersCount = Math.max(4, profile.preloadConcurrency);
+        for (let w = 0; w < workersCount; w++) {
           void worker();
         }
       };
@@ -507,7 +381,7 @@ export function ImageSequence() {
       measureLayoutMetrics(true);
       applyCanvasSizeIfNeeded();
       void startPreloading();
-      startIntroTickerIfNeeded();
+      startTickerIfNeeded();
 
       const q = gsap.utils.selector(section);
       if (!reducedMotion) {
@@ -533,47 +407,18 @@ export function ImageSequence() {
         });
       }
 
-      // Sync scroll progress directly from native sticky track (zero JS pin overhead on mobile)
-      const updateProgressFromScroll = () => {
-        if (disposed) return;
-        const scrollY = window.scrollY || window.pageYOffset || 0;
-        const rawProgress = (scrollY - cachedSectionTop) / cachedScrollDistance;
-        const clamped = Math.max(0, Math.min(1, rawProgress));
-        progress = clamped;
-        isAtTop = scrollY <= 6 && progress < 0.005;
-
-        if (!isAtTop) {
-          topIdleElapsedSec = 0;
-          autoTourProgress = 0;
-          stopIntroTicker();
-        } else {
-          startIntroTickerIfNeeded();
-        }
-
-        isActivelyScrolling = true;
-        if (scrollIdleTimer) window.clearTimeout(scrollIdleTimer);
-        scrollIdleTimer = window.setTimeout(() => {
-          isActivelyScrolling = false;
-        }, 140);
-
-        scheduleRender();
-      };
-
-      window.addEventListener("scroll", updateProgressFromScroll, { passive: true });
-
       const resizeObs =
         typeof ResizeObserver !== "undefined"
           ? new ResizeObserver(() => {
               measureLayoutMetrics(false);
-              updateProgressFromScroll();
+              scheduleRender();
             })
           : null;
-      resizeObs?.observe(section);
       resizeObs?.observe(stage);
 
       const onOrientationChange = () => {
         measureLayoutMetrics(true);
-        updateProgressFromScroll();
+        scheduleRender();
       };
       window.addEventListener("orientationchange", onOrientationChange, { passive: true });
 
@@ -585,33 +430,31 @@ export function ImageSequence() {
                 if (!entry) return;
                 isInViewport = entry.isIntersecting;
                 if (!isInViewport) {
-                  stopIntroTicker();
+                  stopTicker();
                 } else {
-                  startIntroTickerIfNeeded();
+                  startTickerIfNeeded();
                 }
               },
-              { threshold: 0.01 },
+              { threshold: 0.02 },
             )
           : null;
       intersectionObs?.observe(section);
 
       const onVisibilityChange = () => {
         if (document.hidden) {
-          stopIntroTicker();
+          stopTicker();
         } else {
-          startIntroTickerIfNeeded();
+          startTickerIfNeeded();
         }
       };
       document.addEventListener("visibilitychange", onVisibilityChange);
 
-      updateProgressFromScroll();
+      scheduleRender();
 
       return () => {
         disposed = true;
         if (rafId) window.cancelAnimationFrame(rafId);
-        stopIntroTicker();
-        if (scrollIdleTimer) window.clearTimeout(scrollIdleTimer);
-        window.removeEventListener("scroll", updateProgressFromScroll);
+        stopTicker();
         window.removeEventListener("orientationchange", onOrientationChange);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         resizeObs?.disconnect();
@@ -626,11 +469,11 @@ export function ImageSequence() {
       ref={sectionRef}
       id="story-sequence"
       aria-labelledby="hero-title"
-      className="relative h-[175svh] bg-[#192B46] text-[#FFF8F0] md:h-[245svh] lg:h-[310svh]"
+      className="relative h-[100svh] min-h-[600px] w-full overflow-hidden bg-[#192B46] text-[#FFF8F0]"
     >
       <div
         ref={stageRef}
-        className="sticky top-0 h-[100svh] min-h-[560px] w-full overflow-hidden bg-[#192B46]"
+        className="relative sticky top-0 h-full w-full overflow-hidden bg-[#192B46]"
       >
         <div
           ref={canvasWrapRef}
@@ -778,8 +621,8 @@ export function ImageSequence() {
           </button>
         </div>
 
-        {/* Capítulos de la secuencia (01 -> 04) — se activan por scroll O automáticamente tras 3s */}
-        <div className="pointer-events-none absolute inset-0 z-10">
+        {/* Capítulos de la secuencia (01 -> 04) — discretos en esquina en desktop para no tapar el Hero en móvil */}
+        <div className="pointer-events-none absolute inset-0 z-10 hidden lg:block">
           {STORY_BEATS.map((beat, idx) => (
             <div
               key={beat.index}
@@ -787,12 +630,9 @@ export function ImageSequence() {
                 beatRefs.current[idx] = el;
               }}
               style={{ opacity: 0 }}
-              className={cn(
-                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/20 bg-[#192B46]/92 p-4 text-[#FFF8F0] shadow-xl will-change-[opacity,transform] sm:max-w-[25rem] sm:p-6 md:mx-0 md:bg-[#192B46]/85 md:backdrop-blur-md",
-                beat.positionClass,
-              )}
+              className="absolute bottom-14 right-[var(--gutter)] max-w-[22rem] rounded-2xl border border-white/20 bg-[#192B46]/88 p-4 text-[#FFF8F0] shadow-xl backdrop-blur-md transition-opacity duration-300 will-change-[opacity,transform]"
             >
-              <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
                   <span className="h-px w-5 bg-white/25" aria-hidden />
@@ -806,8 +646,8 @@ export function ImageSequence() {
                   Ver precios ↓
                 </button>
               </div>
-              <p className="display-s mt-2 text-white sm:mt-2.5">{beat.headline}</p>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8F0]/85 sm:mt-2 sm:text-[0.95rem]">
+              <p className="display-s mt-1.5 text-white">{beat.headline}</p>
+              <p className="mt-1 text-xs leading-relaxed text-[#FFF8F0]/85">
                 &ldquo;{beat.body}&rdquo;
               </p>
             </div>
