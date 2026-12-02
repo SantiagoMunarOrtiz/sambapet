@@ -89,10 +89,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="es"
-      className={`${geist.variable} ${interTight.variable} w-full max-w-full overflow-x-hidden antialiased`}
+      className={`${geist.variable} ${interTight.variable} w-full max-w-full overflow-x-clip antialiased`}
       suppressHydrationWarning
     >
       <head>
+        <link
+          rel="preload"
+          as="image"
+          href="/sequence/mobile/frame_001.webp?v=samba-pet"
+          fetchPriority="high"
+        />
         <script dangerouslySetInnerHTML={{ __html: motionScript }} />
         <script
           type="application/ld+json"
@@ -101,11 +107,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body className="min-h-dvh w-full max-w-full overflow-x-hidden [&:has([data-admin-view])_#site-footer]:hidden">
+      <body className="min-h-dvh w-full max-w-full overflow-x-clip [&:has([data-admin-view])_#site-footer]:hidden">
         <CartProvider>
           <SambaPetExperienceProvider>
             <Header />
-            <main id="main" className="w-full max-w-full overflow-x-hidden">
+            <main id="main" className="w-full max-w-full overflow-x-clip">
               {children}
             </main>
             <Footer />

@@ -789,21 +789,35 @@ export function EnterpriseAdminClient({
   // are never counted as completed purchases or actionable orders until payment is confirmed.
   const [showUncompletedGatewayAttempts, setShowUncompletedGatewayAttempts] = useState(false);
 
+  const isRetiredTestOrder = (o: Snapshot["orders"][number]) =>
+    o.orderNumber === "ORD-2026-000008" ||
+    o.orderNumber === "ORD-2026-000002" ||
+    o.items.some(
+      (it) =>
+        (it.sku ?? "").toUpperCase().startsWith("TEST-MP") ||
+        it.productId === "prod-test-1500",
+    );
+
   const isUncompletedGatewayAttempt = (o: Snapshot["orders"][number]) =>
     (o.paymentProvider === "WOMPI" || o.paymentProvider === "MERCADO_PAGO") &&
     o.paymentStatus === "pending";
 
   const confirmedAndTransferOrders = useMemo(() => {
-    return data.orders.filter((o) => !isUncompletedGatewayAttempt(o));
+    return data.orders.filter(
+      (o) => !isRetiredTestOrder(o) && !isUncompletedGatewayAttempt(o),
+    );
   }, [data.orders]);
 
   const uncompletedGatewayAttempts = useMemo(() => {
-    return data.orders.filter((o) => isUncompletedGatewayAttempt(o));
+    return data.orders.filter(
+      (o) => !isRetiredTestOrder(o) && isUncompletedGatewayAttempt(o),
+    );
   }, [data.orders]);
 
   const ordersRequiringAttention = useMemo(() => {
     return data.orders.filter((o) => {
-      if (o.status === "cancelled" || isUncompletedGatewayAttempt(o)) return false;
+      if (o.status === "cancelled" || isRetiredTestOrder(o) || isUncompletedGatewayAttempt(o))
+        return false;
       const isFullCod =
         o.paymentProvider === "CASH_ON_DELIVERY" &&
         o.codControl?.codPaymentMode !== "COD_SHIPPING_PREPAID";

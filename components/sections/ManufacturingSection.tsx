@@ -145,6 +145,7 @@ export function ManufacturingSection() {
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
+            if (vid.preload === "none") vid.preload = "metadata";
             vid.play().then(() => setIsPlaying(true)).catch(() => undefined);
           } else {
             vid.pause();
@@ -152,7 +153,7 @@ export function ManufacturingSection() {
           }
         }
       },
-      { threshold: 0.25 },
+      { threshold: 0.15, rootMargin: "240px 0px" },
     );
 
     io.observe(vid);
@@ -237,11 +238,10 @@ export function ManufacturingSection() {
                         ref={videoRef}
                         src={activeMedia.videoSrc}
                         poster={activeMedia.posterSrc}
-                        autoPlay
                         muted
                         loop
                         playsInline
-                        preload="metadata"
+                        preload="none"
                         className="h-full w-full object-cover"
                       />
                       <button

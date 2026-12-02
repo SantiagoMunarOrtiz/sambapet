@@ -60,6 +60,11 @@ import {
 } from "../lib/commerce/payments";
 import { getProductRatingSummary } from "../lib/reviews/data";
 import { site } from "../lib/utils/site";
+import {
+  AdaptiveFrameGovernor,
+  refinementOrder,
+  type MobilePerformanceProfile,
+} from "../components/image-sequence/frames";
 
 test("SAMBA PET S.A.S. — Complete Brand, Catalog, Mobile B2C, Wholesale B2B & 6 E2E Journeys Suite", async (t) => {
   await commerceDb.resetToSeed();
@@ -1067,6 +1072,71 @@ test("SAMBA PET S.A.S. — Complete Brand, Catalog, Mobile B2C, Wholesale B2B & 
       commerceDb.read((db) => db.orders.some((o) => o.id === createdTestOrder.id)),
       false,
       "Test order must be permanently removed",
+    );
+  });
+
+  await t.test("11. Automated Mobile First-Section Performance Strategy (Zero-Stutter Sticky Track, AdaptiveFrameGovernor & Off-Thread Decode)", async () => {
+    const mobileProfile: MobilePerformanceProfile = {
+      tier: "MOBILE_BALANCED",
+      isLite: true,
+      isMobileViewport: true,
+      dprCap: 1.2,
+      maxCanvasWidth: 860,
+      frameStride: 2,
+      introFps: 15,
+      introMaxFrame: 24,
+      preloadConcurrency: 2,
+    };
+
+    // 1. Stride-aware refinementOrder loads at most ~55% of frames on mobile while preserving endpoints
+    const orderStride2 = refinementOrder(108, 0, 2);
+    assert.ok(orderStride2.includes(0), "First frame must be loaded");
+    assert.ok(orderStride2.includes(107), "Last frame must be loaded");
+    assert.ok(
+      orderStride2.length <= 56,
+      `Mobile stride=2 should cap preloaded bitmaps to <= 56 frames (got ${orderStride2.length})`,
+    );
+
+    // 2. AdaptiveFrameGovernor automatically steps down resolution & increases stride after 3 slow frames (> 9.5ms)
+    const gov = new AdaptiveFrameGovernor(mobileProfile);
+    assert.equal(gov.recordDrawCost(12.0), false);
+    assert.equal(gov.recordDrawCost(11.5), false);
+    assert.equal(
+      gov.recordDrawCost(14.2),
+      true,
+      "3rd consecutive slow frame must trigger automatic resolution & stride step-down",
+    );
+    assert.ok(gov.dprCap < 1.2, "dprCap must automatically decrease under GPU load");
+    assert.ok(gov.maxCanvasWidth < 860, "maxCanvasWidth must automatically decrease under GPU load");
+    assert.equal(gov.frameStride, 3, "frameStride must automatically increase under GPU load");
+
+    // 3. Static verification of ImageSequence.tsx and layout.tsx mobile scroll optimizations
+    const seqSource = fs.readFileSync(
+      path.resolve(process.cwd(), "components/image-sequence/ImageSequence.tsx"),
+      "utf8",
+    );
+    assert.ok(
+      seqSource.includes("sticky top-0"),
+      "ImageSequence stage must use native GPU-composited sticky top-0",
+    );
+    assert.equal(
+      seqSource.includes("pin: stage"),
+      false,
+      "ImageSequence must not use main-thread JS pin: stage that blocks mobile touch scrolling",
+    );
+    assert.ok(
+      seqSource.includes("img.decode"),
+      "ImageSequence must pre-decode frames off the main thread via img.decode()",
+    );
+
+    const layoutSource = fs.readFileSync(
+      path.resolve(process.cwd(), "app/layout.tsx"),
+      "utf8",
+    );
+    assert.equal(
+      layoutSource.includes("overflow-x-hidden"),
+      false,
+      "layout.tsx must use overflow-x-clip instead of overflow-x-hidden so mobile touch scroll and sticky positioning never lock",
     );
   });
 });

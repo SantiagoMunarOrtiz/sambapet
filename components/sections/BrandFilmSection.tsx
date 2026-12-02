@@ -124,6 +124,7 @@ export function BrandFilmSection() {
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
+            if (vid.preload === "none") vid.preload = "metadata";
             vid.play().then(() => setVideoPlaying(true)).catch(() => undefined);
           } else {
             vid.pause();
@@ -131,7 +132,7 @@ export function BrandFilmSection() {
           }
         }
       },
-      { threshold: 0.25 },
+      { threshold: 0.15, rootMargin: "240px 0px" },
     );
 
     io.observe(vid);
@@ -202,11 +203,10 @@ export function BrandFilmSection() {
                 ref={showcaseVideoRef}
                 src="/video/video-intro.mp4"
                 poster="/images/video-posters/video-intro-poster.webp"
-                autoPlay
                 muted
                 loop
                 playsInline
-                preload="metadata"
+                preload="none"
                 className="h-full w-full object-cover"
               />
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111E33]/80 via-transparent to-transparent" />
