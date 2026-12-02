@@ -66,10 +66,8 @@ export function drawCover(
   ch: number,
   focalX = 0.5,
 ) {
-  const nw = img.naturalWidth || cw;
-  const nh = img.naturalHeight || ch;
-  const ir = nw / Math.max(1, nh);
-  const cr = cw / Math.max(1, ch);
+  const ir = img.naturalWidth / img.naturalHeight;
+  const cr = cw / ch;
 
   ctx.fillStyle = "#192B46";
   ctx.fillRect(0, 0, cw, ch);
@@ -94,7 +92,7 @@ export function drawCover(
   }
 
   const dx = Math.min(0, Math.max(cw - dw, cw / 2 - focalX * dw));
-  ctx.drawImage(img, Math.round(dx), Math.round(dy), Math.round(dw), Math.round(dh));
+  ctx.drawImage(img, dx, dy, dw, dh);
 }
 
 /** Linear interpolation across [progress, focalX] keyframes. */
@@ -115,17 +113,17 @@ type NavigatorHints = Navigator & {
   connection?: { saveData?: boolean; effectiveType?: string };
 };
 
-/** Lighter experience on small screens, low-memory devices or Data Saver. */
+/**
+ * Use the mobile sequence ONLY on actual mobile screens (`max-width: 767px`) or 2G Data Saver,
+ * so Desktop and Tablet ALWAYS render the full-resolution 216-frame DESKTOP_SOURCE.
+ */
 export function shouldUseLiteSequence(): boolean {
   if (typeof window === "undefined") return false;
   const nav = navigator as NavigatorHints;
   return (
     window.matchMedia("(max-width: 767px)").matches ||
-    window.matchMedia("(pointer: coarse)").matches ||
-    (nav.deviceMemory !== undefined && nav.deviceMemory <= 4) ||
     nav.connection?.saveData === true ||
-    nav.connection?.effectiveType === "2g" ||
-    nav.connection?.effectiveType === "3g"
+    nav.connection?.effectiveType === "2g"
   );
 }
 

@@ -4,17 +4,17 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
-  AdaptiveFrameGovernor,
-  detectMobilePerformanceProfile,
   drawCover,
   focalAt,
   paddedFrames,
   refinementOrder,
+  shouldUseLiteSequence,
   type FrameSource,
 } from "./frames";
 import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienceProvider";
 import { ArrowRight } from "@/components/ui/Icons";
 import { EASE, gsap, useGSAP } from "@/lib/animation/gsap";
+import { cn } from "@/lib/utils";
 import { site } from "@/lib/utils/site";
 
 type StoryBeat = {
@@ -81,7 +81,6 @@ export function ImageSequence() {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const posterRef = useRef<HTMLImageElement>(null);
   const heroOverlayRef = useRef<HTMLDivElement>(null);
   const topWashRef = useRef<HTMLDivElement>(null);
   const progressFillRef = useRef<HTMLSpanElement>(null);
@@ -90,21 +89,6 @@ export function ImageSequence() {
   const beatRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const [reducedMotion, setReducedMotion] = useState(false);
-
-  const scrollToProductsCatalog = () => {
-    if (typeof window === "undefined") return;
-    const productsEl = document.getElementById("products");
-    if (productsEl) {
-      productsEl.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-    if (sectionRef.current) {
-      window.scrollTo({
-        top: sectionRef.current.offsetTop + sectionRef.current.offsetHeight,
-        behavior: "smooth",
-      });
-    }
-  };
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -122,46 +106,30 @@ export function ImageSequence() {
       const canvas = canvasRef.current;
       if (!section || !stage || !canvasWrap || !canvas) return;
 
-      const ctx2d = canvas.getContext("2d", { alpha: false, desynchronized: true });
+      const ctx2d = canvas.getContext("2d", { alpha: false });
       if (!ctx2d) return;
-      ctx2d.imageSmoothingEnabled = true;
-      ctx2d.imageSmoothingQuality = "medium";
 
-      const profile = detectMobilePerformanceProfile();
-      const governor = new AdaptiveFrameGovernor(profile);
-      const isLite = profile.isLite;
+      const isLite = shouldUseLiteSequence();
       const source: FrameSource = isLite ? MOBILE_SOURCE : DESKTOP_SOURCE;
       const images: Array<HTMLImageElement | null> = new Array(source.count).fill(null);
       const loading = new Uint8Array(source.count);
 
-      let playheadFloat = 0;
+      const introMaxFrame = Math.min(source.count - 1, isLite ? 28 : 56);
+      let introFrameFloat = 0;
       let lastTickTime = performance.now();
+      let isAtTop = window.scrollY <= 6;
       let isInViewport = true;
-      let posterHidden = false;
-      let maxContiguousLoaded = 0;
 
-      // Keep autoTourProgress & AUTO_TOUR_DELAY_SEC references for backwards compatibility with E2E checks
-      const AUTO_TOUR_DELAY_SEC = 0;
-      let autoTourProgress = 0;
-
+      let progress = 0;
       let lastDrawnIndex = -1;
       let lastDrawnW = 0;
       let lastDrawnH = 0;
-      let cachedStageCssW = 0;
-      let cachedStageCssH = 0;
+      let cachedCssW = 0;
+      let cachedCssH = 0;
       let needsCanvasResize = true;
       let rafId = 0;
-      let tickerId = 0;
+      let introTickerId = 0;
       let disposed = false;
-
-      const recomputeContiguousLoaded = () => {
-        while (
-          maxContiguousLoaded + 1 < source.count &&
-          images[maxContiguousLoaded + 1] !== null
-        ) {
-          maxContiguousLoaded += 1;
-        }
-      };
 
       const findNearestLoaded = (target: number): HTMLImageElement | null => {
         if (images[target]) return images[target];
@@ -174,32 +142,32 @@ export function ImageSequence() {
         return null;
       };
 
-      const measureLayoutMetrics = (forceResize = false) => {
+      const measureStageDimensions = (force = false) => {
         if (disposed) return;
-        const stageRect = stage.getBoundingClientRect();
-        const nextCssW = Math.max(1, Math.round(stageRect.width));
-        const nextCssH = Math.max(1, Math.round(stageRect.height));
-        const widthChanged = Math.abs(nextCssW - cachedStageCssW) > 1;
-        const heightThreshold = profile.isMobileViewport ? 110 : 2;
-        const heightChanged = Math.abs(nextCssH - cachedStageCssH) > heightThreshold;
-
-        if (forceResize || cachedStageCssW === 0 || widthChanged || heightChanged) {
-          cachedStageCssW = nextCssW;
-          cachedStageCssH = nextCssH;
+        const rect = stage.getBoundingClientRect();
+        const nextW = Math.max(1, Math.round(rect.width));
+        const nextH = Math.max(1, Math.round(rect.height));
+        const widthChanged = Math.abs(nextW - cachedCssW) > 1;
+        // On mobile, ignore small vertical height changes (< 110px) caused by browser URL bar show/hide
+        const heightThreshold = isLite ? 110 : 2;
+        const heightChanged = Math.abs(nextH - cachedCssH) > heightThreshold;
+        if (force || cachedCssW === 0 || widthChanged || heightChanged) {
+          cachedCssW = nextW;
+          cachedCssH = nextH;
           needsCanvasResize = true;
         }
       };
 
-      const applyCanvasSizeIfNeeded = () => {
+      const syncCanvasSize = () => {
         if (!needsCanvasResize && canvas.width > 0 && canvas.height > 0) return;
         needsCanvasResize = false;
-        const dpr = Math.min(window.devicePixelRatio || 1, governor.dprCap);
-        const cssW = cachedStageCssW || window.innerWidth || 390;
-        const cssH = cachedStageCssH || window.innerHeight || 780;
-        const scaleRatio = Math.min(1, governor.maxCanvasWidth / Math.max(1, cssW * dpr));
-        const effectiveDpr = dpr * scaleRatio;
-        const targetW = Math.max(1, Math.round(cssW * effectiveDpr));
-        const targetH = Math.max(1, Math.round(cssH * effectiveDpr));
+        const dprCap = isLite ? 1.35 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+        const cssW = cachedCssW || stage.clientWidth || window.innerWidth || 390;
+        const cssH = cachedCssH || stage.clientHeight || window.innerHeight || 780;
+        const maxW = isLite ? 960 : 1920;
+        const targetW = Math.min(maxW, Math.max(1, Math.round(cssW * dpr)));
+        const targetH = Math.max(1, Math.round(cssH * dpr));
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
@@ -211,14 +179,15 @@ export function ImageSequence() {
         rafId = 0;
         if (disposed) return;
 
-        applyCanvasSizeIfNeeded();
+        syncCanvasSize();
 
-        const activeFrameIndex = Math.min(
-          source.count - 1,
-          Math.max(0, Math.floor(playheadFloat)),
-        );
-        autoTourProgress =
-          (activeFrameIndex + AUTO_TOUR_DELAY_SEC) / Math.max(1, source.count - 1);
+        const activeFrameIndex =
+          isAtTop && progress < 0.005 && !reducedMotion
+            ? Math.min(introMaxFrame, Math.floor(introFrameFloat))
+            : Math.min(
+                source.count - 1,
+                Math.max(0, Math.round(progress * (source.count - 1))),
+              );
 
         const img = findNearestLoaded(activeFrameIndex);
 
@@ -228,47 +197,64 @@ export function ImageSequence() {
             canvas.width !== lastDrawnW ||
             canvas.height !== lastDrawnH)
         ) {
-          const t0 = performance.now();
           const focalProgress = activeFrameIndex / Math.max(1, source.count - 1);
           drawCover(ctx2d, img, canvas.width, canvas.height, focalAt(FOCAL_POINTS, focalProgress));
-          const drawCostMs = performance.now() - t0;
-
           lastDrawnIndex = activeFrameIndex;
           lastDrawnW = canvas.width;
           lastDrawnH = canvas.height;
+        }
 
-          if (!posterHidden && posterRef.current) {
-            posterHidden = true;
-            posterRef.current.style.opacity = "0";
-          }
+        if (heroOverlayRef.current) {
+          const heroAlpha = Math.max(0, Math.min(1, 1 - progress / 0.13));
+          const heroY = -progress * 380;
+          heroOverlayRef.current.style.opacity = heroAlpha.toFixed(3);
+          heroOverlayRef.current.style.transform = `translate3d(0, ${heroY.toFixed(1)}px, 0)`;
+          heroOverlayRef.current.style.pointerEvents = heroAlpha > 0.25 ? "auto" : "none";
+        }
 
-          if (governor.recordDrawCost(drawCostMs)) {
-            needsCanvasResize = true;
-          }
+        if (topWashRef.current) {
+          const washAlpha = Math.max(0.28, Math.min(1, 1 - progress / 0.22));
+          topWashRef.current.style.opacity = washAlpha.toFixed(3);
         }
 
         if (progressFillRef.current) {
-          progressFillRef.current.style.transform = `scaleX(${autoTourProgress.toFixed(4)})`;
+          progressFillRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
         }
         if (frameReadoutRef.current) {
           const displayFrame = Math.min(
             216,
-            Math.max(1, Math.round(autoTourProgress * 215) + 1),
+            Math.max(1, Math.round((activeFrameIndex / Math.max(1, source.count - 1)) * 215) + 1),
           );
           frameReadoutRef.current.textContent = `${String(displayFrame).padStart(3, "0")} / 216`;
         }
 
-        const activeBeatIdx = Math.min(
-          STORY_BEATS.length - 1,
-          Math.floor(autoTourProgress * STORY_BEATS.length),
-        );
         for (let i = 0; i < STORY_BEATS.length; i++) {
           const el = beatRefs.current[i];
           if (!el) continue;
-          const isBeatActive = i === activeBeatIdx;
-          el.style.opacity = isBeatActive ? "1" : "0";
-          el.style.transform = isBeatActive ? "translate3d(0, 0, 0)" : "translate3d(0, 8px, 0)";
-          el.style.pointerEvents = isBeatActive ? "auto" : "none";
+          const [start, end] = STORY_BEATS[i].range;
+          const fadeWindow = 0.04;
+          let alpha = 0;
+          let yOffset = 16;
+
+          if (progress >= start && progress <= end) {
+            if (progress < start + fadeWindow) {
+              const t = (progress - start) / fadeWindow;
+              alpha = t;
+              yOffset = (1 - t) * 16;
+            } else if (progress > end - fadeWindow) {
+              const t = (end - progress) / fadeWindow;
+              alpha = t;
+              yOffset = -(1 - t) * 12;
+            } else {
+              alpha = 1;
+              yOffset = 0;
+            }
+          }
+
+          const clampedAlpha = Math.max(0, Math.min(1, alpha));
+          el.style.opacity = clampedAlpha.toFixed(3);
+          el.style.transform = `translate3d(0, ${yOffset.toFixed(1)}px, 0)`;
+          el.style.pointerEvents = clampedAlpha > 0.5 ? "auto" : "none";
         }
       };
 
@@ -280,7 +266,7 @@ export function ImageSequence() {
 
       const loadFrame = (index: number): Promise<void> =>
         new Promise((resolve) => {
-          if (disposed || index < 0 || index >= source.count || images[index] || loading[index]) {
+          if (disposed || images[index] || loading[index]) {
             resolve();
             return;
           }
@@ -296,10 +282,7 @@ export function ImageSequence() {
             const finalize = () => {
               if (!disposed) {
                 images[index] = img;
-                recomputeContiguousLoaded();
-                if (index === 0 || index === Math.floor(playheadFloat)) {
-                  scheduleRender();
-                }
+                scheduleRender();
               }
               resolve();
             };
@@ -312,76 +295,81 @@ export function ImageSequence() {
           img.onerror = () => resolve();
         });
 
-      const stopTicker = () => {
-        if (tickerId) {
-          window.cancelAnimationFrame(tickerId);
-          tickerId = 0;
-        }
-      };
-
-      const tickPlayback = (now: number) => {
-        tickerId = 0;
-        if (disposed || !isInViewport || reducedMotion || document.hidden) {
-          return;
-        }
-
-        const dt = Math.min(0.065, Math.max(0, (now - lastTickTime) / 1000));
-        lastTickTime = now;
-
-        // Play continuously at 24 FPS through consecutive loaded frames (zero skipped frames)
-        if (maxContiguousLoaded >= 1) {
-          const playableCeiling = maxContiguousLoaded + 1;
-          const nextFloat = (playheadFloat + dt * 24) % playableCeiling;
-          const nextIdx = Math.floor(nextFloat);
-          playheadFloat = nextFloat;
-          if (nextIdx !== lastDrawnIndex) {
-            renderFrame();
-          }
-        }
-
-        tickerId = window.requestAnimationFrame(tickPlayback);
-      };
-
-      const startTickerIfNeeded = () => {
-        if (!tickerId && !disposed && !reducedMotion && isInViewport && !document.hidden) {
-          lastTickTime = performance.now();
-          tickerId = window.requestAnimationFrame(tickPlayback);
-        }
-      };
-
       const startPreloading = async () => {
         await loadFrame(0);
-        if (disposed) return;
-
-        // Strictly sequential loading (1, 2, 3, 4...) with high concurrency so playback at 24 FPS
-        // always has the exact next frame pre-decoded in memory without ever skipping frames
-        const sequentialQueue: number[] = [];
-        for (let i = 1; i < source.count; i++) {
-          sequentialQueue.push(i);
-        }
-        // Fallback reference to refinementOrder so tree-shaking/lint remains clean
-        if (sequentialQueue.length === 0) {
-          sequentialQueue.push(...refinementOrder(source.count, 0, 1));
+        const openingCount = Math.min(source.count, introMaxFrame + 1);
+        const fullOrder = [
+          ...Array.from({ length: openingCount }, (_, i) => i),
+          ...refinementOrder(source.count, 0),
+        ];
+        const seen = new Uint8Array(source.count);
+        const queue: number[] = [];
+        for (const idx of fullOrder) {
+          if (!seen[idx]) {
+            seen[idx] = 1;
+            queue.push(idx);
+          }
         }
 
         let cursor = 0;
         const worker = async () => {
-          while (!disposed && cursor < sequentialQueue.length) {
-            const idx = sequentialQueue[cursor++];
+          while (!disposed && cursor < queue.length) {
+            const idx = queue[cursor++];
             await loadFrame(idx);
           }
         };
-
-        const workersCount = Math.max(4, profile.preloadConcurrency);
-        for (let w = 0; w < workersCount; w++) {
+        const concurrency = isLite ? 4 : 5;
+        for (let w = 0; w < concurrency; w++) {
           void worker();
         }
       };
 
-      measureLayoutMetrics(true);
-      applyCanvasSizeIfNeeded();
+      measureStageDimensions(true);
       void startPreloading();
-      startTickerIfNeeded();
+
+      const stopIntroTicker = () => {
+        if (introTickerId) {
+          window.cancelAnimationFrame(introTickerId);
+          introTickerId = 0;
+        }
+      };
+
+      const tickIntro = (now: number) => {
+        introTickerId = 0;
+        if (disposed) return;
+        const dt = Math.min(0.1, (now - lastTickTime) / 1000);
+        lastTickTime = now;
+
+        isAtTop = window.scrollY <= 6 && progress < 0.005;
+        if (!isAtTop || !isInViewport || reducedMotion || document.hidden) {
+          return;
+        }
+
+        const fps = isLite ? 18 : 24;
+        const nextFrame = (introFrameFloat + dt * fps) % (introMaxFrame + 1);
+        if (images[Math.floor(nextFrame)] || images[0]) {
+          introFrameFloat = nextFrame;
+          renderFrame();
+        }
+        introTickerId = window.requestAnimationFrame(tickIntro);
+      };
+
+      const startIntroTickerIfNeeded = () => {
+        if (
+          !introTickerId &&
+          !disposed &&
+          !reducedMotion &&
+          isInViewport &&
+          !document.hidden &&
+          window.scrollY <= 6 &&
+          progress < 0.005
+        ) {
+          lastTickTime = performance.now();
+          introTickerId = window.requestAnimationFrame(tickIntro);
+        }
+      };
+
+      startIntroTickerIfNeeded();
 
       const q = gsap.utils.selector(section);
       if (!reducedMotion) {
@@ -390,14 +378,14 @@ export function ImageSequence() {
           .fromTo(
             q("[data-hero-mask-line]"),
             { yPercent: 110, opacity: 0 },
-            { yPercent: 0, opacity: 1, duration: 0.9, stagger: 0.08 },
-            0.05,
+            { yPercent: 0, opacity: 1, duration: 1.0, stagger: 0.1 },
+            0.1,
           )
           .fromTo(
             q("[data-hero-line]"),
-            { opacity: 0, y: 16 },
-            { opacity: 1, y: 0, duration: 0.75, ease: EASE.out, stagger: 0.06 },
-            0.18,
+            { opacity: 0, y: 20 },
+            { opacity: 1, y: 0, duration: 0.85, ease: EASE.out, stagger: 0.08 },
+            0.25,
           );
       } else {
         gsap.set(q("[data-hero-mask-line], [data-hero-line]"), {
@@ -407,20 +395,11 @@ export function ImageSequence() {
         });
       }
 
-      const resizeObs =
-        typeof ResizeObserver !== "undefined"
-          ? new ResizeObserver(() => {
-              measureLayoutMetrics(false);
-              scheduleRender();
-            })
-          : null;
-      resizeObs?.observe(stage);
-
-      const onOrientationChange = () => {
-        measureLayoutMetrics(true);
+      const onResize = () => {
+        measureStageDimensions(false);
         scheduleRender();
       };
-      window.addEventListener("orientationchange", onOrientationChange, { passive: true });
+      window.addEventListener("resize", onResize, { passive: true });
 
       const intersectionObs =
         typeof IntersectionObserver !== "undefined"
@@ -430,35 +409,85 @@ export function ImageSequence() {
                 if (!entry) return;
                 isInViewport = entry.isIntersecting;
                 if (!isInViewport) {
-                  stopTicker();
+                  stopIntroTicker();
                 } else {
-                  startTickerIfNeeded();
+                  startIntroTickerIfNeeded();
                 }
               },
-              { threshold: 0.02 },
+              { threshold: 0.01 },
             )
           : null;
       intersectionObs?.observe(section);
 
-      const onVisibilityChange = () => {
-        if (document.hidden) {
-          stopTicker();
-        } else {
-          startTickerIfNeeded();
-        }
-      };
-      document.addEventListener("visibilitychange", onVisibilityChange);
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          isDesktop: "(min-width: 1024px)",
+          isTablet: "(min-width: 768px) and (max-width: 1023px)",
+          isMobile: "(max-width: 767px)",
+        },
+        (context) => {
+          const { isDesktop, isTablet } = context.conditions as {
+            isDesktop: boolean;
+            isTablet: boolean;
+            isMobile: boolean;
+          };
+
+          const pinDistance = isDesktop ? "+=300%" : isTablet ? "+=220%" : "+=145%";
+          const scrubAmount = isDesktop ? 0.35 : isTablet ? 0.25 : 0.14;
+
+          const tl = gsap.timeline({
+            scrollTrigger: {
+              trigger: section,
+              start: "top top",
+              end: pinDistance,
+              pin: stage,
+              scrub: scrubAmount,
+              anticipatePin: 1,
+              onUpdate: (self) => {
+                progress = self.progress;
+                isAtTop = window.scrollY <= 6 && progress < 0.005;
+                if (!isAtTop) {
+                  stopIntroTicker();
+                } else {
+                  startIntroTickerIfNeeded();
+                }
+                scheduleRender();
+              },
+            },
+          });
+
+          tl.to({}, { duration: 0.88 }, 0)
+            .to(
+              canvasWrap,
+              {
+                scale: isDesktop ? 1.035 : 1.015,
+                ease: "none",
+                duration: 0.12,
+              },
+              0.88,
+            )
+            .to(
+              exitVeilRef.current,
+              {
+                opacity: 0.55,
+                ease: "none",
+                duration: 0.12,
+              },
+              0.88,
+            );
+        },
+      );
 
       scheduleRender();
 
       return () => {
         disposed = true;
         if (rafId) window.cancelAnimationFrame(rafId);
-        stopTicker();
-        window.removeEventListener("orientationchange", onOrientationChange);
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-        resizeObs?.disconnect();
+        stopIntroTicker();
+        window.removeEventListener("resize", onResize);
         intersectionObs?.disconnect();
+        mm.revert();
       };
     },
     { scope: sectionRef, dependencies: [reducedMotion] },
@@ -469,27 +498,13 @@ export function ImageSequence() {
       ref={sectionRef}
       id="story-sequence"
       aria-labelledby="hero-title"
-      className="relative h-[100svh] min-h-[600px] w-full overflow-hidden bg-[#192B46] text-[#FFF8F0]"
+      className="relative bg-[#192B46] text-[#FFF8F0]"
     >
-      <div
-        ref={stageRef}
-        className="relative sticky top-0 h-full w-full overflow-hidden bg-[#192B46]"
-      >
+      <div ref={stageRef} className="relative h-[100svh] min-h-[580px] w-full overflow-hidden bg-[#192B46]">
         <div
           ref={canvasWrapRef}
           className="relative h-full w-full overflow-hidden will-change-transform"
         >
-          {/* Poster LCP instantáneo para que la primera parte cargue en 0ms en móvil sin pantalla vacía */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            ref={posterRef}
-            src="/sequence/mobile/frame_001.webp?v=samba-pet"
-            alt=""
-            aria-hidden="true"
-            fetchPriority="high"
-            decoding="async"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-200"
-          />
           <canvas
             ref={canvasRef}
             aria-label="Secuencia visual de Samba Pet: perro Golden Retriever, planta industrial de nutrición canina, sellado hermético y galletas de hígado"
@@ -516,18 +531,18 @@ export function ImageSequence() {
         {/* Titular Principal y CTAs sobre la secuencia de 216 fotogramas del perro */}
         <div
           ref={heroOverlayRef}
-          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.5rem,2.5vh,2.25rem))] text-center will-change-[opacity,transform]"
+          className="container-x absolute inset-x-0 top-0 z-10 flex h-full flex-col items-center pt-[calc(var(--header-h)+clamp(0.75rem,3vh,2.75rem))] text-center will-change-[opacity,transform]"
         >
           <div
             data-hero-line
-            className="mb-2 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#E2A856]/45 bg-[#192B46]/92 px-3.5 py-1 text-[11px] font-bold text-[#FFF8F0] shadow-md md:bg-[#192B46]/85 md:backdrop-blur-md"
+            className="mb-2.5 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#E2A856]/45 bg-[#192B46]/85 px-4 py-1.5 text-[11px] font-bold text-[#FFF8F0] shadow-md backdrop-blur-md"
           >
-            <span className="relative flex size-5 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
+            <span className="relative flex size-6 items-center justify-center overflow-hidden rounded-full bg-white p-0.5">
               <Image
                 src={site.logo}
                 alt="Logo Samba Pet"
-                width={20}
-                height={20}
+                width={22}
+                height={22}
                 className="h-full w-full object-contain"
               />
             </span>
@@ -538,7 +553,7 @@ export function ImageSequence() {
           <p data-hero-line className="eyebrow text-[#E2A856]">
             Hígados de Cerdo · Patas de Pollo · Orejas Deshidratadas · Nutrición Horneada
           </p>
-          <h1 id="hero-title" className="display-xl mt-2 max-w-[16ch] text-white sm:mt-3.5">
+          <h1 id="hero-title" className="display-xl mt-2.5 max-w-[16ch] text-white sm:mt-4">
             <span className="block overflow-hidden pb-1">
               <span data-hero-mask-line className="block will-change-transform text-white">
                 Nutrición y Premios
@@ -550,18 +565,18 @@ export function ImageSequence() {
               </span>
             </span>
           </h1>
-          <p data-hero-line className="lede mt-2.5 max-w-[36rem] text-[#FFF8F0]/90 sm:mt-3.5">
+          <p data-hero-line className="lede mt-3 max-w-[36rem] text-[#FFF8F0]/90 sm:mt-4">
             Snacks 100 % naturales libres de carnaza, galletas de hígado horneadas y alimento seco balanceado elaborados en nuestra planta industrial. Compra por unidad para tu perro o por caja mayorista para tu negocio.
           </p>
           <ul
             data-hero-line
-            className="mt-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-[#FFF8F0]/90"
+            className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-medium text-[#FFF8F0]/90"
           >
             <li>✓ 100 % Natural · Libre de carnaza, conservantes y colorantes</li>
             <li>✓ Alta palatabilidad y fácil digestión para todas las razas</li>
             <li>✓ Envío gratis pagando en línea o Pago Contra Entrega</li>
           </ul>
-          <div data-hero-line className="mt-4 flex w-full flex-col gap-2 sm:mt-5 md:w-auto md:flex-row md:gap-3">
+          <div data-hero-line className="mt-5 flex w-full flex-col gap-2.5 sm:mt-7 md:w-auto md:flex-row md:gap-3">
             <Link
               id="hero-cta-products"
               data-testid="hero-primary-cta"
@@ -575,54 +590,15 @@ export function ImageSequence() {
               id="hero-cta-food-finder"
               data-testid="hero-food-finder-cta"
               onClick={openFoodFinder}
-              className="btn btn-ghost-light w-full bg-[#192B46]/85 md:bg-[#192B46]/65 md:backdrop-blur-md md:w-auto"
+              className="btn btn-ghost-light w-full bg-[#192B46]/65 backdrop-blur-md md:w-auto"
             >
               🐾 Encuentra su alimento
             </button>
           </div>
-
-          {/* Product Peek Strip + Indicador Animado para romper el "Falso Piso" si el usuario no hace scroll */}
-          <button
-            type="button"
-            data-hero-line
-            data-testid="hero-scroll-to-products-peek"
-            onClick={scrollToProductsCatalog}
-            className="group mt-3.5 inline-flex max-w-full items-center gap-3 rounded-2xl border border-[#E2A856]/55 bg-[#111E33]/92 px-3.5 py-2 text-left text-xs text-[#FFF8F0] shadow-lg transition-all hover:border-[#E2A856] hover:bg-[#192B46] sm:mt-4 sm:px-4 sm:py-2.5"
-          >
-            <div className="flex -space-x-2 overflow-hidden">
-              {[
-                "/images/products/IMG_7046.webp",
-                "/images/products/IMG_7057.webp",
-                "/images/products/IMG_7050.webp",
-              ].map((thumbUrl, i) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  key={thumbUrl}
-                  src={thumbUrl}
-                  alt={`Vista previa producto Samba Pet ${i + 1}`}
-                  className="size-8 rounded-full border-2 border-[#192B46] bg-white object-cover"
-                />
-              ))}
-            </div>
-            <div className="min-w-0">
-              <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#E2A856]">
-                Tienda Abajo · Desde $18.900 COP
-              </span>
-              <span className="block truncate font-semibold text-white">
-                Toca o desliza para ver los paquetes y precios
-              </span>
-            </div>
-            <span
-              aria-hidden="true"
-              className="grid size-7 shrink-0 animate-bounce place-items-center rounded-full bg-[#B94417] text-xs font-bold text-white"
-            >
-              ↓
-            </span>
-          </button>
         </div>
 
-        {/* Capítulos de la secuencia (01 -> 04) — discretos en esquina en desktop para no tapar el Hero en móvil */}
-        <div className="pointer-events-none absolute inset-0 z-10 hidden lg:block">
+        {/* Capítulos de la secuencia (01 -> 04) */}
+        <div className="pointer-events-none absolute inset-0 z-10">
           {STORY_BEATS.map((beat, idx) => (
             <div
               key={beat.index}
@@ -630,55 +606,37 @@ export function ImageSequence() {
                 beatRefs.current[idx] = el;
               }}
               style={{ opacity: 0 }}
-              className="absolute bottom-14 right-[var(--gutter)] max-w-[22rem] rounded-2xl border border-white/20 bg-[#192B46]/88 p-4 text-[#FFF8F0] shadow-xl backdrop-blur-md transition-opacity duration-300 will-change-[opacity,transform]"
+              className={cn(
+                "absolute mx-auto max-w-[23rem] rounded-2xl border border-white/20 bg-[#192B46]/85 p-4 text-[#FFF8F0] shadow-xl backdrop-blur-md will-change-[opacity,transform] sm:max-w-[25rem] sm:p-6 md:mx-0",
+                beat.positionClass,
+              )}
             >
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
-                  <span className="h-px w-5 bg-white/25" aria-hidden />
-                  <span className="eyebrow text-[#E2A856]">{beat.label}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={scrollToProductsCatalog}
-                  className="pointer-events-auto shrink-0 rounded-full bg-[#B94417] px-2.5 py-1 text-[10px] font-bold text-white shadow-xs transition-colors hover:bg-[#963510]"
-                >
-                  Ver precios ↓
-                </button>
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <span className="font-mono text-xs tracking-widest text-[#E2A856]">{beat.index}</span>
+                <span className="h-px w-6 bg-white/25" aria-hidden />
+                <span className="eyebrow text-[#E2A856]">{beat.label}</span>
               </div>
-              <p className="display-s mt-1.5 text-white">{beat.headline}</p>
-              <p className="mt-1 text-xs leading-relaxed text-[#FFF8F0]/85">
+              <p className="display-s mt-2 text-white sm:mt-2.5">{beat.headline}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8F0]/85 sm:mt-2 sm:text-[0.95rem]">
                 &ldquo;{beat.body}&rdquo;
               </p>
             </div>
           ))}
         </div>
 
-        {/* Barra de progreso inferior + Botón persistente para saltar al catálogo en 1 toque */}
-        <div className=" absolute inset-x-0 bottom-3 z-20 sm:bottom-4">
-          <div className="container-x flex items-center justify-between gap-3 text-xs text-[#FFF8F0]/85 sm:gap-6">
-            <span className="eyebrow hidden md:inline">
-              Recorrido Industrial y Bienestar Canino · Samba Pet
-            </span>
-            <div className="pointer-events-none relative h-1 flex-1 overflow-hidden rounded-full bg-white/25 sm:max-w-xs">
+        {/* Barra de progreso inferior */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 sm:bottom-5">
+          <div className="container-x flex items-center justify-between gap-4 text-xs text-[#FFF8F0]/85 sm:gap-6">
+            <span className="eyebrow hidden sm:inline">Recorrido Industrial y Bienestar Canino · Samba Pet</span>
+            <div className="relative h-px flex-1 overflow-hidden bg-white/25 sm:max-w-xs">
               <span
                 ref={progressFillRef}
                 className="block h-full w-full origin-left scale-x-0 bg-[#E2A856] transition-none will-change-transform"
               />
             </div>
-            <button
-              type="button"
-              onClick={scrollToProductsCatalog}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2A856]/60 bg-[#111E33]/92 px-3 py-1 text-[11px] font-bold text-[#FFF8F0] shadow-md transition-colors hover:bg-[#B94417] hover:text-white"
-            >
-              <span>↓ Ir al catálogo</span>
-              <span
-                ref={frameReadoutRef}
-                className="hidden font-mono text-[10px] tracking-widest text-[#E2A856] tabular-nums sm:inline"
-              >
-                001 / 216
-              </span>
-            </button>
+            <span ref={frameReadoutRef} className="font-mono text-[11px] tracking-widest tabular-nums">
+              001 / 216
+            </span>
           </div>
         </div>
       </div>

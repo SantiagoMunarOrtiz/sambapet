@@ -93,12 +93,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <head>
-        <link
-          rel="preload"
-          as="image"
-          href="/sequence/mobile/frame_001.webp?v=samba-pet"
-          fetchPriority="high"
-        />
         <script dangerouslySetInnerHTML={{ __html: motionScript }} />
         <script
           type="application/ld+json"
