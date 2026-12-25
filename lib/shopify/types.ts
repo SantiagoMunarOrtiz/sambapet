@@ -109,6 +109,8 @@ export type CartLine = {
   cost: { totalAmount: Money };
   merchandise: {
     id: string;
+    sku?: string;
+    unitsPerPack?: number;
     title: string;
     selectedOptions: SelectedOption[];
     image: ShopImage | null;

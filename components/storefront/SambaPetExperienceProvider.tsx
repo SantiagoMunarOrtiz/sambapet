@@ -18,6 +18,7 @@ import {
   submitCustomerReviewAction,
 } from "@/app/actions/commerce";
 import { useCart } from "@/components/cart/CartProvider";
+import { SAMBAPET_CONSENT_KEY } from "@/components/layout/ShopifyAnalytics";
 import {
   CheckIcon,
   CloseIcon,
@@ -25,16 +26,23 @@ import {
   VerifiedBadgeIcon,
 } from "@/components/ui/Icons";
 import type { CustomerReview } from "@/lib/commerce/types";
-import { cn } from "@/lib/utils";
+import {
+  cn,
+  describePresentationCtaLabel,
+  resolveFoodFinderMatches,
+  type FoodFinderGoalId,
+  type FoodFinderLifeStageId,
+} from "@/lib/utils";
 
-export type DogLifeStageId = "PUPPY_SMALL" | "ADULT_MEDIUM_LARGE" | "ALL_STAGES";
-export type DogFoodGoalId = "DAILY_FOOD" | "TREATS" | "BOTH";
+export type DogLifeStageId = FoodFinderLifeStageId;
+export type DogFoodGoalId = FoodFinderGoalId;
 
 export interface CatalogFoodFinderVariant {
   id: string;
   sku: string;
   title: string;
   shortLabel: string;
+  unitsPerPack: number;
   weightGrams: number;
   weightLabel: string;
   priceCop: number;
@@ -48,6 +56,7 @@ export interface CatalogFoodFinderItem {
   sku: string;
   title: string;
   category: "Alimento Seco" | "Snacks y Galletas";
+  isBundle?: boolean;
   lifeStages: DogLifeStageId[];
   foodGoals: DogFoodGoalId[];
   summary: string;
@@ -75,8 +84,9 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         sku: "ALI-001-UND",
         title: "Bolsa Doypack x 1 kg · Razas Medianas y Grandes (Croqueta 14 mm · 1 Unidad)",
         shortLabel: "Bolsa 1 kg",
+        unitsPerPack: 1,
         weightGrams: 1000,
-        weightLabel: "1 kg (1.000 g)",
+        weightLabel: "1 kg (1 bolsa × 1 kg)",
         priceCop: 42900,
         compareAtCop: 48900,
         pricePerKiloCop: 42900,
@@ -85,9 +95,10 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         id: "var-car-001-anu",
         sku: "ALI-001-PACK3",
         title: "Pack Trimestral x 3 Bolsas (3 kg · Contiene 3 Unidades de 1 kg)",
-        shortLabel: "Pack 3 kg (3 bolsas)",
+        shortLabel: "Pack 3 bolsas (3 kg)",
+        unitsPerPack: 3,
         weightGrams: 3000,
-        weightLabel: "3 kg (3 × 1 kg)",
+        weightLabel: "3 kg (3 bolsas × 1 kg)",
         priceCop: 118900,
         compareAtCop: 128700,
         pricePerKiloCop: 39633,
@@ -96,9 +107,10 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         id: "var-ali-001-caja10",
         sku: "ALI-001-CAJA10",
         title: "Caja Mayorista x 10 Bolsas (10 kg · Contiene 10 Unidades de 1 kg)",
-        shortLabel: "Caja 10 kg (10 bolsas)",
+        shortLabel: "Caja 10 bolsas (10 kg)",
+        unitsPerPack: 10,
         weightGrams: 10000,
-        weightLabel: "10 kg (10 × 1 kg)",
+        weightLabel: "10 kg (10 bolsas × 1 kg)",
         priceCop: 379000,
         compareAtCop: 429000,
         pricePerKiloCop: 37900,
@@ -120,33 +132,36 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
     variants: [
       {
         id: "var-eco-001-p50",
-        sku: "ACC-001-SM",
+        sku: "ALI-002-500G",
         title: "Bolsa Doypack x 500 g · Croqueta Pequeña 9 mm (1 Unidad)",
         shortLabel: "Bolsa 500 g",
+        unitsPerPack: 1,
         weightGrams: 500,
-        weightLabel: "500 g (0,5 kg)",
+        weightLabel: "500 g (1 bolsa × 500 g)",
         priceCop: 23900,
         compareAtCop: 27900,
         pricePerKiloCop: 47800,
       },
       {
         id: "var-acc-001-lxl",
-        sku: "ACC-001-LXL",
-        title: "Bolsa Doypack x 1,5 kg · Ahorro Mensual (Contiene 3 Unidades equivalentes de 500 g)",
-        shortLabel: "Pack 1,5 kg",
+        sku: "ALI-002-1500G",
+        title: "Pack Ahorro x 3 Bolsas de 500 g (1,5 kg · Contiene 3 Unidades de 500 g)",
+        shortLabel: "Pack 3 bolsas (1,5 kg)",
+        unitsPerPack: 3,
         weightGrams: 1500,
-        weightLabel: "1,5 kg (1.500 g)",
+        weightLabel: "1,5 kg (3 bolsas × 500 g)",
         priceCop: 64900,
         compareAtCop: 71700,
         pricePerKiloCop: 43267,
       },
       {
         id: "var-eco-001-c500",
-        sku: "ACC-001-CAJA20",
+        sku: "ALI-002-CAJA10",
         title: "Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)",
-        shortLabel: "Caja 5 kg (10 bolsas)",
+        shortLabel: "Caja 10 bolsas (5 kg)",
+        unitsPerPack: 10,
         weightGrams: 5000,
-        weightLabel: "5 kg (10 × 500 g)",
+        weightLabel: "5 kg (10 bolsas × 500 g)",
         priceCop: 209000,
         compareAtCop: 239000,
         pricePerKiloCop: 41800,
@@ -163,7 +178,7 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
     foodGoals: ["TREATS", "BOTH"],
     summary:
       "Premios horneados con hígado 100 % real libres de carnaza para entrenamiento, paseo y refuerzo positivo sin conservantes artificiales.",
-    kibbleOrShapeNote: "100 % Natural · Libre de Carnaza · Apto para cachorros (> 3 meses), adultos y senior",
+    kibbleOrShapeNote: "100 % Natural · Libre de Carnaza · Cachorros (> 3 meses), adultos y senior",
     imageUrl: "/images/products/IMG_7046.webp",
     variants: [
       {
@@ -171,8 +186,9 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         sku: "SNK-001-UND",
         title: "Bolsa Doypack Resellable x 200 g (1 Unidad · ~45 Galletas)",
         shortLabel: "Bolsa 200 g (~45 galletas)",
+        unitsPerPack: 1,
         weightGrams: 200,
-        weightLabel: "200 g (0,2 kg · ~45 galletas)",
+        weightLabel: "200 g (1 bolsa × 200 g)",
         priceCop: 24900,
         compareAtCop: 28900,
         pricePerKiloCop: 124500,
@@ -181,9 +197,10 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         id: "var-snk-001-pack3",
         sku: "SNK-001-PACK3",
         title: "Pack Ahorro x 3 Bolsas (600 g · Contiene 3 Unidades de 200 g)",
-        shortLabel: "Pack 600 g (3 bolsas)",
+        shortLabel: "Pack 3 bolsas (600 g)",
+        unitsPerPack: 3,
         weightGrams: 600,
-        weightLabel: "600 g (3 × 200 g)",
+        weightLabel: "600 g (3 bolsas × 200 g)",
         priceCop: 68900,
         compareAtCop: 74700,
         pricePerKiloCop: 114833,
@@ -192,9 +209,10 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
         id: "var-snk-001-caja12",
         sku: "SNK-001-CAJA12",
         title: "Caja Mayorista x 12 Bolsas (2,4 kg · Contiene 12 Unidades de 200 g)",
-        shortLabel: "Caja 2,4 kg (12 bolsas)",
+        shortLabel: "Caja 12 bolsas (2,4 kg)",
+        unitsPerPack: 12,
         weightGrams: 2400,
-        weightLabel: "2,4 kg (12 × 200 g)",
+        weightLabel: "2,4 kg (12 bolsas × 200 g)",
         priceCop: 249000,
         compareAtCop: 298800,
         pricePerKiloCop: 103750,
@@ -207,20 +225,22 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
     sku: "KIT-001",
     title: "Combo Nutrición Diaria y Premios (Alimento Seco 1 kg + 2 Galletas Hígado 200 g)",
     category: "Snacks y Galletas",
-    lifeStages: ["ADULT_MEDIUM_LARGE", "ALL_STAGES"],
-    foodGoals: ["BOTH"],
+    isBundle: true,
+    lifeStages: ["ADULT_MEDIUM_LARGE"],
+    foodGoals: ["COMBO_KIT", "BOTH"],
     summary:
-      "Plan integral que combina 1 bolsa de Alimento Seco Horneado (1 kg) + 2 bolsas de Snacks de Hígado (400 g) con ahorro directo.",
-    kibbleOrShapeNote: "1,4 kg netos totales · Comida diaria + premios 100 % naturales",
+      "Incluye 1 bolsa de Alimento Seco Horneado (1 kg · croqueta 14 mm) + 2 bolsas de Galletas de Hígado (2 × 200 g = 400 g).",
+    kibbleOrShapeNote: "1,4 kg netos totales · 3 bolsas físicas incluidas (perros adultos y medianos/grandes)",
     imageUrl: "/images/products/IMG_7036.webp",
     variants: [
       {
         id: "var-fil-001-fam",
         sku: "KIT-001-SAMBA",
-        title: "Combo Perro Feliz · 1,4 kg Totales (1x Alimento 1 kg + 2x Galletas Hígado 200 g)",
+        title: "Combo Perro Feliz · 1,4 kg Totales (1× Alimento 1 kg + 2× Galletas Hígado 200 g)",
         shortLabel: "Combo 1,4 kg (3 bolsas)",
+        unitsPerPack: 1,
         weightGrams: 1400,
-        weightLabel: "1,4 kg (1 kg Alimento + 400 g Galletas)",
+        weightLabel: "1,4 kg (1 kg Alimento + 2 × 200 g Galletas)",
         priceCop: 84900,
         compareAtCop: 92700,
         pricePerKiloCop: 60643,
@@ -229,6 +249,7 @@ export const SAMBA_PET_FOOD_FINDER_CATALOG: CatalogFoodFinderItem[] = [
   },
 ];
 
+// Client-side editorial fallback reviews are NOT marked verifiedPurchase unless loaded from delivered DB orders
 const INITIAL_SEEDED_REVIEWS: CustomerReview[] = [
   {
     id: "rev-samba-001",
@@ -244,37 +265,14 @@ const INITIAL_SEEDED_REVIEWS: CustomerReview[] = [
     rating: 5,
     title: "Mi Golden Retriever hace caso al instante con estas galletas de hígado",
     comment:
-      "Compré la bolsa Doypack de 200 g de Galletas de Hígado Horneadas para entrenar a Bruno. Huelen a hígado real, no dejan grasa en las manos y el cierre zipper mantiene las 45 estrellitas crocantes toda la semana.",
-    verifiedPurchase: true,
+      "Compré la bolsa Doypack de 200 g de Galletas de Hígado Horneadas para entrenar a Bruno. Huelen a hígado real, no dejan grasa en las manos y el cierre zipper mantiene las galletas crocantes.",
+    verifiedPurchase: false,
     orderId: null,
     orderNumber: null,
     status: "PUBLISHED",
     helpfulCount: 14,
     createdAt: "2026-11-18T14:20:00.000Z",
     updatedAt: "2026-11-18T14:20:00.000Z",
-  },
-  {
-    id: "rev-samba-002",
-    productId: "prod-fil-001",
-    productHandle: "galletas-de-higado-samba-pet",
-    productTitle: "Galletas de Hígado Horneadas para Perros · Samba Pet",
-    variantTitle: "Pack Ahorro x 3 Bolsas (600 g · Contiene 3 Unidades de 200 g)",
-    businessLine: "WATER_FILTERS",
-    category: "Snacks y Galletas",
-    customerDisplayName: "Andrés Felipe Gómez",
-    customerEmail: "",
-    city: "Bogotá D.C.",
-    rating: 5,
-    title: "Excelente relación peso y precio por kilo en el Pack x 3 bolsas",
-    comment:
-      "Tenemos dos perros mestizos medianos de 16 kg y el Pack Ahorro de 600 g nos rinde todo el mes para los paseos diarios. Se nota que son horneadas con ingredientes naturales sin conservantes químicos.",
-    verifiedPurchase: true,
-    orderId: null,
-    orderNumber: null,
-    status: "PUBLISHED",
-    helpfulCount: 9,
-    createdAt: "2026-11-20T16:45:00.000Z",
-    updatedAt: "2026-11-20T16:45:00.000Z",
   },
   {
     id: "rev-samba-003",
@@ -288,39 +286,16 @@ const INITIAL_SEEDED_REVIEWS: CustomerReview[] = [
     customerEmail: "",
     city: "Cali",
     rating: 5,
-    title: "Digestión perfecta y pelaje brillante desde la segunda semana",
+    title: "Excelente aceptación de la croqueta horneada de 14 mm",
     comment:
-      "Hicimos la transición gradual de 7 días al Alimento Seco Balanceado Horneado de 1 kg para nuestro Labrador de 28 kg. La croqueta horneada de 14 mm tiene excelente palatabilidad y mejoró notablemente su digestión.",
-    verifiedPurchase: true,
+      "Hicimos la transición gradual de 7 días al Alimento Seco Balanceado Horneado de 1 kg para nuestro Labrador de 28 kg. La croqueta horneada tiene aroma natural y el empaque conserva la frescura.",
+    verifiedPurchase: false,
     orderId: null,
     orderNumber: null,
     status: "PUBLISHED",
     helpfulCount: 18,
     createdAt: "2026-11-21T10:15:00.000Z",
     updatedAt: "2026-11-21T10:15:00.000Z",
-  },
-  {
-    id: "rev-samba-004",
-    productId: "prod-car-001",
-    productHandle: "alimento-seco-horneado-perros-samba-pet",
-    productTitle: "Alimento Seco Balanceado Horneado para Perros · Samba Pet",
-    variantTitle: "Pack Trimestral x 3 Bolsas (3 kg · Contiene 3 Unidades de 1 kg)",
-    businessLine: "WATER_FILTERS",
-    category: "Alimento Seco",
-    customerDisplayName: "Sebastián Duarte",
-    customerEmail: "",
-    city: "Bucaramanga",
-    rating: 5,
-    title: "Las bolsas individuales de 1 kg conservan el aroma como recién abierto",
-    comment:
-      "Pedí el Pack de 3 kg de Alimento Seco Horneado. A diferencia de los bultos grandes que pierden aroma al abrirlos, tener 3 bolsas Doypack de 1 kg con cierre hermético mantiene cada porción fresca.",
-    verifiedPurchase: true,
-    orderId: null,
-    orderNumber: null,
-    status: "PUBLISHED",
-    helpfulCount: 11,
-    createdAt: "2026-11-22T19:00:00.000Z",
-    updatedAt: "2026-11-22T19:00:00.000Z",
   },
   {
     id: "rev-samba-005",
@@ -334,10 +309,10 @@ const INITIAL_SEEDED_REVIEWS: CustomerReview[] = [
     customerEmail: "",
     city: "Barranquilla",
     rating: 5,
-    title: "El tamaño de croqueta de 9 mm es ideal para mi French Poodle",
+    title: "El tamaño de croqueta de 9 mm es ideal para razas pequeñas",
     comment:
-      "Usé el botón «Encuentra su alimento» y me recomendó esta referencia de 500 g para razas pequeñas y cachorros. La croqueta de 9 mm es fácil de masticar y le encanta el sabor a carne e hígado bovino.",
-    verifiedPurchase: true,
+      "Usé el selector «Encuentra su alimento» y elegí esta bolsa de 500 g para mi French Poodle. La micro-croqueta de 9 mm es fácil de masticar.",
+    verifiedPurchase: false,
     orderId: null,
     orderNumber: null,
     status: "PUBLISHED",
@@ -350,17 +325,17 @@ const INITIAL_SEEDED_REVIEWS: CustomerReview[] = [
     productId: "prod-kit-001",
     productHandle: "kit-entrenamiento-y-nutricion-perros-samba-pet",
     productTitle: "Combo Nutrición Diaria y Premios (Alimento Seco 1 kg + 2 Galletas Hígado 200 g)",
-    variantTitle: "Combo Perro Feliz · 1,4 kg Totales (1x Alimento 1 kg + 2x Galletas Hígado 200 g)",
+    variantTitle: "Combo Perro Feliz · 1,4 kg Totales (1× Alimento 1 kg + 2× Galletas Hígado 200 g)",
     businessLine: "WATER_FILTERS",
     category: "Snacks y Galletas",
     customerDisplayName: "Jorge Eliécer Pardo",
     customerEmail: "",
     city: "Bogotá D.C.",
     rating: 5,
-    title: "El combo más completo para cubrir comida diaria y premios de paseo",
+    title: "Práctico para recibir comida diaria y premios en un solo envío",
     comment:
-      "Con este combo de 1,4 kg cubrimos tanto las dos comidas diarias de alimento seco como las galletas de hígado para premiar a nuestro Border Collie en el parque. Llegó al día siguiente en Bogotá.",
-    verifiedPurchase: true,
+      "Con este combo de 1,4 kg recibimos la bolsa de 1 kg de alimento seco y las 2 bolsas de galletas de hígado para los paseos.",
+    verifiedPurchase: false,
     orderId: null,
     orderNumber: null,
     status: "PUBLISHED",
@@ -396,7 +371,7 @@ export function useSambaPetExperience(): SambaPetExperienceContextValue {
 export function SambaPetExperienceProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { addItem } = useCart();
+  const { addItem, isOpen: isCartOpen } = useCart();
 
   // 1. Food Finder ("Encuentra su alimento") 2-step state
   const [isFoodFinderOpen, setIsFoodFinderOpen] = useState(false);
@@ -411,16 +386,20 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
   });
   const [addingVariantId, setAddingVariantId] = useState<string | null>(null);
   const [addedVariantId, setAddedVariantId] = useState<string | null>(null);
-  const [autoOpenedHandle, setAutoOpenedHandle] = useState<string | null>(null);
 
-  // 2. Floating Reviews Window ("★ Reseñas") state
+  // 2. Unified Reviews Drawer ("★ Reseñas") state — side panel on desktop, bottom sheet on mobile
   const [isReviewsOpen, setIsReviewsOpen] = useState(false);
   const [reviewsFilterHandle, setReviewsFilterHandle] = useState<string | "all">("all");
   const [reviewsContextTitle, setReviewsContextTitle] = useState<string | null>(null);
   const [reviews, setReviews] = useState<CustomerReview[]>(INITIAL_SEEDED_REVIEWS);
+  const [loadingLiveReviews, setLoadingLiveReviews] = useState(false);
+  const hasFetchedLiveReviewsRef = useRef(false);
   const savedScrollYRef = useRef<number>(0);
+  const lastFocusedTriggerRef = useRef<HTMLElement | null>(null);
+  const closeReviewsBtnRef = useRef<HTMLButtonElement>(null);
+  const closeFinderBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Quick review submission inside floating panel
+  // Quick verified review submission inside unified drawer
   const [showWriteReview, setShowWriteReview] = useState(false);
   const [reviewName, setReviewName] = useState("");
   const [reviewEmail, setReviewEmail] = useState("");
@@ -436,76 +415,140 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
     text: string;
   } | null>(null);
 
-  // Detect current product handle when browsing /products/[handle]
-  const currentRouteProduct = useMemo(() => {
-    if (!pathname?.startsWith("/products/")) return null;
-    const rawHandle = pathname.replace("/products/", "").split("/")[0]?.trim();
-    if (!rawHandle) return null;
-    return (
-      SAMBA_PET_FOOD_FINDER_CATALOG.find((p) => p.handle === rawHandle) ?? null
-    );
-  }, [pathname]);
-
-  const refreshReviews = useCallback(async () => {
-    try {
-      const res = await getPublishedReviewsAction({});
-      if (Array.isArray(res.reviews) && res.reviews.length > 0) {
-        setReviews(res.reviews);
-      }
-    } catch {
-      // Keep initial seeded reviews on transient error
-    }
-  }, []);
-
+  // Cookie banner & keyboard focus visibility so floating pill never overlaps consent or keyboard controls
+  const [cookieBannerVisible, setCookieBannerVisible] = useState(false);
+  const [keyboardInputFocused, setKeyboardInputFocused] = useState(false);
   useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      getPublishedReviewsAction({})
-        .then((res) => {
-          if (active && Array.isArray(res.reviews) && res.reviews.length > 0) {
-            setReviews(res.reviews);
-          }
-        })
-        .catch(() => undefined);
-    }, 0);
+    const syncConsent = () => {
+      try {
+        const val = window.localStorage.getItem(SAMBAPET_CONSENT_KEY);
+        setCookieBannerVisible(val !== "granted" && val !== "denied");
+      } catch {
+        setCookieBannerVisible(false);
+      }
+    };
+    syncConsent();
+    const onFocusIn = (e: FocusEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        setKeyboardInputFocused(true);
+      }
+    };
+    const onFocusOut = () => setKeyboardInputFocused(false);
+    window.addEventListener("sambapet-consent-change", syncConsent);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
     return () => {
-      active = false;
-      window.clearTimeout(timer);
+      window.removeEventListener("sambapet-consent-change", syncConsent);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
     };
   }, []);
 
+  // Detect current product handle when browsing /products/[handle]
+  const currentRouteHandle = useMemo(() => {
+    if (!pathname?.startsWith("/products/")) return null;
+    const raw = pathname.replace("/products/", "").split("/")[0]?.trim();
+    return raw || null;
+  }, [pathname]);
+
+  const currentRouteProduct = useMemo(() => {
+    if (!currentRouteHandle) return null;
+    return (
+      SAMBA_PET_FOOD_FINDER_CATALOG.find((p) => p.handle === currentRouteHandle) ?? null
+    );
+  }, [currentRouteHandle]);
+
+  const refreshReviews = useCallback(async () => {
+    setLoadingLiveReviews(true);
+    try {
+      const res = await getPublishedReviewsAction({});
+      if (Array.isArray(res.reviews)) {
+        setReviews(res.reviews);
+        hasFetchedLiveReviewsRef.current = true;
+      }
+    } catch {
+      // Preserve current reviews list on transient network error
+    } finally {
+      setLoadingLiveReviews(false);
+    }
+  }, []);
+
+  const restoreTriggerFocusAndScroll = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const y = savedScrollYRef.current;
+    const trigger = lastFocusedTriggerRef.current;
+    window.requestAnimationFrame(() => {
+      if (typeof y === "number" && Math.abs(window.scrollY - y) > 4) {
+        window.scrollTo({ top: y });
+      }
+      if (trigger && typeof trigger.focus === "function" && document.contains(trigger)) {
+        trigger.focus({ preventScroll: true });
+      }
+    });
+  }, []);
+
   const openFoodFinder = useCallback(() => {
+    if (typeof window !== "undefined") {
+      savedScrollYRef.current = window.scrollY;
+      lastFocusedTriggerRef.current = document.activeElement as HTMLElement | null;
+    }
     setIsReviewsOpen(false);
     setFinderStep(1);
     setSelectedLifeStage(null);
     setSelectedFoodGoal(null);
-    setAutoOpenedHandle(null);
     setIsFoodFinderOpen(true);
+    window.setTimeout(() => {
+      closeFinderBtnRef.current?.focus({ preventScroll: true });
+    }, 50);
   }, []);
 
   const closeFoodFinder = useCallback(() => {
     setIsFoodFinderOpen(false);
-  }, []);
+    restoreTriggerFocusAndScroll();
+  }, [restoreTriggerFocusAndScroll]);
 
   const openReviewsPanel = useCallback(
-    (_productHandle?: string | "all", _productTitle?: string | null) => {
-      setIsFoodFinderOpen(false);
-      setIsReviewsOpen(false);
+    (productHandle?: string | "all", productTitle?: string | null) => {
       if (typeof window !== "undefined") {
-        const reviewsEl = document.getElementById("reviews");
-        if (reviewsEl) {
-          reviewsEl.scrollIntoView({ behavior: "smooth", block: "start" });
-          return;
-        }
+        savedScrollYRef.current = window.scrollY;
+        lastFocusedTriggerRef.current = document.activeElement as HTMLElement | null;
       }
-      router.push("/#reviews");
+      setIsFoodFinderOpen(false);
+
+      const effectiveHandle =
+        productHandle && productHandle !== "all"
+          ? productHandle
+          : currentRouteHandle ?? "all";
+      const effectiveTitle =
+        productTitle ??
+        (effectiveHandle !== "all"
+          ? SAMBA_PET_FOOD_FINDER_CATALOG.find((p) => p.handle === effectiveHandle)?.title ??
+            effectiveHandle
+          : null);
+
+      setReviewsFilterHandle(effectiveHandle);
+      setReviewsContextTitle(effectiveTitle);
+      if (effectiveHandle !== "all") {
+        setReviewProductHandle(effectiveHandle);
+      }
+      setIsReviewsOpen(true);
+
+      if (!hasFetchedLiveReviewsRef.current) {
+        void refreshReviews();
+      }
+
+      window.setTimeout(() => {
+        closeReviewsBtnRef.current?.focus({ preventScroll: true });
+      }, 50);
     },
-    [router],
+    [currentRouteHandle, refreshReviews],
   );
 
   const closeReviewsPanel = useCallback(() => {
     setIsReviewsOpen(false);
-  }, []);
+    restoreTriggerFocusAndScroll();
+  }, [restoreTriggerFocusAndScroll]);
 
   const openDistributorForm = useCallback(() => {
     setIsFoodFinderOpen(false);
@@ -516,7 +559,7 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
         formEl.scrollIntoView({ behavior: "smooth", block: "start" });
         const firstInput = formEl.querySelector<HTMLInputElement>("input[name='name'], input");
         if (firstInput) {
-          window.setTimeout(() => firstInput.focus({ preventScroll: true }), 420);
+          window.setTimeout(() => firstInput.focus({ preventScroll: true }), 320);
         }
         return;
       }
@@ -525,8 +568,10 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
   }, [router]);
 
   useEffect(() => {
+    if (!isFoodFinderOpen && !isReviewsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         if (isFoodFinderOpen) closeFoodFinder();
         if (isReviewsOpen) closeReviewsPanel();
       }
@@ -535,46 +580,32 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isFoodFinderOpen, isReviewsOpen, closeFoodFinder, closeReviewsPanel]);
 
-  // Matched items in 2-step Dog Food Finder
-  const matchedFinderProducts = useMemo(() => {
-    if (!selectedLifeStage || !selectedFoodGoal) return [];
-    return SAMBA_PET_FOOD_FINDER_CATALOG.filter((item) => {
-      const stageMatch =
-        selectedLifeStage === "ALL_STAGES"
-          ? true
-          : item.lifeStages.includes(selectedLifeStage);
-      if (!stageMatch) return false;
-      if (selectedFoodGoal === "DAILY_FOOD") {
-        return item.category === "Alimento Seco";
-      }
-      if (selectedFoodGoal === "TREATS") {
-        return item.handle === "galletas-de-higado-samba-pet";
-      }
-      return true;
-    });
-  }, [selectedLifeStage, selectedFoodGoal]);
+  const matchedFinderProducts = useMemo(
+    () =>
+      resolveFoodFinderMatches(
+        SAMBA_PET_FOOD_FINDER_CATALOG,
+        selectedLifeStage,
+        selectedFoodGoal,
+      ),
+    [selectedLifeStage, selectedFoodGoal],
+  );
 
   const handleSelectFoodGoal = (goal: DogFoodGoalId) => {
     setSelectedFoodGoal(goal);
     const stage = selectedLifeStage ?? "ALL_STAGES";
-    const matches = SAMBA_PET_FOOD_FINDER_CATALOG.filter((item) => {
-      const stageMatch =
-        stage === "ALL_STAGES" ? true : item.lifeStages.includes(stage);
-      if (!stageMatch) return false;
-      if (goal === "DAILY_FOOD") return item.category === "Alimento Seco";
-      if (goal === "TREATS") return item.handle === "galletas-de-higado-samba-pet";
-      return true;
-    });
+    const matches = resolveFoodFinderMatches(
+      SAMBA_PET_FOOD_FINDER_CATALOG,
+      stage,
+      goal,
+    );
 
-    // "Si solo hay una referencia, abre directamente su ficha."
+    // Exact 1 match -> open that food's PDP directly!
     if (matches.length === 1 && matches[0]) {
       const single = matches[0];
-      setAutoOpenedHandle(single.handle);
+      setIsFoodFinderOpen(false);
       if (pathname !== `/products/${single.handle}`) {
         router.push(`/products/${single.handle}`);
       }
-    } else {
-      setAutoOpenedHandle(null);
     }
   };
 
@@ -588,7 +619,7 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
       window.setTimeout(() => {
         setAddedVariantId(null);
         setIsFoodFinderOpen(false);
-      }, 900);
+      }, 850);
     }
   };
 
@@ -598,11 +629,10 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
   }, [reviews, reviewsFilterHandle]);
 
   const averageRating = useMemo(() => {
-    const list = filteredReviews.length > 0 ? filteredReviews : reviews;
-    if (list.length === 0) return 5.0;
-    const sum = list.reduce((acc, r) => acc + r.rating, 0);
-    return Number((sum / list.length).toFixed(1));
-  }, [filteredReviews, reviews]);
+    if (filteredReviews.length === 0) return null;
+    const sum = filteredReviews.reduce((acc, r) => acc + r.rating, 0);
+    return Number((sum / filteredReviews.length).toFixed(1));
+  }, [filteredReviews]);
 
   const handleQuickReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -625,7 +655,7 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
       });
       setReviewFeedback({
         type: "ok",
-        text: `¡Gracias! Tu opinión verificada sobre ${created.productTitle} fue registrada.`,
+        text: `¡Gracias! Tu opinión sobre ${created.productTitle} quedó registrada.`,
       });
       setReviewTitle("");
       setReviewComment("");
@@ -643,6 +673,13 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
 
   const isCheckoutOrAdmin =
     pathname?.startsWith("/checkout") || pathname?.startsWith("/admin");
+  const hideFloatingReviewsBtn =
+    Boolean(isCheckoutOrAdmin) ||
+    isFoodFinderOpen ||
+    isReviewsOpen ||
+    isCartOpen ||
+    cookieBannerVisible ||
+    keyboardInputFocused;
 
   const ctxValue = useMemo<SambaPetExperienceContextValue>(
     () => ({
@@ -676,322 +713,353 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
       {children}
 
       {/* =====================================================================
-          MODAL INTERACTIVO DE MÁXIMO 2 PASOS: «ENCUENTRA SU ALIMENTO»
+          ACCESO FLOTANTE UNIFICADO DE RESEÑAS (Abre el mismo panel lateral/inferior)
          ===================================================================== */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Encuentra su alimento para tu perro en 2 pasos"
-        aria-hidden={!isFoodFinderOpen}
-        data-testid="food-finder-modal"
-        className={cn(
-          "fixed inset-0 z-[75] flex items-end justify-center sm:items-center sm:p-4 transition-opacity duration-300",
-          isFoodFinderOpen
-            ? "pointer-events-auto opacity-100"
-            : "pointer-events-none opacity-0",
-        )}
-      >
-        <div
-          onClick={closeFoodFinder}
-          className="fixed inset-0 bg-[#192B46]/65 backdrop-blur-xs"
-          aria-hidden
-        />
-
-        <div
+      {!hideFloatingReviewsBtn && (
+        <button
+          type="button"
+          data-testid="floating-reviews-trigger"
+          onClick={() =>
+            openReviewsPanel(
+              currentRouteHandle ?? "all",
+              currentRouteProduct?.title ?? null,
+            )
+          }
+          aria-label="Abrir panel de reseñas de alimentos Samba Pet"
           className={cn(
-            "relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-[#192B46]/15 bg-[#FFF8F0] text-[#192B46] shadow-2xl transition-transform duration-300 sm:rounded-3xl",
-            isFoodFinderOpen ? "translate-y-0 scale-100" : "translate-y-8 scale-95",
+            "fixed left-3.5 z-[54] inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[#192B46]/20 bg-white px-3.5 py-2 text-xs font-bold text-[#192B46] shadow-md transition-colors hover:border-[#B94417] hover:text-[#B94417] sm:left-6",
+            currentRouteHandle ? "bottom-24 lg:bottom-6" : "bottom-5 sm:bottom-6",
           )}
         >
-          {/* Encabezado del Selector */}
-          <div className="flex items-center justify-between gap-3 border-b border-[#192B46]/12 bg-[#192B46] px-5 py-4 text-white sm:px-7">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#B94417] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                🐾 Selector Nutricional en 2 Pasos · Samba Pet
-              </span>
-              <h2 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold sm:text-xl">
-                Encuentra su alimento ideal («¿Cuál elijo para mi perro?»)
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={closeFoodFinder}
-              aria-label="Cerrar selector Encuentra su alimento"
-              className="grid size-9 shrink-0 place-items-center rounded-full border border-white/20 bg-white/10 text-white transition-colors hover:bg-white hover:text-[#192B46]"
-            >
-              <CloseIcon size={16} />
-            </button>
-          </div>
+          <span className="text-[#E2A856]" aria-hidden>
+            ★
+          </span>
+          <span>Reseñas</span>
+        </button>
+      )}
 
-          {/* Indicador de Progreso (Máximo 2 Pasos) */}
-          <div className="flex items-center justify-between border-b border-[#192B46]/10 bg-white px-5 py-3 text-xs sm:px-7">
-            <div className="flex items-center gap-2 sm:gap-4">
-              <button
-                type="button"
-                onClick={() => setFinderStep(1)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold transition-colors",
-                  finderStep === 1
-                    ? "bg-[#192B46] text-white"
-                    : "bg-[#FFF8F0] text-[#192B46] hover:bg-[#192B46]/10",
-                )}
-              >
-                <span className="grid size-4 place-items-center rounded-full bg-[#B94417] text-[10px] text-white">
-                  1
+      {/* =====================================================================
+          1. MODAL DE MÁXIMO 2 PASOS: «ENCUENTRA SU ALIMENTO» (0, 1 o varias coincidencias)
+         ===================================================================== */}
+      {isFoodFinderOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Encuentra su alimento en máximo 2 pasos"
+          data-testid="food-finder-modal"
+          className="fixed inset-0 z-[75] flex items-end justify-center sm:items-center sm:p-4"
+        >
+          <div
+            onClick={closeFoodFinder}
+            className="fixed inset-0 bg-[#192B46]/65 backdrop-blur-xs"
+            aria-hidden
+          />
+
+          <div className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-[#192B46]/15 bg-[#FFF8F0] text-[#192B46] shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[#192B46]/12 bg-[#192B46] px-5 py-4 text-white sm:px-7">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#B94417] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  🐾 Selector en 2 Pasos · Samba Pet
                 </span>
-                <span>Paso 1: Etapa de vida</span>
-              </button>
-              <span aria-hidden className="text-[#273447]/40">
-                →
-              </span>
+                <h2 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold !text-white sm:text-xl">
+                  Encuentra su alimento
+                </h2>
+              </div>
               <button
+                ref={closeFinderBtnRef}
                 type="button"
-                disabled={!selectedLifeStage}
-                onClick={() => selectedLifeStage && setFinderStep(2)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold transition-colors",
-                  finderStep === 2
-                    ? "bg-[#192B46] text-white"
-                    : "bg-[#FFF8F0] text-[#273447] disabled:opacity-45",
-                )}
+                onClick={closeFoodFinder}
+                aria-label="Cerrar selector Encuentra su alimento"
+                className="grid size-9 shrink-0 place-items-center rounded-full border border-white/20 bg-white/10 text-white transition-colors hover:bg-white hover:text-[#192B46]"
               >
-                <span className="grid size-4 place-items-center rounded-full bg-[#B94417] text-[10px] text-white">
-                  2
-                </span>
-                <span>Paso 2: Comida diaria o premios</span>
+                <CloseIcon size={16} />
               </button>
             </div>
 
-            {selectedLifeStage && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFinderStep(1);
-                  setSelectedLifeStage(null);
-                  setSelectedFoodGoal(null);
-                  setAutoOpenedHandle(null);
-                }}
-                className="text-[11px] font-semibold text-[#B94417] underline hover:text-[#192B46]"
-              >
-                Reiniciar
-              </button>
-            )}
-          </div>
+            <div className="flex items-center justify-between border-b border-[#192B46]/10 bg-white px-5 py-2.5 text-xs sm:px-7">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => setFinderStep(1)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold transition-colors",
+                    finderStep === 1
+                      ? "bg-[#192B46] text-white"
+                      : "bg-[#FFF8F0] text-[#192B46] hover:bg-[#192B46]/10",
+                  )}
+                >
+                  <span>1. Etapa de vida</span>
+                </button>
+                <span aria-hidden className="text-[#273447]/40">
+                  →
+                </span>
+                <button
+                  type="button"
+                  disabled={!selectedLifeStage}
+                  onClick={() => selectedLifeStage && setFinderStep(2)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold transition-colors",
+                    finderStep === 2
+                      ? "bg-[#192B46] text-white"
+                      : "bg-[#FFF8F0] text-[#273447] disabled:opacity-45",
+                  )}
+                >
+                  <span>2. Comida diaria o premios</span>
+                </button>
+              </div>
 
-          {/* Cuerpo del Selector */}
-          <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-7">
-            {finderStep === 1 ? (
-              <div className="space-y-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
-                    Paso 1 de 2 · Etapa de vida y mordida
-                  </p>
-                  <h3 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold text-[#192B46] sm:text-xl">
-                    ¿En qué etapa de vida está tu perro?
-                  </h3>
-                  <p className="mt-1 text-xs text-[#273447] sm:text-sm">
-                    Elige su etapa y tamaño de mordida para filtrar las referencias reales del catálogo de Samba Pet.
-                  </p>
-                </div>
+              {selectedLifeStage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinderStep(1);
+                    setSelectedLifeStage(null);
+                    setSelectedFoodGoal(null);
+                  }}
+                  className="text-[11px] font-semibold text-[#B94417] underline hover:text-[#192B46]"
+                >
+                  Cambiar selección
+                </button>
+              )}
+            </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {[
-                    {
-                      id: "PUPPY_SMALL" as DogLifeStageId,
-                      badge: "3–12 meses o 1,5–10 kg",
-                      title: "Cachorro o Raza Pequeña",
-                      desc: "Micro-croqueta horneada de 9 mm y premios suaves fáciles de masticar.",
-                    },
-                    {
-                      id: "ADULT_MEDIUM_LARGE" as DogLifeStageId,
-                      badge: "1 a 7+ años · 11 a 45+ kg",
-                      title: "Perro Adulto o Senior",
-                      desc: "Croqueta horneada de 14 mm y galletas de hígado para mantenimiento y vitalidad.",
-                    },
-                    {
-                      id: "ALL_STAGES" as DogLifeStageId,
-                      badge: "Varias edades en casa",
-                      title: "Todas las etapas",
-                      desc: "Ver todas las opciones de comida diaria y premios horneados del catálogo.",
-                    },
-                  ].map((opt) => {
-                    const active = selectedLifeStage === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        data-testid={`finder-step1-${opt.id}`}
-                        onClick={() => {
-                          setSelectedLifeStage(opt.id);
-                          setFinderStep(2);
-                        }}
-                        className={cn(
-                          "flex flex-col justify-between rounded-2xl border p-4 text-left transition-all duration-200 hover:-translate-y-0.5",
-                          active
-                            ? "border-[#192B46] bg-[#192B46] text-white shadow-md"
-                            : "border-[#192B46]/15 bg-white text-[#192B46] hover:border-[#B94417]",
-                        )}
-                      >
-                        <div>
+            <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-7">
+              {finderStep === 1 ? (
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
+                      Paso 1 de 2 · Etapa de vida
+                    </p>
+                    <h3 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold text-[#192B46] sm:text-xl">
+                      ¿En qué etapa de vida está tu perro?
+                    </h3>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {[
+                      {
+                        id: "PUPPY_SMALL" as DogLifeStageId,
+                        badge: "3–12 meses o 1,5–10 kg",
+                        title: "Cachorro o Raza Pequeña",
+                        desc: "Micro-croqueta horneada de 9 mm y premios fáciles de masticar.",
+                      },
+                      {
+                        id: "ADULT_MEDIUM_LARGE" as DogLifeStageId,
+                        badge: "1 a 7+ años · 11 a 45+ kg",
+                        title: "Perro Adulto o Senior",
+                        desc: "Croqueta horneada de 14 mm y galletas de hígado 100 % naturales.",
+                      },
+                      {
+                        id: "ALL_STAGES" as DogLifeStageId,
+                        badge: "Varias edades en casa",
+                        title: "Comparar todas las etapas",
+                        desc: "Compara todas las referencias de comida diaria o premios vigentes.",
+                      },
+                    ].map((opt) => {
+                      const active = selectedLifeStage === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`finder-step1-${opt.id}`}
+                          onClick={() => {
+                            setSelectedLifeStage(opt.id);
+                            setSelectedFoodGoal(null);
+                            setFinderStep(2);
+                          }}
+                          className={cn(
+                            "flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors",
+                            active
+                              ? "border-[#192B46] bg-[#192B46] text-white shadow-sm"
+                              : "border-[#192B46]/15 bg-white text-[#192B46] hover:border-[#B94417]",
+                          )}
+                        >
+                          <div>
+                            <span
+                              className={cn(
+                                "inline-block rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold",
+                                active
+                                  ? "bg-[#B94417] text-white"
+                                  : "bg-[#FFF8F0] text-[#B94417]",
+                              )}
+                            >
+                              {opt.badge}
+                            </span>
+                            <h4 className="mt-2 font-[family-name:var(--font-display)] text-base font-bold">
+                              {opt.title}
+                            </h4>
+                            <p
+                              className={cn(
+                                "mt-1 text-xs leading-relaxed",
+                                active ? "text-white/85" : "text-[#273447]",
+                              )}
+                            >
+                              {opt.desc}
+                            </p>
+                          </div>
                           <span
                             className={cn(
-                              "inline-block rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold",
-                              active
-                                ? "bg-[#B94417] text-white"
-                                : "bg-[#FFF8F0] text-[#B94417]",
+                              "mt-3 inline-flex items-center gap-1 text-xs font-bold",
+                              active ? "text-[#E2A856]" : "text-[#B94417]",
                             )}
                           >
-                            {opt.badge}
+                            Continuar →
                           </span>
-                          <h4 className="mt-2.5 font-[family-name:var(--font-display)] text-base font-bold">
-                            {opt.title}
-                          </h4>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
+                      Paso 2 de 2 · Alimentación
+                    </p>
+                    <h3 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold text-[#192B46] sm:text-xl">
+                      ¿Buscas comida diaria, premios o combo?
+                    </h3>
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {[
+                      {
+                        id: "DAILY_FOOD" as DogFoodGoalId,
+                        title: "Comida diaria",
+                        desc: "Alimento seco horneado completo.",
+                      },
+                      {
+                        id: "TREATS" as DogFoodGoalId,
+                        title: "Premios",
+                        desc: "Galletas de hígado horneadas.",
+                      },
+                      {
+                        id: "COMBO_KIT" as DogFoodGoalId,
+                        title: "Combo ahorro",
+                        desc: "Alimento 1 kg + 2 bolsas premios.",
+                      },
+                      {
+                        id: "BOTH" as DogFoodGoalId,
+                        title: "Comparar opciones",
+                        desc: "Ver comida diaria y premios juntos.",
+                      },
+                    ].map((goal) => {
+                      const active = selectedFoodGoal === goal.id;
+                      return (
+                        <button
+                          key={goal.id}
+                          type="button"
+                          data-testid={`finder-step2-${goal.id}`}
+                          onClick={() => handleSelectFoodGoal(goal.id)}
+                          className={cn(
+                            "rounded-2xl border p-3 text-left transition-colors",
+                            active
+                              ? "border-[#192B46] bg-[#192B46] text-white shadow-xs"
+                              : "border-[#192B46]/15 bg-white text-[#192B46] hover:border-[#B94417]",
+                          )}
+                        >
+                          <p className="text-sm font-bold">{goal.title}</p>
                           <p
                             className={cn(
-                              "mt-1.5 text-xs leading-relaxed",
-                              active ? "text-white/85" : "text-[#273447]",
+                              "mt-0.5 text-xs",
+                              active ? "text-white/80" : "text-[#273447]",
                             )}
                           >
-                            {opt.desc}
+                            {goal.desc}
                           </p>
-                        </div>
-                        <span
-                          className={cn(
-                            "mt-4 inline-flex items-center gap-1 text-xs font-bold",
-                            active ? "text-[#E2A856]" : "text-[#B94417]",
-                          )}
-                        >
-                          Continuar al Paso 2 →
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#B94417]">
-                    Paso 2 de 2 · Tipo de alimentación
-                  </p>
-                  <h3 className="mt-1 font-[family-name:var(--font-display)] text-lg font-bold text-[#192B46] sm:text-xl">
-                    ¿Buscas comida diaria principal o premios horneados?
-                  </h3>
-                </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {[
-                    {
-                      id: "DAILY_FOOD" as DogFoodGoalId,
-                      title: "Comida diaria (Alimento Seco)",
-                      desc: "Nutrición completa horneada con proteína bovina real.",
-                    },
-                    {
-                      id: "TREATS" as DogFoodGoalId,
-                      title: "Premios (Snacks y Galletas)",
-                      desc: "Galletas de hígado horneadas para entrenamiento y paseo.",
-                    },
-                    {
-                      id: "BOTH" as DogFoodGoalId,
-                      title: "Comida diaria + Premios",
-                      desc: "Ver plan completo de nutrición diaria y premios.",
-                    },
-                  ].map((goal) => {
-                    const active = selectedFoodGoal === goal.id;
-                    return (
-                      <button
-                        key={goal.id}
-                        type="button"
-                        data-testid={`finder-step2-${goal.id}`}
-                        onClick={() => handleSelectFoodGoal(goal.id)}
-                        className={cn(
-                          "rounded-2xl border p-3.5 text-left transition-all duration-200",
-                          active
-                            ? "border-[#192B46] bg-[#192B46] text-white shadow-sm"
-                            : "border-[#192B46]/15 bg-white text-[#192B46] hover:border-[#B94417]",
-                        )}
-                      >
-                        <p className="text-sm font-bold">{goal.title}</p>
-                        <p
-                          className={cn(
-                            "mt-1 text-xs",
-                            active ? "text-white/80" : "text-[#273447]",
-                          )}
+                  {selectedFoodGoal && matchedFinderProducts.length === 0 && (
+                    <div
+                      data-testid="food-finder-zero-matches"
+                      className="rounded-2xl border border-[#192B46]/15 bg-white p-5 text-center"
+                    >
+                      <p className="text-sm font-bold text-[#192B46]">
+                        No hay un combo prearmado para esta etapa específica
+                      </p>
+                      <p className="mt-1 text-xs text-[#273447]">
+                        El Combo Perro Feliz incluye croqueta de 14 mm para perros adultos. Para cachorros o razas pequeñas puedes cambiar la selección a comida diaria (croqueta 9 mm) o ver todo el catálogo.
+                      </p>
+                      <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFoodGoal(null);
+                            setFinderStep(1);
+                          }}
+                          className="btn btn-primary min-h-10 px-4 text-xs"
                         >
-                          {goal.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Resultados del Selector con Peso del Empaque, Precio por Kilo y Botón de Compra */}
-                {selectedFoodGoal && (
-                  <div
-                    data-testid="food-finder-results"
-                    className="space-y-4 border-t border-[#192B46]/12 pt-5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-[#B94417]">
-                          {matchedFinderProducts.length === 1
-                            ? "✓ 1 Referencia Exacta Encontrada · Ficha Abierta Automáticamente"
-                            : `✓ ${matchedFinderProducts.length} Alimentos Disponibles para tu Perro`}
-                        </span>
-                        {autoOpenedHandle && (
-                          <p className="mt-0.5 text-xs text-[#273447]">
-                            Como solo hay una referencia para esta combinación, abrimos directamente su ficha y te mostramos aquí su peso, precio por kilo y compra rápida:
-                          </p>
-                        )}
+                          Cambiar selección
+                        </button>
+                        <Link
+                          href="/products"
+                          onClick={() => setIsFoodFinderOpen(false)}
+                          className="btn btn-secondary min-h-10 px-4 text-xs"
+                        >
+                          Ver catálogo
+                        </Link>
                       </div>
                     </div>
+                  )}
 
-                    <div className="grid gap-4">
-                      {matchedFinderProducts.map((item) => {
-                        const activeVarId =
-                          selectedVariantByProduct[item.id] ?? item.variants[0]!.id;
-                        const activeVar =
-                          item.variants.find((v) => v.id === activeVarId) ??
-                          item.variants[0]!;
-                        const isAdding = addingVariantId === activeVar.id;
-                        const isAdded = addedVariantId === activeVar.id;
+                  {selectedFoodGoal && matchedFinderProducts.length > 0 && (
+                    <div
+                      data-testid="food-finder-results"
+                      className="space-y-4 border-t border-[#192B46]/12 pt-4"
+                    >
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-[#B94417]">
+                        Compara {matchedFinderProducts.length} opciones disponibles (peso, precio y $/kg):
+                      </p>
 
-                        return (
-                          <div
-                            key={item.id}
-                            data-testid={`finder-result-card-${item.handle}`}
-                            className="rounded-2xl border border-[#192B46]/15 bg-white p-4 shadow-xs transition-all sm:p-5"
-                          >
-                            <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                              <div className="relative aspect-square w-24 shrink-0 overflow-hidden rounded-xl border border-[#192B46]/10 bg-[#FFF8F0] sm:w-28">
-                                <Image
-                                  src={item.imageUrl}
-                                  alt={item.title}
-                                  fill
-                                  sizes="112px"
-                                  className="object-cover"
-                                />
-                              </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {matchedFinderProducts.map((item) => {
+                          const activeVarId =
+                            selectedVariantByProduct[item.id] ?? item.variants[0]!.id;
+                          const activeVar =
+                            item.variants.find((v) => v.id === activeVarId) ??
+                            item.variants[0]!;
+                          const isAdding = addingVariantId === activeVar.id;
+                          const isAdded = addedVariantId === activeVar.id;
+                          const ctaText = describePresentationCtaLabel({
+                            unitsPerPack: activeVar.unitsPerPack,
+                            isBundle: item.isBundle,
+                            variantTitle: activeVar.title,
+                          });
 
-                              <div className="min-w-0 flex-1 space-y-3">
-                                <div>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="rounded-full bg-[#192B46] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                          return (
+                            <div
+                              key={item.id}
+                              data-testid={`finder-result-card-${item.handle}`}
+                              className="flex flex-col justify-between rounded-2xl border border-[#192B46]/15 bg-white p-4 shadow-2xs"
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-start gap-3">
+                                  <div className="relative aspect-square w-20 shrink-0 overflow-hidden rounded-xl border border-[#192B46]/10 bg-[#FFF8F0]">
+                                    <Image
+                                      src={item.imageUrl}
+                                      alt={item.title}
+                                      width={160}
+                                      height={160}
+                                      sizes="80px"
+                                      className="h-full w-full object-contain"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <span className="rounded-full bg-[#192B46] px-2 py-0.5 text-[10px] font-bold text-white">
                                       {item.category}
                                     </span>
-                                    <span className="font-mono text-[11px] font-bold text-[#273447]">
-                                      SKU: {activeVar.sku}
-                                    </span>
+                                    <h4 className="mt-1 font-[family-name:var(--font-display)] text-sm font-bold leading-snug text-[#192B46]">
+                                      {item.title}
+                                    </h4>
+                                    <p className="mt-0.5 text-[11px] text-[#273447]">
+                                      {item.kibbleOrShapeNote}
+                                    </p>
                                   </div>
-                                  <h4 className="mt-1.5 font-[family-name:var(--font-display)] text-base font-bold text-[#192B46] sm:text-lg">
-                                    {item.title}
-                                  </h4>
-                                  <p className="mt-0.5 text-xs text-[#273447]">
-                                    {item.kibbleOrShapeNote}
-                                  </p>
                                 </div>
 
-                                {/* Selector de presentación / peso del empaque */}
                                 {item.variants.length > 1 && (
                                   <div className="flex flex-wrap gap-1.5">
                                     {item.variants.map((v) => {
@@ -1000,6 +1068,7 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
                                         <button
                                           key={v.id}
                                           type="button"
+                                          aria-pressed={isSelected}
                                           onClick={() =>
                                             setSelectedVariantByProduct((prev) => ({
                                               ...prev,
@@ -1007,97 +1076,334 @@ export function SambaPetExperienceProvider({ children }: { children: ReactNode }
                                             }))
                                           }
                                           className={cn(
-                                            "rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors",
+                                            "rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors",
                                             isSelected
                                               ? "border-[#192B46] bg-[#192B46] text-white"
                                               : "border-[#192B46]/20 bg-[#FFF8F0] text-[#192B46] hover:border-[#B94417]",
                                           )}
                                         >
-                                          {v.shortLabel}
+                                          {isSelected ? `✓ ${v.shortLabel}` : v.shortLabel}
                                         </button>
                                       );
                                     })}
                                   </div>
                                 )}
 
-                                {/* Indicadores obligatorios: Peso del empaque + Precio del empaque + Precio por kilo */}
-                                <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#192B46]/10 bg-[#FFF8F0] p-3 text-xs">
+                                <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#192B46]/10 bg-[#FFF8F0] p-2.5 text-xs">
                                   <div>
-                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#273447]">
-                                      Peso del empaque
+                                    <span className="block text-[10px] font-bold uppercase text-[#273447]">
+                                      Presentación
                                     </span>
                                     <strong
                                       data-testid={`finder-weight-${item.handle}`}
-                                      className="font-mono text-xs font-extrabold text-[#192B46] sm:text-sm"
+                                      className="font-mono text-xs font-extrabold text-[#192B46]"
                                     >
                                       {activeVar.weightLabel}
                                     </strong>
                                   </div>
-                                  <div>
-                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#273447]">
-                                      Precio por kilo
-                                    </span>
-                                    <strong
-                                      data-testid={`finder-price-per-kilo-${item.handle}`}
-                                      className="font-mono text-xs font-extrabold text-[#B94417] sm:text-sm"
-                                    >
-                                      ${activeVar.pricePerKiloCop.toLocaleString("es-CO")} COP/kg
-                                    </strong>
-                                  </div>
-                                  <div>
-                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-[#273447]">
-                                      Precio empaque
-                                    </span>
-                                    <strong className="font-mono text-xs font-extrabold text-[#192B46] sm:text-sm">
+                                  <div className="text-right">
+                                    <strong className="block font-mono text-sm font-extrabold text-[#192B46]">
                                       ${activeVar.priceCop.toLocaleString("es-CO")} COP
                                     </strong>
+                                    <span
+                                      data-testid={`finder-price-per-kilo-${item.handle}`}
+                                      className="font-mono text-[11px] font-bold text-[#B94417]"
+                                    >
+                                      ${activeVar.pricePerKiloCop.toLocaleString("es-CO")} COP/kg
+                                    </span>
                                   </div>
                                 </div>
+                              </div>
 
-                                {/* Botón de compra + Enlace a ficha */}
-                                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                                  <button
-                                    type="button"
-                                    data-testid={`finder-buy-btn-${item.handle}`}
-                                    disabled={Boolean(addingVariantId)}
-                                    onClick={() => void handleFinderAddToCart(activeVar.id)}
-                                    className="btn btn-primary min-h-10 flex-1 px-4 text-xs"
-                                  >
-                                    {isAdded ? (
-                                      <>
-                                        <CheckIcon size={14} />
-                                        <span>¡Agregado al carrito!</span>
-                                      </>
-                                    ) : isAdding ? (
-                                      "Agregando…"
-                                    ) : (
-                                      `Comprar · $${activeVar.priceCop.toLocaleString("es-CO")} COP`
-                                    )}
-                                  </button>
-
-                                  <Link
-                                    href={`/products/${item.handle}`}
-                                    onClick={closeFoodFinder}
-                                    className="btn btn-secondary min-h-10 px-4 text-xs"
-                                  >
-                                    {autoOpenedHandle === item.handle
-                                      ? "Ver ficha abierta →"
-                                      : "Abrir ficha →"}
-                                  </Link>
-                                </div>
+                              <div className="mt-3 flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  data-testid={`finder-buy-btn-${item.handle}`}
+                                  disabled={Boolean(addingVariantId)}
+                                  onClick={() => void handleFinderAddToCart(activeVar.id)}
+                                  className="btn btn-primary min-h-10 flex-1 px-3 text-xs"
+                                >
+                                  {isAdded ? (
+                                    <>
+                                      <CheckIcon size={14} />
+                                      <span>✓ 1 agregada al carrito</span>
+                                    </>
+                                  ) : isAdding ? (
+                                    "Agregando…"
+                                  ) : (
+                                    ctaText
+                                  )}
+                                </button>
+                                <Link
+                                  href={`/products/${item.handle}?sku=${encodeURIComponent(activeVar.sku)}`}
+                                  onClick={() => setIsFoodFinderOpen(false)}
+                                  className="btn btn-secondary min-h-10 px-3 text-xs"
+                                >
+                                  Abrir ficha
+                                </Link>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {/* =====================================================================
+          2. PANEL UNIFICADO DE RESEÑAS (Lateral en Escritorio · Desde Abajo en Celular)
+         ===================================================================== */}
+      {isReviewsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Opiniones de alimentos Samba Pet"
+          data-testid="unified-reviews-drawer"
+          className="fixed inset-0 z-[76] flex items-end justify-end"
+        >
+          <div
+            onClick={closeReviewsPanel}
+            className="fixed inset-0 bg-[#192B46]/60 backdrop-blur-xs"
+            aria-hidden
+          />
+
+          <div className="relative z-10 flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-[#192B46]/15 bg-[#FFF8F0] text-[#192B46] shadow-2xl md:h-dvh md:max-h-dvh md:max-w-md md:rounded-none md:rounded-l-3xl md:border-l md:border-t-0">
+            <div className="flex items-center justify-between gap-3 border-b border-[#192B46]/12 bg-[#192B46] px-5 py-4 text-white">
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#B94417] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  ★ Opiniones Reales · Samba Pet
+                </span>
+                <h2 className="mt-1 truncate font-[family-name:var(--font-display)] text-base font-bold !text-white sm:text-lg">
+                  {reviewsFilterHandle !== "all" && reviewsContextTitle
+                    ? reviewsContextTitle
+                    : "Reseñas de Tutores Caninos"}
+                </h2>
+              </div>
+              <button
+                ref={closeReviewsBtnRef}
+                type="button"
+                onClick={closeReviewsPanel}
+                aria-label="Cerrar panel de reseñas"
+                className="grid size-9 shrink-0 place-items-center rounded-full border border-white/20 bg-white/10 text-white transition-colors hover:bg-white hover:text-[#192B46]"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#192B46]/10 bg-white px-5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                {averageRating !== null ? (
+                  <span className="inline-flex items-center gap-1 font-bold text-[#192B46]">
+                    <span className="text-[#E2A856]" aria-hidden>
+                      ★
+                    </span>
+                    <span>
+                      {averageRating.toFixed(1)} ({filteredReviews.length}{" "}
+                      {filteredReviews.length === 1 ? "opinión" : "opiniones"})
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[#273447]">Sin calificaciones aún</span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {currentRouteHandle && reviewsFilterHandle !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewsFilterHandle("all");
+                      setReviewsContextTitle(null);
+                    }}
+                    className="text-[11px] font-semibold text-[#B94417] underline"
+                  >
+                    Ver todos los alimentos
+                  </button>
+                )}
+                {currentRouteHandle && reviewsFilterHandle === "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewsFilterHandle(currentRouteHandle);
+                      setReviewsContextTitle(currentRouteProduct?.title ?? currentRouteHandle);
+                    }}
+                    className="text-[11px] font-semibold text-[#B94417] underline"
+                  >
+                    Solo este alimento
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowWriteReview((v) => !v)}
+                  className="rounded-full border border-[#192B46]/20 bg-[#FFF8F0] px-2.5 py-1 text-[11px] font-bold text-[#192B46] hover:border-[#B94417]"
+                >
+                  {showWriteReview ? "Cerrar formulario" : "Escribir reseña"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-5">
+              {showWriteReview && (
+                <form
+                  onSubmit={handleQuickReviewSubmit}
+                  className="space-y-2.5 rounded-2xl border border-[#192B46]/15 bg-white p-4 text-xs shadow-2xs"
+                >
+                  <p className="font-bold text-[#192B46]">
+                    Registrar opinión vinculada a tu pedido entregado
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={reviewName}
+                      onChange={(e) => setReviewName(e.target.value)}
+                      placeholder="Tu nombre *"
+                      className="rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 text-xs text-[#192B46]"
+                    />
+                    <input
+                      type="email"
+                      required
+                      value={reviewEmail}
+                      onChange={(e) => setReviewEmail(e.target.value)}
+                      placeholder="Correo de compra *"
+                      className="rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 text-xs text-[#192B46]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={reviewOrderNumber}
+                      onChange={(e) => setReviewOrderNumber(e.target.value)}
+                      placeholder="N.° pedido (ORD-2026-...)"
+                      className="rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 font-mono text-xs text-[#192B46]"
+                    />
+                    <input
+                      type="text"
+                      value={reviewCity}
+                      onChange={(e) => setReviewCity(e.target.value)}
+                      placeholder="Ciudad"
+                      className="rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 text-xs text-[#192B46]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-[#273447]">Calificación:</span>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`${star} estrellas`}
+                        className="p-0.5 text-[#E2A856]"
+                      >
+                        <StarIcon size={16} filled={star <= reviewRating} />
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={reviewTitle}
+                    onChange={(e) => setReviewTitle(e.target.value)}
+                    placeholder="Título breve *"
+                    className="w-full rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 text-xs text-[#192B46]"
+                  />
+                  <textarea
+                    rows={2}
+                    required
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Cuéntanos cómo le fue a tu perro con esta presentación *"
+                    className="w-full rounded-lg border border-line bg-[#FFF8F0] px-3 py-2 text-xs text-[#192B46]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={reviewSubmitting}
+                    className="btn btn-primary min-h-9 w-full text-xs"
+                  >
+                    {reviewSubmitting ? "Enviando…" : "Enviar opinión"}
+                  </button>
+                </form>
+              )}
+
+              {reviewFeedback && (
+                <div
+                  role="status"
+                  className={cn(
+                    "rounded-xl border p-3 text-xs",
+                    reviewFeedback.type === "ok"
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                      : "border-red-300 bg-red-50 text-red-900",
+                  )}
+                >
+                  {reviewFeedback.text}
+                </div>
+              )}
+
+              {loadingLiveReviews && filteredReviews.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[#273447]">
+                  Consultando reseñas…
+                </p>
+              ) : filteredReviews.length === 0 ? (
+                <div
+                  data-testid="reviews-empty-state"
+                  className="rounded-2xl border border-[#192B46]/15 bg-white p-6 text-center"
+                >
+                  <p className="text-sm font-bold text-[#192B46]">
+                    Aún no hay reseñas de este producto
+                  </p>
+                  <p className="mt-1 text-xs text-[#273447]">
+                    Solo publicamos opiniones reales y marcamos como verificadas las vinculadas a una compra entregada de Samba Pet.
+                  </p>
+                </div>
+              ) : (
+                filteredReviews.map((rev) => (
+                  <article
+                    key={rev.id}
+                    className="rounded-2xl border border-[#192B46]/12 bg-white p-4 shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1 text-[#E2A856]">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <StarIcon key={n} size={12} filled={n <= rev.rating} />
+                        ))}
+                      </div>
+                      {rev.verifiedPurchase ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF8F0] px-2.5 py-0.5 text-[10px] font-bold text-[#192B46] ring-1 ring-[#192B46]/15">
+                          <VerifiedBadgeIcon size={12} />
+                          <span>Compra entregada verificada</span>
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-[#273447]">
+                          Opinión registrada
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-2 text-xs font-bold text-[#192B46] sm:text-sm">
+                      {rev.title}
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-[#273447]">
+                      {rev.comment}
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-[#273447]">
+                      <span className="font-semibold text-[#192B46]">
+                        {rev.customerDisplayName} · {rev.city}
+                      </span>
+                      <span className="truncate font-mono text-[10px] text-[#B94417]">
+                        {rev.productTitle}
+                      </span>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </SambaPetExperienceContext.Provider>
   );
 }

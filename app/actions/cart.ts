@@ -4,7 +4,9 @@ import { cookies, headers } from "next/headers";
 import { commerceDb } from "@/lib/commerce/db";
 import {
   getVariantAvailableStock,
+  isRetiredOrBlockedPresentation,
   mapEnterpriseProductToStorefrontProduct,
+  validateCartLinesSharedComponentStock,
 } from "@/lib/commerce/engine";
 import { isShopifyConfigured, storefrontFetch } from "@/lib/shopify/client";
 import {
@@ -71,7 +73,8 @@ async function buildDevCart(lines: DevLine[]): Promise<Cart> {
     const cartLines: CartLine[] = [];
     for (const { m, q } of lines) {
       const ep = db.products.find((p) => p.variants.some((v) => v.id === m));
-      if (!ep) continue;
+      const rawVar = ep?.variants.find((v) => v.id === m);
+      if (!ep || !rawVar || isRetiredOrBlockedPresentation(ep, rawVar)) continue;
       const product = mapEnterpriseProductToStorefrontProduct(db, ep);
       const v = product.variants.find((x) => x.id === m);
       if (!v) continue;
@@ -86,6 +89,8 @@ async function buildDevCart(lines: DevLine[]): Promise<Cart> {
         },
         merchandise: {
           id: v.id,
+          sku: v.sku,
+          unitsPerPack: v.unitsPerPack,
           title: v.title,
           selectedOptions: v.selectedOptions,
           image: v.image,
@@ -97,7 +102,7 @@ async function buildDevCart(lines: DevLine[]): Promise<Cart> {
     const subtotal = cartLines.reduce((s, l) => s + Number(l.cost.totalAmount.amount), 0);
     const money = { amount: String(subtotal), currencyCode: "COP" };
     return {
-      id: "quavite-native-cart",
+      id: "sambapet-native-cart",
       checkoutUrl: cartLines.length > 0 ? "/checkout" : null,
       totalQuantity: cartLines.reduce((s, l) => s + l.quantity, 0),
       lines: cartLines,
@@ -126,22 +131,29 @@ export async function addToCartAction(merchandiseId: string, quantity = 1): Prom
 
   if (!isShopifyConfigured) {
     await commerceDb.ensureHydrated();
-    const lines = await readDevLines();
-    const existing = lines.find((l) => l.m === merchandiseId);
-    const nextQty = existing ? Math.min(99, existing.q + qty) : qty;
+    const currentLines = await readDevLines();
+    const candidateLines = currentLines.map((l) => ({ ...l }));
+    const existing = candidateLines.find((l) => l.m === merchandiseId);
+    if (existing) {
+      existing.q = Math.min(99, existing.q + qty);
+    } else {
+      candidateLines.push({ m: merchandiseId, q: qty });
+    }
 
-    const available = commerceDb.read((db) => getVariantAvailableStock(db, merchandiseId));
-    if (nextQty > available) {
+    const stockCheck = commerceDb.read((db) =>
+      validateCartLinesSharedComponentStock(
+        db,
+        candidateLines.map((l) => ({ variantId: l.m, quantity: l.q })),
+      ),
+    );
+    if (!stockCheck.valid) {
       throw new Error(
-        available <= 0
-          ? "Este producto se encuentra temporalmente agotado en nuestras bodegas."
-          : `Solo quedan ${available} unidades disponibles en inventario para esta referencia.`,
+        stockCheck.error ??
+          "No hay existencias físicas suficientes para combinar estas presentaciones en tu carrito.",
       );
     }
 
-    if (existing) existing.q = nextQty;
-    else lines.push({ m: merchandiseId, q: qty });
-    return writeDevLines(lines);
+    return writeDevLines(candidateLines);
   }
 
   const store = await cookies();
@@ -170,12 +182,23 @@ export async function updateLineAction(lineId: string, quantity: number): Promis
 
   if (!isShopifyConfigured) {
     await commerceDb.ensureHydrated();
-    const available = commerceDb.read((db) => getVariantAvailableStock(db, lineId));
-    if (qty > available) {
-      throw new Error(`Solo hay ${available} unidades disponibles en inventario.`);
+    const currentLines = await readDevLines();
+    const candidateLines = currentLines.map((l) =>
+      l.m === lineId ? { ...l, q: qty } : { ...l },
+    );
+    const stockCheck = commerceDb.read((db) =>
+      validateCartLinesSharedComponentStock(
+        db,
+        candidateLines.map((l) => ({ variantId: l.m, quantity: l.q })),
+      ),
+    );
+    if (!stockCheck.valid) {
+      throw new Error(
+        stockCheck.error ??
+          `Solo quedan ${commerceDb.read((db) => getVariantAvailableStock(db, lineId))} unidades disponibles en inventario.`,
+      );
     }
-    const lines = (await readDevLines()).map((l) => (l.m === lineId ? { ...l, q: qty } : l));
-    return writeDevLines(lines);
+    return writeDevLines(candidateLines);
   }
 
   const cartId = (await cookies()).get(CART_COOKIE)?.value;
@@ -193,7 +216,7 @@ export async function updateLineAction(lineId: string, quantity: number): Promis
 export async function setCountryAction(countryCode: string): Promise<void> {
   if (!/^[A-Z]{2}$/.test(countryCode)) return;
   const store = await cookies();
-  store.set("quavite_country", countryCode, { ...COOKIE_OPTS, httpOnly: false });
+  store.set("sambapet_country", countryCode, { ...COOKIE_OPTS, httpOnly: false });
   const cartId = store.get(CART_COOKIE)?.value;
   if (!isShopifyConfigured || !cartId) return;
   await storefrontFetch(CART_BUYER_IDENTITY_UPDATE, { cartId, buyerIdentity: { countryCode } }, { buyerIp: await buyerIp() });

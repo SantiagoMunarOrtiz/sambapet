@@ -48,7 +48,7 @@ const WHOLESALE_REFERENCES: WholesaleCatalogRef[] = [
   },
   {
     variantId: "var-eco-001-c500",
-    sku: "ACC-001-CAJA20",
+    sku: "ALI-002-CAJA10",
     productTitle: "Alimento Seco Horneado Cachorros y Razas Pequeñas",
     variantTitle: "Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)",
     unitsPerPack: 10,
@@ -153,6 +153,10 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
 
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<B2BActionResult | null>(null);
+  const submitInFlightRef = useRef(false);
+  const [draftIdempotencyKey, setDraftIdempotencyKey] = useState<string>(
+    () => `b2b-ui-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+  );
 
   const selectedRefsSummary = useMemo(() => {
     const selected = WHOLESALE_REFERENCES.map((ref) => {
@@ -229,7 +233,8 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setSubmitting(true);
     setResult(null);
 
@@ -256,10 +261,17 @@ export function B2BSection({ standalonePage = false }: { standalonePage?: boolea
         volume: autoVolumeLabel,
         message: autoMessage,
         quoteSelections,
+        idempotencyKey: draftIdempotencyKey,
       });
 
       setResult(res);
+      if (res.ok) {
+        setDraftIdempotencyKey(
+          `b2b-ui-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        );
+      }
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   };

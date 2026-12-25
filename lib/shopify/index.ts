@@ -13,6 +13,7 @@ import {
   PRODUCTS_QUERY,
 } from "./queries";
 import type { Collection, Metafield, Product, ProductVariant, ShopImage } from "./types";
+import { matchesCanineProductSearch } from "@/lib/utils";
 
 /** Cache tags revalidated by the webhook route (/api/revalidate). */
 export const TAGS = { products: "products", collections: "collections" } as const;
@@ -43,7 +44,11 @@ function normalizeProduct(raw: RawProduct): Product {
 
 /* ---------------- Catalog reads (backed by Samba Pet Enterprise Commerce DB) ---------------- */
 
-export async function getProducts(opts: { first?: number; query?: string } = {}): Promise<Product[]> {
+export async function getProducts(opts: {
+  first?: number;
+  query?: string;
+  compactForCards?: boolean;
+} = {}): Promise<Product[]> {
   const first = opts.first ?? 48;
   if (!isShopifyConfigured) {
     await commerceDb.ensureHydrated();
@@ -55,15 +60,27 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
       const activeProducts = sortProductsWaterFilterFirst(
         storefrontDb.products.filter((p) => p.status === "ACTIVE"),
       ).map((p) => mapEnterpriseProductToStorefrontProduct(storefrontDb, p));
-      const q = opts.query?.toLowerCase().trim();
+      const q = opts.query?.trim();
       const filtered = q
-        ? activeProducts.filter((p) =>
-            `${p.title} ${p.productType} ${p.description} ${p.tags.join(" ")}`
-              .toLowerCase()
-              .includes(q),
-          )
+        ? activeProducts.filter((p) => {
+            const variantBlob = p.variants
+              .map((v) => `${v.sku ?? ""} ${v.title}`)
+              .join(" ");
+            const haystack = `${p.title} ${p.reference ?? ""} ${p.category ?? ""} ${p.productType} ${p.description} ${p.ingredients ?? ""} ${p.tags.join(" ")} ${variantBlob}`;
+            return matchesCanineProductSearch(q, haystack);
+          })
         : activeProducts;
-      return filtered.slice(0, first);
+      const sliced = filtered.slice(0, first);
+      if (opts.compactForCards) {
+        return sliced.map((p) => ({
+          ...p,
+          descriptionHtml: "",
+          ingredients: null,
+          feedingGuide: null,
+          additionalInfo: null,
+        }));
+      }
+      return sliced;
     });
   }
 
@@ -78,9 +95,8 @@ export async function getProducts(opts: { first?: number; query?: string } = {})
 const PRODUCT_HANDLE_ALIASES: Record<string, string> = {
   "galletas-de-higado": "galletas-de-higado-samba-pet",
   "alimento-seco-perros": "alimento-seco-horneado-perros-samba-pet",
+  "alimento-cachorros-samba-pet": "pouch-dispensador-hermetico-paseo-samba-pet",
   "pouch-dispensador": "pouch-dispensador-hermetico-paseo-samba-pet",
-  "quavite-chrome-pro": "galletas-de-higado-samba-pet",
-  "cartucho-aragon-multietapa": "alimento-seco-horneado-perros-samba-pet",
 };
 
 export async function getProduct(handle: string): Promise<Product | null> {

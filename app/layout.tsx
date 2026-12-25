@@ -22,31 +22,32 @@ const interTight = Inter_Tight({
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: {
-    default: "Samba Pet — Productos, Snacks Horneados y Nutrición Industrial para Perros",
+    default: "Samba Pet — Snacks 100 % Naturales y Nutrición Horneada para Perros",
     template: "%s · Samba Pet",
   },
   description: site.description,
   applicationName: site.name,
+  manifest: "/manifest.webmanifest",
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
     locale: "es_CO",
     siteName: site.name,
     url: "/",
-    title: "Samba Pet — Productos, Snacks de Hígado y Nutrición para Perros en Colombia",
+    title: "Samba Pet — Snacks 100 % Naturales, Galletas de Hígado y Nutrición para Perros",
     description: site.description,
     images: [
       {
         url: site.ogImage,
         width: 1200,
         height: 630,
-        alt: "Samba Pet — Galletas de hígado, alimento seco y productos industriales para perros",
+        alt: "Samba Pet — Galletas de hígado, alimento seco y snacks 100 % naturales para perros",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Samba Pet — Productos y Nutrición para Perros",
+    title: "Samba Pet — Snacks 100 % Naturales y Nutrición para Perros",
     description: site.description,
     images: [site.ogImage],
   },
@@ -74,15 +75,46 @@ export const viewport: Viewport = {
 /** Set before first paint: enables reveal start-states only when JS runs and motion is allowed. */
 const motionScript = `try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.classList.add('motion-ok')}catch(e){}`;
 
-/** Organization data limited to verified facts (name, legalName, logo, URL). */
+/** Official Google Search structured data: Organization + WebSite (SAMBA PET S.A.S. · NIT 901.782.450-3). */
 const organizationLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
+  "@id": `${site.url}/#organization`,
   name: site.name,
   legalName: site.legalName,
+  taxID: site.nit,
   url: site.url,
-  logo: absoluteUrl(site.logo),
+  logo: {
+    "@type": "ImageObject",
+    url: absoluteUrl(site.logo),
+  },
   image: absoluteUrl(site.ogImage),
+  address: {
+    "@type": "PostalAddress",
+    addressLocality: "Bogotá D.C.",
+    addressCountry: "CO",
+  },
+  sameAs: site.social.map((s) => s.href),
+};
+
+const websiteLd = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "@id": `${site.url}/#website`,
+  url: site.url,
+  name: site.name,
+  publisher: {
+    "@id": `${site.url}/#organization`,
+  },
+  inLanguage: "es-CO",
+  potentialAction: {
+    "@type": "SearchAction",
+    target: {
+      "@type": "EntryPoint",
+      urlTemplate: `${site.url}/search?q={search_term_string}`,
+    },
+    "query-input": "required name=search_term_string",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -98,6 +130,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/ld+json"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(organizationLd).replace(/</g, "\\u003c"),
+          }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(websiteLd).replace(/</g, "\\u003c"),
           }}
         />
       </head>

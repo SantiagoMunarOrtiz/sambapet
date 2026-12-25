@@ -30,14 +30,17 @@ function isCompromisedSigningKey(candidate: string): boolean {
   return COMPROMISED_SIGNING_KEY_HASHES.has(digest);
 }
 
+export const ADMIN_SESSION_COOKIE_NAME = "sambapet_admin_session";
+export const ADMIN_MFA_CHALLENGE_COOKIE_NAME = "sambapet_admin_mfa_challenge";
+
 const NON_PROD_FALLBACK_SESSION_SECRET = crypto
   .createHash("sha256")
-  .update(`videcol-nonprod-session-key:${process.cwd()}`)
+  .update(`sambapet-nonprod-session-key:${process.cwd()}`)
   .digest("hex");
 
 const NON_PROD_FALLBACK_TRACKING_SECRET = crypto
   .createHash("sha256")
-  .update(`videcol-nonprod-tracking-key:${process.cwd()}`)
+  .update(`sambapet-nonprod-tracking-key:${process.cwd()}`)
   .digest("hex");
 
 export function getAdminSessionSecret(): string {
@@ -60,7 +63,7 @@ export function getAdminSessionSecret(): string {
   if (envAnchor) {
     return crypto
       .createHash("sha256")
-      .update(`videcol-prod-admin-session-v2:${envAnchor}`)
+      .update(`sambapet-prod-admin-session-v2:${envAnchor}`)
       .digest("hex");
   }
 
@@ -87,7 +90,7 @@ export function getCustomerTokenSecret(): string {
   if (envAnchor) {
     return crypto
       .createHash("sha256")
-      .update(`videcol-prod-customer-token-v2:${envAnchor}`)
+      .update(`sambapet-prod-customer-token-v2:${envAnchor}`)
       .digest("hex");
   }
 
@@ -105,8 +108,8 @@ export function extractTrustedClientIp(headersLike: {
   );
 }
 
-const DEFAULT_DEV_EMAIL = "admin@quavite.co";
-const DEFAULT_DEV_PASS = "QuaviteAdmin2026!";
+const DEFAULT_DEV_EMAIL = "admin@sambapet.co";
+const DEFAULT_DEV_PASS = "SambaPetAdmin2026!";
 const DEFAULT_DEV_PIN = "202600";
 
 export const CANONICAL_OWNER_ID = (
@@ -114,7 +117,7 @@ export const CANONICAL_OWNER_ID = (
 ).trim();
 
 export const CANONICAL_OWNER_EMAIL = (
-  process.env.ADMIN_OWNER_EMAIL ?? "munarsantiago1@gmail.com"
+  process.env.ADMIN_OWNER_EMAIL ?? "admin@sambapet.co"
 )
   .trim()
   .toLowerCase();
@@ -123,39 +126,37 @@ export const SAMBA_PET_OWNER_ACCOUNTS = [
   {
     id: CANONICAL_OWNER_ID,
     email: CANONICAL_OWNER_EMAIL,
-    name: "Santiago Munar · Super Admin & Propietario (OWNER) Samba Pet",
+    name: "Dirección General · Super Admin (OWNER) Samba Pet",
   },
   {
     id: "usr-owner-liz",
-    email: "liz@gmail.com",
-    name: "Liz · Super Admin & Propietaria (OWNER) Samba Pet",
+    email: "gerencia@sambapet.co",
+    name: "Gerencia Ejecutiva · Propietario (OWNER) Samba Pet",
   },
   {
     id: "usr-owner-jennifer",
-    email: "jennifer@gmail.com",
-    name: "Jennifer · Super Admin & Propietaria (OWNER) Samba Pet",
+    email: "operaciones@sambapet.co",
+    name: "Dirección de Operaciones · Propietario (OWNER) Samba Pet",
   },
 ] as const;
 
 export const SAMBA_PET_OWNER_EMAILS = [
   CANONICAL_OWNER_EMAIL,
-  "liz@gmail.com",
-  "jennifer@gmail.com",
+  "gerencia@sambapet.co",
+  "operaciones@sambapet.co",
 ] as const;
 
 export const SAMBA_PET_OWNER_IDS = [
   CANONICAL_OWNER_ID,
   "usr-owner-liz",
   "usr-owner-jennifer",
-  "usr-admin-pro-jennifer",
 ] as const;
 
 export const CANONICAL_OWNER_ALIAS_EMAILS = [
   CANONICAL_OWNER_EMAIL,
-  "liz@gmail.com",
-  "jennifer@gmail.com",
-  "admin@quavite.co",
-  "admin@videcol.co",
+  "gerencia@sambapet.co",
+  "operaciones@sambapet.co",
+  "admin@sambapet.co",
 ] as const;
 
 export function isCanonicalOwnerId(userId?: string | null): boolean {
@@ -173,13 +174,12 @@ export function isCanonicalOwnerEmailOrAlias(email?: string | null): boolean {
   return (
     clean === CANONICAL_OWNER_EMAIL ||
     (SAMBA_PET_OWNER_EMAILS as readonly string[]).includes(clean) ||
-    clean === "admin@quavite.co" ||
-    clean === "admin@videcol.co"
+    clean === "admin@sambapet.co"
   );
 }
 
 export const DESIGNATED_ADMIN_PRO_EMAILS = [
-  "cristian@gmail.com",
+  "finanzas@sambapet.co",
 ] as const;
 
 export function isOwnerRole(role?: UserRole | null): boolean {
@@ -191,10 +191,10 @@ export function isAdminProRole(role?: UserRole | null): boolean {
 }
 
 /**
- * Returns true for Super Admin (OWNER / Santi) and Admin Pro (ADMIN_PRO / Cristian & Jennifer).
+ * Returns true for Super Admin (OWNER) and Admin Pro (ADMIN_PRO).
  * Both have full access to all warehouses, views, financial metrics, gateway configuration,
  * payment authorization, refunds, and staff/role management, with the sole exception that
- * only Santi (CANONICAL_OWNER_ID) controls his own OWNER account.
+ * only OWNER accounts control their own protected OWNER records.
  */
 export function isExecutiveAdminRole(role?: UserRole | null): boolean {
   return isOwnerRole(role) || isAdminProRole(role);
@@ -213,10 +213,28 @@ export interface AdminSession {
   totpConfirmed?: boolean;
   uaHash?: string;
   consumedRecoveryHash?: string;
+  recoveryReenrollOnly?: boolean;
+  pinBootstrapOnly?: boolean;
   matchedTotpStep?: number;
   jti?: string;
   iat?: number;
   exp?: number;
+}
+
+export interface MfaChallengeTokenPayload {
+  tokenType: "SAMBA_PET_MFA_CHALLENGE";
+  scope: "MFA_CHALLENGE_ONLY" | "MFA_REENROLL_REQUIRED";
+  storeId: "samba_pet";
+  userId: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  totpEnrolled: boolean;
+  credentialVersion: number;
+  uaHash: string;
+  challengeId: string;
+  iat: number;
+  exp: number;
 }
 
 export function computeUserAgentHash(userAgent?: string | null): string {
@@ -242,7 +260,7 @@ export function revokeSessionToken(jti?: string | null): void {
  * the Administrative Operations Center.
  * - Set `ADMIN_PANEL_ENABLED=false` on the public Storefront container to completely
  *   disable all `/admin` routes and mutations on the public server.
- * - Set `ADMIN_ALLOWED_HOSTS=admin.quavite.com,localhost:3001` to restrict `/admin`
+ * - Set `ADMIN_ALLOWED_HOSTS=admin.sambapet.co,localhost:3001` to restrict `/admin`
  *   exclusively to a dedicated admin subdomain or port.
  */
 export function isAdminHostAllowed(hostHeader?: string | null): {
@@ -297,8 +315,8 @@ const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 function getSharedRateLimitFilePath(): string {
   const dir =
-    process.env.QUAVITE_DATA_DIR ??
-    path.join(os.tmpdir(), "quavite-enterprise-commerce-db");
+    process.env.SAMBA_PET_DATA_DIR ??
+    path.join(os.tmpdir(), "samba-pet-enterprise-commerce-db");
   return path.join(dir, "commerce-rate-limits-v2.json");
 }
 
@@ -437,7 +455,7 @@ export function checkEndpointRateLimit(
 
 /**
  * Validates that a mobile deep-link or return URL uses a safe custom app scheme
- * (e.g., `quavite://checkout/return`) or `https://` / `http://localhost`,
+ * (e.g., `sambapet://checkout/return`) or `https://` / `http://localhost`,
  * explicitly blocking `javascript:`, `data:`, `vbscript:`, and `file:` URI injection.
  */
 export function isSafeDeepLinkOrHttpsUrl(rawUrl?: string | null): boolean {
@@ -500,57 +518,190 @@ export function verifyPasswordScrypt(
 
   return (
     safeScryptEqual(candidatePassword, cleanStored, "admin-password") ||
-    safeScryptEqual(cleanCandidate, cleanStored, "admin-password") ||
-    (cleanStored === "QuaviteAdmin2026!" &&
-      safeScryptEqual(cleanCandidate, "QuaViteAdmin2026!", "admin-password"))
+    safeScryptEqual(cleanCandidate, cleanStored, "admin-password")
   );
 }
 
 /**
- * VULN-07A: Authenticated AES-256-GCM encryption at rest for TOTP secrets in PostgreSQL.
- * Format: `enc:aes256gcm:<iv_hex>:<tag_hex>:<ciphertext_hex>`
+ * VULN-07A & Entrega 1.3: Versioned Authenticated AES-256-GCM encryption at rest for TOTP secrets.
+ * Primary v2 Format: `enc:aes256gcm:v2:<kid>:<iv_hex>:<tag_hex>:<ciphertext_hex>`
+ * Legacy v1 Format:  `enc:aes256gcm:<iv_hex>:<tag_hex>:<ciphertext_hex>`
+ * Preserves read-compatibility with authorized historical environment keys (`ADMIN_SESSION_SECRET`, `JWT_SECRET`)
+ * and migrates cleanly to dedicated `TOTP_ENCRYPTION_KEY` without losing access or wiping secrets on failure.
  */
-function getTotpAtRestEncryptionKey(): Buffer {
-  return crypto
+export function getTotpPrimaryEncryptionKeyInfo(): { key: Buffer; kid: string } {
+  const dedicated = (process.env.TOTP_ENCRYPTION_KEY ?? "").trim();
+  if (dedicated && !isCompromisedSigningKey(dedicated)) {
+    const key = crypto
+      .createHash("sha256")
+      .update(`sambapet-totp-dedicated-aes256gcm-v2:${dedicated}`)
+      .digest();
+    const kid = crypto.createHash("sha256").update(key).digest("hex").slice(0, 8);
+    return { key, kid: `ded-${kid}` };
+  }
+  const sessionSec = getAdminSessionSecret();
+  const key = crypto
     .createHash("sha256")
-    .update(`videcol-totp-aes256gcm-key-v1:${getAdminSessionSecret()}`)
+    .update(`sambapet-totp-aes256gcm-key-v2:${sessionSec}`)
     .digest();
+  const kid = crypto.createHash("sha256").update(key).digest("hex").slice(0, 8);
+  return { key, kid: `env-${kid}` };
+}
+
+function getAuthorizedTotpDecryptionCandidates(): Array<{
+  key: Buffer;
+  isPrimary: boolean;
+}> {
+  const primary = getTotpPrimaryEncryptionKeyInfo();
+  const list: Array<{ key: Buffer; isPrimary: boolean }> = [
+    { key: primary.key, isPrimary: true },
+  ];
+  const seenHex = new Set<string>([primary.key.toString("hex")]);
+
+  const addDerived = (material: string, prefix: string) => {
+    const clean = material.trim();
+    if (!clean || isCompromisedSigningKey(clean)) return;
+    const buf = crypto.createHash("sha256").update(`${prefix}${clean}`).digest();
+    const hex = buf.toString("hex");
+    if (!seenHex.has(hex)) {
+      seenHex.add(hex);
+      list.push({ key: buf, isPrimary: false });
+    }
+  };
+
+  // Current active session secret under legacy v1 derivation
+  addDerived(getAdminSessionSecret(), "sambapet-totp-aes256gcm-key-v1:");
+  addDerived(getAdminSessionSecret(), "sambapet-totp-aes256gcm-key-v2:");
+
+  // Historical authorized environment secrets of the same environment
+  const historicalKeys = [
+    process.env.TOTP_ENCRYPTION_KEY_PREVIOUS ?? "",
+    ...(process.env.TOTP_PREVIOUS_ENCRYPTION_KEYS ?? "").split(","),
+    process.env.ADMIN_SESSION_SECRET ?? "",
+    process.env.JWT_SECRET ?? "",
+  ];
+  for (const envCandidate of historicalKeys) {
+    if (envCandidate.trim()) {
+      addDerived(envCandidate, "sambapet-totp-dedicated-aes256gcm-v2:");
+      addDerived(envCandidate, "sambapet-totp-aes256gcm-key-v2:");
+      addDerived(envCandidate, "sambapet-totp-aes256gcm-key-v1:");
+    }
+  }
+
+  for (const anchor of [
+    process.env.DATABASE_URL ?? "",
+    process.env.POSTGRES_URL ?? "",
+    process.env.WOMPI_PRIVATE_KEY ?? "",
+    process.env.TRACKING_TOKEN_SECRET ?? "",
+  ]) {
+    if (anchor.trim()) {
+      const derivedAdminSec = crypto
+        .createHash("sha256")
+        .update(`sambapet-prod-admin-session-v2:${anchor.trim()}`)
+        .digest("hex");
+      addDerived(derivedAdminSec, "sambapet-totp-aes256gcm-key-v2:");
+      addDerived(derivedAdminSec, "sambapet-totp-aes256gcm-key-v1:");
+    }
+  }
+
+  return list;
 }
 
 export function encryptTotpSecretAtRest(plainSecret: string): string {
   const clean = (plainSecret ?? "").trim();
-  if (!clean || clean.startsWith("enc:aes256gcm:")) return clean;
+  if (!clean || clean.startsWith("enc:aes256gcm:v2:")) return clean;
+  if (clean.startsWith("enc:aes256gcm:")) {
+    const dec = decryptTotpSecretWithDiagnostics(clean);
+    if (!dec.ok) return clean;
+    return encryptTotpSecretAtRest(dec.plaintext);
+  }
+  const { key, kid } = getTotpPrimaryEncryptionKeyInfo();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", getTotpAtRestEncryptionKey(), iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `enc:aes256gcm:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+  return `enc:aes256gcm:v2:${kid}:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+export function decryptTotpSecretWithDiagnostics(storedSecret?: string | null): {
+  ok: boolean;
+  plaintext: string;
+  usedLegacyKey: boolean;
+  keyId: string | null;
+  error?: string;
+} {
+  const raw = (storedSecret ?? "").trim();
+  if (!raw) {
+    return { ok: false, plaintext: "", usedLegacyKey: false, keyId: null, error: "EMPTY_SECRET" };
+  }
+  if (!raw.startsWith("enc:aes256gcm:")) {
+    return { ok: true, plaintext: raw, usedLegacyKey: true, keyId: "plaintext-legacy" };
+  }
+
+  const parts = raw.split(":");
+  let kid: string | null = null;
+  let ivHex: string | undefined;
+  let tagHex: string | undefined;
+  let cipherHex: string | undefined;
+  let isV1Format = false;
+
+  if (parts[2] === "v2") {
+    kid = parts[3] ?? null;
+    ivHex = parts[4];
+    tagHex = parts[5];
+    cipherHex = parts[6];
+  } else {
+    isV1Format = true;
+    ivHex = parts[2];
+    tagHex = parts[3];
+    cipherHex = parts[4];
+  }
+
+  if (!ivHex || !tagHex || !cipherHex) {
+    return {
+      ok: false,
+      plaintext: "",
+      usedLegacyKey: false,
+      keyId: kid,
+      error: "MALFORMED_CIPHERTEXT",
+    };
+  }
+
+  const ivBuf = Buffer.from(ivHex, "hex");
+  const tagBuf = Buffer.from(tagHex, "hex");
+  const cipherBuf = Buffer.from(cipherHex, "hex");
+  const candidates = getAuthorizedTotpDecryptionCandidates();
+
+  for (const cand of candidates) {
+    try {
+      const decipher = crypto.createDecipheriv("aes-256-gcm", cand.key, ivBuf);
+      decipher.setAuthTag(tagBuf);
+      const decrypted = Buffer.concat([decipher.update(cipherBuf), decipher.final()]);
+      const plaintext = decrypted.toString("utf8").trim();
+      if (plaintext) {
+        return {
+          ok: true,
+          plaintext,
+          usedLegacyKey: !cand.isPrimary || isV1Format,
+          keyId: kid,
+        };
+      }
+    } catch {
+      // Try next authorized historical key of this environment
+    }
+  }
+
+  return {
+    ok: false,
+    plaintext: "",
+    usedLegacyKey: false,
+    keyId: kid,
+    error: "AES_GCM_AUTH_TAG_OR_KEY_MISMATCH",
+  };
 }
 
 export function decryptTotpSecretAtRest(storedSecret?: string | null): string {
-  const raw = (storedSecret ?? "").trim();
-  if (!raw) return "";
-  if (!raw.startsWith("enc:aes256gcm:")) return raw;
-  try {
-    const parts = raw.split(":");
-    const ivHex = parts[2];
-    const tagHex = parts[3];
-    const cipherHex = parts[4];
-    if (!ivHex || !tagHex || !cipherHex) return "";
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      getTotpAtRestEncryptionKey(),
-      Buffer.from(ivHex, "hex"),
-    );
-    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(cipherHex, "hex")),
-      decipher.final(),
-    ]);
-    return decrypted.toString("utf8");
-  } catch {
-    return "";
-  }
+  return decryptTotpSecretWithDiagnostics(storedSecret).plaintext;
 }
 
 /* ---------------- RFC 6238 Independent TOTP MFA Authenticator ---------------- */
@@ -682,7 +833,7 @@ export function hashRecoveryCode(rawCode: string): string {
   const normalized = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
   const salt = crypto
     .createHmac("sha256", getCustomerTokenSecret())
-    .update("videcol-totp-recovery-salt-v1")
+    .update("sambapet-totp-recovery-salt-v1")
     .digest();
   return crypto
     .scryptSync(normalized, salt, 32, { N: 16384, r: 8, p: 1 })
@@ -693,18 +844,19 @@ export function generateMfaRecoveryCodes(count = 8): {
   plainCodes: string[];
   hashedCodes: string[];
 } {
+  // 32-character unambiguous Base32 alphabet -> 5 bits/char -> 10 chars = 50 bits of uniform CSPRNG entropy per code
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const plainCodes: string[] = [];
   const hashedCodes: string[] = [];
   for (let i = 0; i < count; i++) {
-    const bytes = crypto.randomBytes(8);
+    const bytes = crypto.randomBytes(10);
     let p1 = "";
     let p2 = "";
-    for (let j = 0; j < 4; j++) {
-      p1 += alphabet[bytes[j]! % alphabet.length];
-      p2 += alphabet[bytes[j + 4]! % alphabet.length];
+    for (let j = 0; j < 5; j++) {
+      p1 += alphabet[bytes[j]! & 31];
+      p2 += alphabet[bytes[j + 5]! & 31];
     }
-    const code = `VIDE-${p1}-${p2}`;
+    const code = `SPET-${p1}-${p2}`;
     plainCodes.push(code);
     hashedCodes.push(hashRecoveryCode(code));
   }
@@ -748,7 +900,10 @@ export function verifyAdminLoginCredentials(input: {
   const cleanEmail = (input.email ?? "").trim().toLowerCase();
   const cleanPin = (input.securityPin ?? "").trim();
   const rawPassword = input.password ?? "";
-  const cleanPassword = rawPassword.trim();
+
+  if (!cleanEmail || !cleanPin || !rawPassword.trim()) {
+    return null;
+  }
 
   const envMasterEmail = process.env.ADMIN_MASTER_EMAIL?.trim().toLowerCase();
   const envMasterPass = process.env.ADMIN_MASTER_PASSWORD?.trim();
@@ -758,21 +913,21 @@ export function verifyAdminLoginCredentials(input: {
   const currentMasterPass = envMasterPass || DEFAULT_DEV_PASS;
   const currentMasterPin = envMasterPin || DEFAULT_DEV_PIN;
 
-  // Check if there is a matching staff account in the database
   const matchedStaff = input.staffAccounts?.find(
     (s) =>
       s.email.trim().toLowerCase() === cleanEmail ||
       (s.id === CANONICAL_OWNER_ID &&
-        (cleanEmail === CANONICAL_OWNER_EMAIL ||
-          cleanEmail === "admin@quavite.co" ||
-          cleanEmail === "admin@videcol.co")),
+        (cleanEmail === CANONICAL_OWNER_EMAIL || cleanEmail === "admin@sambapet.co")),
   );
-  if (matchedStaff && !matchedStaff.active) {
-    // Deactivated staff accounts cannot log in
+  // Entrega 1.2: Never grant privileges merely by typing an email when staffAccounts are loaded
+  if (Array.isArray(input.staffAccounts) && input.staffAccounts.length > 0 && !matchedStaff) {
     return null;
   }
+  if (matchedStaff && !matchedStaff.active) {
+    return null;
+  }
+
   const nowMs = input.timestampMs ?? Date.now();
-  // VULN-06: Enforce durable PostgreSQL account lockout across all serverless instances
   if (
     matchedStaff?.lockedUntil &&
     new Date(matchedStaff.lockedUntil).getTime() > nowMs
@@ -780,60 +935,11 @@ export function verifyAdminLoginCredentials(input: {
     return null;
   }
 
-  // Independent MFA verification:
-  // 1. If the account (or ADMIN_OWNER_TOTP_SECRET for owner) has an RFC 6238 TOTP secret configured,
-  //    verify strictly against the rotating 30-second TOTP authenticator code with Anti-Replay (VULN-04).
-  // 2. Otherwise, if the staff account has a dedicated per-account securityPin, verify exclusively against it.
-  // 3. Otherwise, verify exclusively against the configured ADMIN_SECURITY_PIN.
-  const activeTotpSecret =
-    matchedStaff?.totpSecret?.trim() ||
-    (currentMasterEmail && cleanEmail === currentMasterEmail
-      ? process.env.ADMIN_OWNER_TOTP_SECRET?.trim()
-      : undefined);
-  const expectedStaffPin = matchedStaff?.securityPin?.trim();
-
-  let pinOk = false;
-  let matchedTotpStep: number | undefined;
-  let consumedRecoveryHash: string | undefined;
-
-  if (activeTotpSecret) {
-    const totpCheck = verifyTotpCodeWithReplayProtection(
-      activeTotpSecret,
-      cleanPin,
-      matchedStaff?.lastUsedTotpStep,
-      nowMs,
-    );
-    pinOk = totpCheck.valid;
-    matchedTotpStep = totpCheck.matchedStep;
-    if (!pinOk && !totpCheck.replayed && matchedStaff?.recoveryCodeHashes?.length) {
-      const recCheck = verifyRecoveryCodeAgainstHashes(
-        cleanPin,
-        matchedStaff.recoveryCodeHashes,
-      );
-      pinOk = recCheck.valid;
-      consumedRecoveryHash = recCheck.matchedHash;
-    }
-  } else if (expectedStaffPin) {
-    const targetPin =
-      expectedStaffPin === DEFAULT_DEV_PIN && envMasterPin
-        ? envMasterPin
-        : expectedStaffPin;
-    pinOk = safeScryptEqual(cleanPin, targetPin, "admin-pin");
-  } else if (currentMasterPin) {
-    pinOk = safeScryptEqual(cleanPin, currentMasterPin, "admin-pin");
-  }
-  if (!pinOk) {
-    return null;
-  }
-
   const emailOk =
+    Boolean(matchedStaff) ||
     (Boolean(currentMasterEmail) &&
-      safeScryptEqual(cleanEmail, currentMasterEmail, "admin-email")) ||
-    safeScryptEqual(cleanEmail, CANONICAL_OWNER_EMAIL, "admin-email") ||
-    safeScryptEqual(cleanEmail, "liz@gmail.com", "admin-email") ||
-    safeScryptEqual(cleanEmail, "jennifer@gmail.com", "admin-email") ||
-    safeScryptEqual(cleanEmail, "admin@quavite.co", "admin-email") ||
-    safeScryptEqual(cleanEmail, "admin@videcol.co", "admin-email");
+      safeScryptEqual(cleanEmail, currentMasterEmail, "admin-email"));
+
   const rawStaffPass = matchedStaff?.password?.trim();
   const expectedPass =
     rawStaffPass && !(rawStaffPass === DEFAULT_DEV_PASS && envMasterPass)
@@ -845,51 +951,122 @@ export function verifyAdminLoginCredentials(input: {
   }
 
   const passOk = verifyPasswordScrypt(rawPassword, expectedPass);
-
   if ((!emailOk && !matchedStaff) || !passOk) {
     return null;
   }
 
-  const matchedOwnerAccount = SAMBA_PET_OWNER_ACCOUNTS.find(
-    (a) => a.email === cleanEmail,
+  // Entrega 1.2 & 1.3: Strict Factor Separation:
+  // - If account has an active enrolled TOTP factor (`isTotpEnrolled`), ONLY a valid 6-digit TOTP (Path C)
+  //   or a single-use SPET- recovery code (Path B, flagged `recoveryReenrollOnly: true` for restricted re-enrollment) is accepted.
+  // - A shared or static PIN (`ADMIN_SECURITY_PIN` / `securityPin`) NEVER grants access to an enrolled TOTP account
+  //   and NEVER replaces an active TOTP factor.
+  const activeTotpSecret =
+    matchedStaff?.totpSecret?.trim() ||
+    (currentMasterEmail && cleanEmail === currentMasterEmail
+      ? process.env.ADMIN_OWNER_TOTP_SECRET?.trim()
+      : undefined);
+  const isTotpEnrolled = Boolean(
+    activeTotpSecret &&
+      (matchedStaff
+        ? Boolean(matchedStaff.totpAuthenticatorEnrolled ?? matchedStaff.totpConfirmed)
+        : true),
   );
-  const isCanonicalOwner =
-    isCanonicalOwnerId(matchedStaff?.id) ||
-    Boolean(matchedOwnerAccount) ||
-    (!matchedStaff && emailOk);
-  const isDesignatedSambaOwnerEmail = (
-    SAMBA_PET_OWNER_EMAILS as readonly string[]
-  ).includes(cleanEmail);
+  const expectedStaffPin = matchedStaff?.securityPin?.trim();
+
+  let secondFactorOk = false;
+  let matchedTotpStep: number | undefined;
+  let consumedRecoveryHash: string | undefined;
+  let recoveryReenrollOnly = false;
+  let pinBootstrapOnly = false;
+
+  // Path C: Rotating 6-digit TOTP code with 30-second replay protection
+  if (isTotpEnrolled && activeTotpSecret && /^\d{6}$/.test(cleanPin)) {
+    const totpCheck = verifyTotpCodeWithReplayProtection(
+      activeTotpSecret,
+      cleanPin,
+      matchedStaff?.lastUsedTotpStep,
+      nowMs,
+    );
+    if (totpCheck.replayed) {
+      return null;
+    }
+    if (totpCheck.valid) {
+      secondFactorOk = true;
+      matchedTotpStep = totpCheck.matchedStep;
+    }
+  }
+
+  // Path B: Single-use Personal Recovery Code (SPET-XXXXX-XXXXX, or legacy SAMBA-XXXX-XXXX)
+  // Leads to restricted re-enrollment (`recoveryReenrollOnly: true`) until new TOTP is confirmed.
+  if (!secondFactorOk && matchedStaff?.recoveryCodeHashes?.length) {
+    const recCheck = verifyRecoveryCodeAgainstHashes(
+      cleanPin,
+      matchedStaff.recoveryCodeHashes,
+    );
+    if (recCheck.valid) {
+      secondFactorOk = true;
+      consumedRecoveryHash = recCheck.matchedHash;
+      recoveryReenrollOnly = true;
+    }
+  }
+
+  // Path A: Onboarding PIN — ONLY allowed when account has NOT yet enrolled an Authenticator (`!isTotpEnrolled`)!
+  if (!secondFactorOk && !isTotpEnrolled) {
+    const allowedPins = new Set<string>();
+    if (expectedStaffPin) {
+      allowedPins.add(
+        expectedStaffPin === DEFAULT_DEV_PIN && envMasterPin
+          ? envMasterPin
+          : expectedStaffPin,
+      );
+    }
+    if (currentMasterPin) {
+      allowedPins.add(currentMasterPin);
+    }
+    for (const targetPin of allowedPins) {
+      if (targetPin && safeScryptEqual(cleanPin, targetPin, "admin-pin")) {
+        secondFactorOk = true;
+        pinBootstrapOnly = true;
+        break;
+      }
+    }
+  }
+
+  if (!secondFactorOk) {
+    return null;
+  }
+
+  const matchedOwnerAccount = matchedStaff
+    ? SAMBA_PET_OWNER_ACCOUNTS.find((a) => a.id === matchedStaff.id)
+    : SAMBA_PET_OWNER_ACCOUNTS.find((a) => a.email === cleanEmail);
+  const isCanonicalOwner = matchedStaff
+    ? isCanonicalOwnerId(matchedStaff.id) && isOwnerRole(matchedStaff.role)
+    : Boolean(matchedOwnerAccount);
   const effectiveRole: UserRole = isCanonicalOwner
-    ? matchedStaff?.role && isOwnerRole(matchedStaff.role) && isDesignatedSambaOwnerEmail
-      ? matchedStaff.role
-      : isDesignatedSambaOwnerEmail
-        ? "OWNER"
-        : "SUPER_ADMIN"
+    ? "OWNER"
     : (matchedStaff?.role ?? "VIEWER");
   const now = Date.now();
   return {
     userId: matchedStaff?.id ?? matchedOwnerAccount?.id ?? CANONICAL_OWNER_ID,
-    email:
-      cleanEmail === "admin@quavite.co" || cleanEmail === "admin@videcol.co"
-        ? cleanEmail
-        : (matchedStaff?.email ?? matchedOwnerAccount?.email ?? (cleanEmail || currentMasterEmail)),
+    email: matchedStaff?.email ?? matchedOwnerAccount?.email ?? cleanEmail,
     name:
       matchedStaff?.name ??
       matchedOwnerAccount?.name ??
-      "Santi · Super Admin & Propietario (OWNER) Samba Pet",
+      "Dirección General · Super Admin (OWNER) Samba Pet",
     role: effectiveRole,
     baseRole: effectiveRole,
     customRoleId: matchedStaff?.customRoleId ?? null,
     assignedWarehouseId: matchedStaff?.assignedWarehouseId ?? null,
     sessionVersion: matchedStaff?.sessionVersion ?? 1,
     credentialVersion: matchedStaff?.credentialVersion ?? 1,
-    totpConfirmed: Boolean(matchedStaff?.totpConfirmed || activeTotpSecret),
+    totpConfirmed: isTotpEnrolled,
     consumedRecoveryHash,
+    recoveryReenrollOnly: recoveryReenrollOnly || undefined,
+    pinBootstrapOnly: pinBootstrapOnly || undefined,
     matchedTotpStep,
     jti: crypto.randomUUID(),
     iat: now,
-    exp: now + 8 * 60 * 60 * 1000, // 8h session TTL matching cookie maxAge
+    exp: now + 8 * 60 * 60 * 1000,
   };
 }
 
@@ -1118,6 +1295,7 @@ const ALL_MODULES: AdminModuleId[] = [
   "purchasing",
   "discounts",
   "audit",
+  "notifications",
 ];
 
 const ALL_ACTIONS: RoleActionPermission[] = [
@@ -1226,11 +1404,13 @@ export function resolveEffectiveRolePermissions(
       ? ["view", "create", "edit", "approve", "export"]
       : ["view"];
     modPerms.abandoned_carts = ["view"];
+    modPerms.notifications = ["view", "create", "edit"];
   }
   if (hasPermission(role, "shipping:read")) {
     modPerms.shipping = hasPermission(role, "shipping:write")
       ? ["view", "create", "edit", "export"]
       : ["view"];
+    modPerms.notifications = modPerms.notifications ?? ["view", "create", "edit"];
   }
   if (hasPermission(role, "returns:read")) {
     modPerms.returns = hasPermission(role, "returns:write")
@@ -1405,7 +1585,7 @@ export function validateActiveStaffSession(
   if (!session) return null;
   if (session.exp && Date.now() > session.exp) return null;
   // VULN-08: Verify cryptographic User-Agent device fingerprint binding when present
-  if (session.uaHash && currentUserAgent && currentUserAgent.trim() !== "") {
+  if (session.uaHash && currentUserAgent !== undefined && currentUserAgent !== null) {
     const expectedUaHash = computeUserAgentHash(currentUserAgent);
     if (expectedUaHash !== session.uaHash) {
       return null;
@@ -1453,6 +1633,17 @@ export function validateActiveStaffSession(
     return null;
   }
   if (!matched.active) {
+    return null;
+  }
+  if (session.recoveryReenrollOnly || matched.recoveryReenrollRequired) {
+    return null;
+  }
+  // Session revocation by sessionVersion or credentialVersion rotation
+  if (
+    session.sessionVersion !== undefined &&
+    matched.sessionVersion !== undefined &&
+    session.sessionVersion < matched.sessionVersion
+  ) {
     return null;
   }
   // MED-02: If password, PIN, or TOTP 2FA was rotated (incrementing credentialVersion),
@@ -1579,6 +1770,92 @@ export function verifySessionToken(token: string | undefined | null): AdminSessi
     }
     if (parsed.jti && revokedSessionIds.has(parsed.jti)) {
       return null;
+    }
+    // Never accept a pre-MFA challenge or recovery-reenroll token as an authenticated AdminSession
+    if (
+      parsed.recoveryReenrollOnly ||
+      (parsed as unknown as { tokenType?: string }).tokenType === "SAMBA_PET_MFA_CHALLENGE"
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signMfaChallengeToken(
+  input: Omit<MfaChallengeTokenPayload, "tokenType" | "storeId" | "iat" | "exp"> & {
+    ttlMs?: number;
+  },
+): string {
+  const secret = getAdminSessionSecret();
+  const now = Date.now();
+  const payloadObj: MfaChallengeTokenPayload = {
+    tokenType: "SAMBA_PET_MFA_CHALLENGE",
+    storeId: "samba_pet",
+    scope: input.scope,
+    userId: input.userId,
+    email: input.email,
+    name: input.name,
+    role: input.role,
+    totpEnrolled: input.totpEnrolled,
+    credentialVersion: input.credentialVersion,
+    uaHash: input.uaHash,
+    challengeId: input.challengeId,
+    iat: now,
+    exp: now + Math.min(10 * 60 * 1000, Math.max(30_000, input.ttlMs ?? 5 * 60 * 1000)),
+  };
+  const payload = Buffer.from(JSON.stringify(payloadObj), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", secret)
+    .update(`samba-mfa-challenge:${payload}`)
+    .digest("base64url");
+  return `mfa1.${payload}.${sig}`;
+}
+
+export function verifyMfaChallengeToken(
+  rawToken: string | undefined | null,
+  currentUserAgent?: string | null,
+): MfaChallengeTokenPayload | null {
+  if (!rawToken || !rawToken.startsWith("mfa1.")) return null;
+  const parts = rawToken.split(".");
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  if (!payload || !sig) return null;
+
+  const secret = getAdminSessionSecret();
+  if (isCompromisedSigningKey(secret)) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", secret)
+    .update(`samba-mfa-challenge:${payload}`)
+    .digest("base64url");
+  if (
+    expectedSig.length !== sig.length ||
+    !crypto.timingSafeEqual(Buffer.from(expectedSig), Buffer.from(sig))
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as MfaChallengeTokenPayload;
+    if (
+      parsed.tokenType !== "SAMBA_PET_MFA_CHALLENGE" ||
+      parsed.storeId !== "samba_pet" ||
+      (parsed.scope !== "MFA_CHALLENGE_ONLY" && parsed.scope !== "MFA_REENROLL_REQUIRED")
+    ) {
+      return null;
+    }
+    if (!parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    if (parsed.uaHash && currentUserAgent !== undefined && currentUserAgent !== null) {
+      if (computeUserAgentHash(currentUserAgent) !== parsed.uaHash) {
+        return null;
+      }
     }
     return parsed;
   } catch {

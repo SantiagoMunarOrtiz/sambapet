@@ -14,6 +14,7 @@ import {
   verifyAndSyncTransactionFromMercadoPagoApi,
 } from "@/lib/commerce/engine";
 import { createPaymentGatewaySession } from "@/lib/commerce/payments";
+import type { CodPaymentMode } from "@/lib/commerce/types";
 import { site } from "@/lib/utils/site";
 
 function getClientIp(req: NextRequest): string {
@@ -34,11 +35,9 @@ function resolveBaseUrlFromRequest(req: NextRequest): string {
 }
 
 /**
- * Official Mercado Pago Checkout Pro Mobile Integration Endpoint
- * Compatible with:
- * - Mobile Web Browsers (iOS Safari, Android Chrome, WhatsApp/Instagram In-App Browsers)
- * - Flutter Custom Tabs (`flutter_custom_tabs`), Android Custom Tabs, iOS `SFSafariViewController`
- *   (Ref: https://www.mercadopago.com.co/developers/es/docs/checkout-pro-orders/mobile-integration/flutter)
+ * Official Mercado Pago Checkout Pro Integration Endpoint — SAMBA PET S.A.S. (NIT 901.782.450-3).
+ * Supports both 100% Online Prepaid (`FULL_PREPAID`) and Cash on Delivery with Prepaid Shipping
+ * (`COD_SHIPPING_PREPAID`), multi-instance order reconstruction via metadata, and live payment sync.
  */
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
@@ -54,10 +53,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await commerceDb.ensureHydrated();
     const body = (await req.json()) as {
       orderId?: string;
       trackingToken?: string;
       mobileDeepLinkBaseUrl?: string;
+      codPaymentMode?: CodPaymentMode;
       customer?: {
         firstName: string;
         lastName: string;
@@ -95,7 +96,6 @@ export async function POST(req: NextRequest) {
       : undefined;
 
     if (order) {
-      // Prevent IDOR: require valid cryptographic trackingToken when referencing an existing orderId
       const providedToken = (body.trackingToken ?? "").trim();
       const tokenValid = verifyOrderTrackingTokenMatch({
         orderNumber: order.orderNumber,
@@ -117,26 +117,37 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: "Se requiere orderId (con trackingToken) o los datos de customer e items para iniciar Mercado Pago Mobile.",
+            error: "Se requiere orderId (con trackingToken) o los datos de customer e items para iniciar Mercado Pago en Samba Pet.",
           },
           { status: 400 },
         );
       }
 
-      const selectedCarrier = body.carrierCode ?? "COORDINADORA";
+      const resolvedCodMode: CodPaymentMode =
+        body.codPaymentMode === "COD_SHIPPING_PREPAID"
+          ? "COD_SHIPPING_PREPAID"
+          : "FULL_PREPAID";
+      const selectedCarrier =
+        resolvedCodMode === "COD_SHIPPING_PREPAID"
+          ? "COORDINADORA"
+          : (body.carrierCode ?? "COORDINADORA");
+
       const { subtotalCop, totalWeightGrams } = commerceDb.read((db) => {
         let sub = 0;
         let weight = 0;
         for (const item of body.items ?? []) {
-          const prod = db.products.find((p) => p.variants.some((v) => v.id === item.variantId));
+          const prod = db.products.find((p) =>
+            p.variants.some((v) => v.id === item.variantId),
+          );
           const variant = prod?.variants.find((v) => v.id === item.variantId);
           if (variant && item.quantity > 0) {
             sub += (variant.promotionalPrice ?? variant.sellingPrice) * item.quantity;
             weight += variant.weightGrams * item.quantity;
           }
         }
-        return { subtotalCop: sub, totalWeightGrams: Math.max(450, weight) };
+        return { subtotalCop: sub, totalWeightGrams: Math.max(500, weight) };
       });
+
       const carrierQuotes = quoteColombianShipping({
         originCity: "Bogotá D.C.",
         destinationCity: body.customer.city || "Bogotá D.C.",
@@ -166,9 +177,14 @@ export async function POST(req: NextRequest) {
         items: body.items,
         discountCode: body.discountCode,
         carrierCode: selectedCarrier,
-        shippingCostCop: authoritativeShippingCop,
+        shippingCostCop:
+          resolvedCodMode === "COD_SHIPPING_PREPAID" ? authoritativeShippingCop : 0,
+        codPaymentMode: resolvedCodMode,
         paymentProvider: "MERCADO_PAGO",
-        paymentMethodLabel: "Mercado Pago · Mobile Checkout Pro",
+        paymentMethodLabel:
+          resolvedCodMode === "COD_SHIPPING_PREPAID"
+            ? "Contra Entrega Coordinadora · Anticipo de Flete (Mercado Pago) · SAMBA PET S.A.S."
+            : "Pago 100% Online Mercado Pago · SAMBA PET S.A.S. (Envío Gratis)",
         autoConfirmPayment: false,
       });
     }
@@ -179,10 +195,15 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      merchantLegalName: site.legalName,
+      merchantNit: site.nit,
       orderId: order.id,
       orderNumber: order.orderNumber,
       trackingToken: order.trackingToken,
       totalCop: order.total,
+      amountDueNowCop: order.amountDueNowCop ?? order.total,
+      remainingBalanceOnDeliveryCop: order.remainingBalanceOnDeliveryCop ?? 0,
+      codPaymentMode: order.codControl?.codPaymentMode ?? "FULL_PREPAID",
       currencyCode: "COP",
       provider: "MERCADO_PAGO",
       preferenceId: session.preferenceId ?? null,
@@ -200,7 +221,7 @@ export async function POST(req: NextRequest) {
         error:
           err instanceof Error
             ? err.message
-            : "Error creando sesión móvil de Mercado Pago Checkout Pro.",
+            : "Error creando sesión de Mercado Pago Checkout Pro en Samba Pet.",
       },
       { status: 400 },
     );
@@ -220,6 +241,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  await commerceDb.ensureHydrated();
   const orderNumber =
     req.nextUrl.searchParams.get("orderNumber") ??
     req.nextUrl.searchParams.get("orden") ??
@@ -249,6 +271,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    merchantLegalName: site.legalName,
     tracking: lookup.tracking,
   });
 }

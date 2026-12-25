@@ -14,9 +14,16 @@ import {
   SearchIcon,
   UserIcon,
 } from "@/components/ui/Icons";
-import { site } from "@/lib/utils/site";
 import { cn } from "@/lib/utils";
+import { site } from "@/lib/utils/site";
 
+/**
+ * Header Oficial SAMBA PET:
+ * - Contraste opaco sólido (#FFF8F0 / #192B46) sin desbordes horizontales desde móviles de 320px–430px
+ *   hasta portátiles de 1348px y monitores amplios.
+ * - Conserva estrictamente el menú limpio de 3 botones:
+ *   "Encuentra su alimento", "Reseñas" y "Ser distribuidor".
+ */
 export function Header() {
   const pathname = usePathname();
   const { cart, open } = useCart();
@@ -27,7 +34,7 @@ export function Header() {
   const overHero = pathname === "/";
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 20);
+    const onScroll = () => setScrolled(window.scrollY > 16);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -58,25 +65,25 @@ export function Header() {
       </a>
       <header
         className={cn(
-          "fixed inset-x-0 top-0 z-50 transition-[background-color,color,box-shadow,backdrop-filter] duration-500",
+          "fixed inset-x-0 top-0 z-50 transition-[background-color,color,box-shadow] duration-300",
           solid
-            ? "bg-[#FFF8F0]/95 text-[#192B46] shadow-[0_1px_0_var(--color-line)] backdrop-blur-xl backdrop-saturate-150"
-            : "border-b border-white/12 bg-[#192B46]/70 text-[#FFF8F0] backdrop-blur-md",
+            ? "border-b border-[#192B46]/14 bg-[#FFF8F0] text-[#192B46] shadow-2xs"
+            : "border-b border-[#192B46]/14 bg-[#FFF8F0] text-[#192B46] md:border-white/15 md:bg-[#192B46] md:text-[#FFF8F0]",
         )}
       >
-        <div className="container-x flex h-[var(--header-h)] items-center gap-3 sm:gap-5">
+        <div className="container-x flex h-[var(--header-h)] items-center justify-between gap-1.5 sm:gap-3 lg:gap-4">
           <Link
             href="/"
             onClick={() => setMenuOpen(false)}
-            className="flex shrink-0 items-center gap-2.5"
+            className="flex min-w-0 shrink-0 items-center gap-2"
             aria-label="Samba Pet — inicio"
           >
-            <span className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1 shadow-xs ring-1 ring-[#192B46]/15 sm:size-12">
+            <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white p-1 shadow-2xs ring-1 ring-[#192B46]/15 sm:size-11">
               <Image
                 src={site.logo}
                 alt="Logo oficial Samba Pet"
-                width={48}
-                height={48}
+                width={44}
+                height={44}
                 priority
                 className="h-full w-full object-contain"
               />
@@ -84,36 +91,36 @@ export function Header() {
             <div className="flex flex-col leading-none">
               <span
                 className={cn(
-                  "font-[family-name:var(--font-display)] text-[1.05rem] font-bold tracking-[-0.02em] sm:text-[1.15rem]",
-                  solid ? "text-[#192B46]" : "text-white",
+                  "font-[family-name:var(--font-display)] text-[0.98rem] font-bold tracking-[-0.02em] sm:text-[1.1rem]",
+                  solid ? "text-[#192B46]" : "text-[#192B46] md:text-white",
                 )}
               >
                 SAMBA PET
               </span>
               <span
                 className={cn(
-                  "text-[9px] font-semibold uppercase tracking-wider",
-                  solid ? "text-[#B94417]" : "text-[#E2A856]",
+                  "text-[8.5px] font-semibold uppercase tracking-wider sm:text-[9px]",
+                  solid ? "text-[#B94417]" : "text-[#B94417] md:text-[#E2A856]",
                 )}
               >
-                Productos para Perros
+                100 % Natural
               </span>
             </div>
           </Link>
 
-          {/* Navegación principal visible en Escritorio (lg >= 1024px) */}
+          {/* Navegación principal limpia de 3 botones en Escritorio (lg >= 1024px, optimizada para 1348px) */}
           <nav aria-label="Principal" className="mx-auto hidden lg:block">
-            <ul className="flex items-center gap-4 whitespace-nowrap text-[0.84rem] xl:gap-6 xl:text-[0.88rem]">
+            <ul className="flex items-center gap-2.5 whitespace-nowrap text-[0.8rem] xl:gap-5 xl:text-[0.86rem]">
               <li>
                 <button
                   type="button"
                   data-testid="nav-food-finder-btn"
                   onClick={openFoodFinder}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-extrabold transition-all duration-200 hover:-translate-y-0.5",
+                    "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-extrabold transition-all duration-200 hover:-translate-y-0.5 xl:px-3.5",
                     solid
-                      ? "border-[#B94417]/30 bg-[#FFF8F0] text-[#B94417] hover:bg-[#B94417] hover:text-white"
-                      : "border-white/30 bg-white/15 text-white hover:bg-white hover:text-[#192B46]",
+                      ? "border-[#B94417]/35 bg-white text-[#B94417] hover:bg-[#B94417] hover:text-white"
+                      : "border-white/35 bg-white/15 text-white hover:bg-white hover:text-[#192B46]",
                   )}
                 >
                   <span aria-hidden>🐾</span>
@@ -126,10 +133,10 @@ export function Header() {
                   data-testid="nav-reviews-btn"
                   onClick={() => openReviewsPanel()}
                   className={cn(
-                    "inline-flex items-center gap-1.5 py-1 font-semibold transition-colors",
+                    "inline-flex min-h-9 items-center gap-1.5 px-2 py-1 font-semibold transition-colors",
                     solid
-                      ? "text-[#192B46]/90 hover:text-[#B94417]"
-                      : "text-[#FFF8F0]/90 hover:text-white",
+                      ? "text-[#192B46] hover:text-[#B94417]"
+                      : "text-[#FFF8F0] hover:text-[#E2A856]",
                   )}
                 >
                   <span className="text-[#E2A856]" aria-hidden>
@@ -144,10 +151,10 @@ export function Header() {
                   data-testid="nav-distributor-btn"
                   onClick={openDistributorForm}
                   className={cn(
-                    "rounded-full border px-3.5 py-1 text-xs font-bold transition-colors",
+                    "inline-flex min-h-9 items-center rounded-full border px-3 py-1 text-xs font-bold transition-colors xl:px-3.5",
                     solid
                       ? "border-[#192B46]/25 bg-white text-[#192B46] hover:border-[#B94417] hover:text-[#B94417]"
-                      : "border-white/30 bg-white/10 text-white hover:bg-white hover:text-[#192B46]",
+                      : "border-white/35 bg-white/10 text-white hover:bg-white hover:text-[#192B46]",
                   )}
                 >
                   Ser distribuidor
@@ -156,25 +163,25 @@ export function Header() {
             </ul>
           </nav>
 
-          <div className="ml-auto flex items-center gap-1 lg:ml-0">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <Link
               href="/rastrear"
               onClick={() => setMenuOpen(false)}
               className={cn(
-                "inline-flex h-8 items-center rounded-full border px-2.5 text-[11px] font-bold transition-colors sm:h-9 sm:px-3 sm:text-xs",
+                "hidden h-8 items-center rounded-full border px-2.5 text-[11px] font-bold transition-colors min-[390px]:inline-flex sm:h-9 sm:px-3 sm:text-xs",
                 solid
                   ? "border-[#192B46]/20 bg-white text-[#192B46] hover:bg-[#192B46] hover:text-white"
-                  : "border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#192B46]",
+                  : "border-[#192B46]/20 bg-white text-[#192B46] hover:bg-[#192B46] hover:text-white md:border-white/30 md:bg-white/10 md:text-white md:hover:bg-white md:hover:text-[#192B46]",
               )}
             >
-              Rastrear mi pedido
+              Rastrear
             </Link>
             <Link
               href="/account"
               onClick={() => setMenuOpen(false)}
               className={cn(
-                "hidden size-10 place-items-center rounded-full transition-colors sm:grid",
-                solid ? "hover:bg-[#192B46]/5" : "hover:bg-white/10",
+                "hidden size-9 place-items-center rounded-full transition-colors md:grid",
+                solid ? "hover:bg-[#192B46]/8" : "hover:bg-white/12",
               )}
               aria-label="Mi cuenta"
               title="Mi cuenta"
@@ -186,7 +193,7 @@ export function Header() {
               onClick={() => setMenuOpen(false)}
               className={cn(
                 "grid size-9 place-items-center rounded-full transition-colors sm:size-10",
-                solid ? "hover:bg-[#192B46]/5" : "hover:bg-white/10",
+                solid ? "hover:bg-[#192B46]/8" : "hover:bg-[#192B46]/8 md:hover:bg-white/12",
               )}
               aria-label="Buscar productos para perros"
             >
@@ -194,6 +201,7 @@ export function Header() {
             </Link>
             <button
               id="header-cart"
+              type="button"
               suppressHydrationWarning
               onClick={() => {
                 setMenuOpen(false);
@@ -201,7 +209,7 @@ export function Header() {
               }}
               className={cn(
                 "relative grid size-9 place-items-center rounded-full transition-colors sm:size-10",
-                solid ? "hover:bg-[#192B46]/5" : "hover:bg-white/10",
+                solid ? "hover:bg-[#192B46]/8" : "hover:bg-[#192B46]/8 md:hover:bg-white/12",
               )}
               aria-label={`Abrir carrito, ${cart.totalQuantity} artículos`}
             >
@@ -219,15 +227,16 @@ export function Header() {
             </button>
             <Link
               href="/products"
-              className="btn btn-primary ml-1.5 hidden min-h-10 px-4 text-[0.8rem] xl:inline-flex"
+              className="btn btn-primary ml-1 hidden min-h-9 px-3.5 text-xs xl:inline-flex"
             >
               Ver productos
             </Link>
             <button
+              type="button"
               onClick={() => setMenuOpen((v) => !v)}
               className={cn(
-                "ml-0.5 grid size-10 place-items-center rounded-full transition-colors lg:hidden",
-                solid ? "hover:bg-[#192B46]/5" : "hover:bg-white/10",
+                "grid size-9 place-items-center rounded-full transition-colors sm:size-10 lg:hidden",
+                solid ? "hover:bg-[#192B46]/8" : "hover:bg-[#192B46]/8 md:hover:bg-white/12",
               )}
               aria-expanded={menuOpen}
               aria-controls="mobile-menu"
@@ -239,13 +248,14 @@ export function Header() {
         </div>
       </header>
 
-      {/* Menú Móvil y Tablet (< 1024px) */}
+      {/* Menú Móvil y Tablet (< 1024px) con inert cuando está cerrado */}
       <div
         id="mobile-menu"
         inert={!menuOpen}
+        aria-hidden={!menuOpen}
         className={cn(
-          "fixed inset-0 z-40 bg-[#FFF8F0] pt-[var(--header-h)] transition-[opacity,visibility] duration-500 lg:hidden",
-          menuOpen ? "visible opacity-100" : "invisible opacity-0",
+          "fixed inset-0 z-40 bg-[#FFF8F0] pt-[var(--header-h)] transition-[opacity,visibility] duration-300 lg:hidden",
+          menuOpen ? "visible pointer-events-auto opacity-100" : "invisible pointer-events-none opacity-0",
         )}
       >
         <nav
@@ -253,13 +263,7 @@ export function Header() {
           className="container-x flex h-full flex-col justify-between overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))] pt-5"
         >
           <ul className="divide-y divide-line border-y border-line">
-            <li
-              style={{ transitionDelay: menuOpen ? "60ms" : "0ms" }}
-              className={cn(
-                "transition-[opacity,transform] duration-500",
-                menuOpen ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0",
-              )}
-            >
+            <li>
               <button
                 type="button"
                 data-testid="mobile-nav-food-finder-btn"
@@ -273,13 +277,7 @@ export function Header() {
                 <ArrowRight size={20} />
               </button>
             </li>
-            <li
-              style={{ transitionDelay: menuOpen ? "100ms" : "0ms" }}
-              className={cn(
-                "transition-[opacity,transform] duration-500",
-                menuOpen ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0",
-              )}
-            >
+            <li>
               <button
                 type="button"
                 data-testid="mobile-nav-reviews-btn"
@@ -293,13 +291,7 @@ export function Header() {
                 <ArrowRight size={20} />
               </button>
             </li>
-            <li
-              style={{ transitionDelay: menuOpen ? "140ms" : "0ms" }}
-              className={cn(
-                "transition-[opacity,transform] duration-500",
-                menuOpen ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0",
-              )}
-            >
+            <li>
               <button
                 type="button"
                 data-testid="mobile-nav-distributor-btn"
@@ -332,7 +324,7 @@ export function Header() {
                 }}
                 className="btn btn-secondary w-full text-xs"
               >
-                Quiero ser distribuidor
+                Cotizar por cajas
               </button>
               <Link
                 href="/rastrear"
@@ -343,13 +335,13 @@ export function Header() {
               </Link>
             </div>
             <div className="flex items-center justify-between pt-2 text-xs text-[#273447]">
-              <span>SAMBA PET S.A.S. · Colombia</span>
+              <span>SAMBA PET S.A.S. · NIT 901.782.450-3</span>
               <Link
                 href="/account"
                 onClick={() => setMenuOpen(false)}
                 className="font-semibold text-[#192B46] underline"
               >
-                Mis pedidos / Volver a comprar
+                Mis pedidos
               </Link>
             </div>
           </div>

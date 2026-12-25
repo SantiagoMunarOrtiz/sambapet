@@ -18,6 +18,9 @@
     "test:postgres": "node --import ./tests/ts-loader.mjs --experimental-strip-types --test tests/postgres-production-verification.test.mts",
     "db:migrate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",
     "db:verify": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/migrate-to-postgres.mjs",
+    "audit:readonly-order": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/verify-reported-order-readonly.mts",
+    "push:generate-vapid": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/generate-vapid-keys.mts",
+    "lab:measure": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/measure-storefront-lab.mts",
     "automate": "node --import ./tests/ts-loader.mjs --experimental-strip-types scripts/run-automation.mts"
   },
   "dependencies": {

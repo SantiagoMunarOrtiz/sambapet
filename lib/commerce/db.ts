@@ -1,15 +1,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  decryptTotpSecretWithDiagnostics,
+  encryptTotpSecretAtRest,
+} from "./auth";
 import { eventBus } from "./events";
 import {
   ensureEnvLocalLoaded,
   ensurePostgresMigrationsApplied,
   fetchPostgresStateSync,
   getPostgresPool,
+  isPostgresCircuitOpen,
   isPostgresConfigured,
   sanitizeDatabaseError,
   syncRelationalTablesInTx,
+  tripPostgresCircuitBreaker,
 } from "./postgres";
 import {
   createInitialSeedState,
@@ -46,14 +52,10 @@ export function inspectStorageAdapter(customDataDir?: string): StorageAdapterIns
   ensureEnvLocalLoaded();
   const effectiveDir = customDataDir ?? process.env.QUAVITE_DATA_DIR ?? DATA_DIR;
   const hasExplicitSharedDir = Boolean(process.env.QUAVITE_DATA_DIR?.trim());
-  const hasPostgresUrl = isPostgresConfigured() && process.env.VERCEL !== "1";
-  const hasExplicitPostgresEnv = Boolean(
-    process.env.DATABASE_URL?.trim() &&
-      !process.env.DATABASE_URL.includes("quavite:quavite_password@localhost:5432"),
-  );
+  const hasValidPostgres = isPostgresConfigured() && process.env.SAMBA_PET_USE_POSTGRES !== "false";
   const isVercel = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
 
-  if (hasPostgresUrl || (isVercel && hasExplicitPostgresEnv && process.env.QUAVITE_FORCE_EPHEMERAL_CHECK !== "1")) {
+  if (hasValidPostgres && process.env.QUAVITE_FORCE_EPHEMERAL_CHECK !== "1") {
     return {
       adapter: "POSTGRES_CONFIGURED",
       dataDir: effectiveDir,
@@ -257,9 +259,7 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
         s.id === seedStaff.id ||
         s.email.toLowerCase() === seedStaff.email.toLowerCase() ||
         (seedStaff.id === "usr-super-admin" &&
-          (s.email.toLowerCase() === "admin@quavite.co" ||
-            s.email.toLowerCase() === "admin@videcol.co" ||
-            s.email.toLowerCase() === "admin@sambapet.co")),
+          s.email.toLowerCase() === "admin@sambapet.co"),
     );
     if (!existingStaff) {
       parsed.staffAccounts.push({ ...seedStaff });
@@ -277,6 +277,9 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       existingStaff.customRoleId = null;
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
     } else if (seedStaff.id === "usr-admin-pro-cristian") {
+      existingStaff.id = seedStaff.id;
+      existingStaff.email = seedStaff.email;
+      existingStaff.name = seedStaff.name;
       existingStaff.role = "ADMIN_PRO";
       existingStaff.active = true;
       existingStaff.assignedWarehouseId = null;
@@ -284,6 +287,50 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
     } else {
       existingStaff.sessionVersion = existingStaff.sessionVersion ?? 1;
+    }
+  }
+
+  // Entrega 1.1 & 1.3: Never wipe active TOTP secrets or disable MFA on decryption failures.
+  // Migrate readable legacy v1 ciphertexts seamlessly; expire stale pendingTotpSecret challenges cleanly.
+  for (const staff of parsed.staffAccounts) {
+    if (staff.totpSecret) {
+      const diag = decryptTotpSecretWithDiagnostics(staff.totpSecret);
+      if (diag.ok) {
+        staff.totpDecryptionIncidentAt = null;
+        staff.totpAuthenticatorEnrolled =
+          staff.totpAuthenticatorEnrolled ?? Boolean(staff.totpConfirmed ?? true);
+        staff.totpConfirmed = staff.totpAuthenticatorEnrolled;
+        if (diag.usedLegacyKey) {
+          staff.totpSecret = encryptTotpSecretAtRest(diag.plaintext);
+        }
+      } else {
+        // Preserve encrypted secret intact and record incident timestamp — NEVER disable MFA!
+        staff.totpAuthenticatorEnrolled =
+          staff.totpAuthenticatorEnrolled ?? Boolean(staff.totpConfirmed ?? true);
+        staff.totpConfirmed = staff.totpAuthenticatorEnrolled;
+        staff.totpDecryptionIncidentAt =
+          staff.totpDecryptionIncidentAt ?? new Date().toISOString();
+      }
+    } else {
+      staff.totpAuthenticatorEnrolled = false;
+      staff.totpConfirmed = false;
+    }
+
+    if (
+      staff.pendingTotpExpiresAt &&
+      Date.parse(staff.pendingTotpExpiresAt) <= Date.now()
+    ) {
+      staff.pendingTotpSecret = undefined;
+      staff.pendingTotpExpiresAt = null;
+      staff.pendingTotpChallengeId = null;
+    }
+
+    if (
+      staff.lockedUntil &&
+      new Date(staff.lockedUntil).getTime() <= Date.now()
+    ) {
+      staff.lockedUntil = null;
+      staff.failedLoginAttempts = 0;
     }
   }
 
@@ -346,72 +393,62 @@ function normalizeHydratedState(parsed: CommerceDatabaseState): CommerceDatabase
     }
   }
 
-  if (!process.env.NODE_TEST_CONTEXT) {
-    parsed.products = parsed.products.filter(
-      (p) =>
-        p.id !== "prod-test-1500" &&
-        p.reference !== "TEST-MP-1500" &&
-        !(p.variants ?? []).some((v) => (v.sku ?? "").toUpperCase().startsWith("TEST-MP")),
-    );
-    parsed.inventoryLevels = parsed.inventoryLevels.filter(
-      (l) =>
-        l.productId !== "prod-test-1500" &&
-        l.variantId !== "var-test-1500" &&
-        !(l.sku ?? "").toUpperCase().startsWith("TEST-MP"),
-    );
-    const deletedOrderIdsInAudit = new Set(
-      (parsed.auditLogs ?? [])
-        .filter((a) => a.action === "ORDER_DELETED")
-        .map((a) => a.entityId),
-    );
-    if (Array.isArray(parsed.orders)) {
-      const retiredTestOrders = parsed.orders.filter(
-        (o) =>
-          o.orderNumber === "ORD-2026-000008" ||
-          o.orderNumber === "ORD-2026-000002" ||
-          ((o.total ?? 0) > 0 && (o.total ?? 0) <= 5000) ||
-          (o.paymentStatus === "pending" &&
-            ((o.customerEmail ?? "").toLowerCase().includes("munarsantiago") ||
-              (o.customerName ?? "").toLowerCase().includes("jose munar") ||
-              (o.items ?? []).some(
-                (it) =>
-                  (it.sku ?? "").toUpperCase().startsWith("TEST-") ||
-                  it.productId === "prod-test-1500" ||
-                  ((it.unitPriceSnapshot ?? 0) > 0 && (it.unitPriceSnapshot ?? 0) <= 5000),
-              ))) ||
-          deletedOrderIdsInAudit.has(o.id),
-      );
-      for (const tOrd of retiredTestOrders) {
-        for (const alloc of tOrd.allocations ?? []) {
-          if (alloc.status === "COMMITTED" || alloc.status === "RESERVED") {
-            const lvl = parsed.inventoryLevels.find(
-              (l) =>
-                (l.variantId === alloc.variantId ||
-                  (l.sku ?? "").toUpperCase() === (alloc.sku ?? "").toUpperCase()) &&
-                l.warehouseId === alloc.warehouseId,
-            );
-            if (lvl) {
-              if (alloc.status === "RESERVED") {
-                lvl.reserved = Math.max(0, lvl.reserved - alloc.quantity);
-              } else {
-                lvl.committed = Math.max(0, lvl.committed - alloc.quantity);
-              }
-              lvl.available = Math.max(0, lvl.available + alloc.quantity);
-              lvl.unavailable =
-                lvl.reserved + lvl.damaged + lvl.qualityControl + lvl.safetyStock;
-              lvl.onHand = lvl.available + lvl.committed + lvl.unavailable;
-            }
-          }
-        }
-      }
-      if (retiredTestOrders.length > 0) {
-        const retiredIds = new Set(retiredTestOrders.map((o) => o.id));
-        parsed.orders = parsed.orders.filter((o) => !retiredIds.has(o.id));
-        parsed.payments = (parsed.payments ?? []).filter((p) => !retiredIds.has(p.orderId));
-        parsed.shipments = (parsed.shipments ?? []).filter((s) => !retiredIds.has(s.orderId));
-      }
+  // Entrega 2: NEVER delete or hide any order on read (no <= $5.000 COP rule, no orderNumber rule,
+  // no automatic deletion from ORDER_DELETED audit logs). Classify `isTestOrder = true` ONLY when an order
+  // consists EXCLUSIVELY of legacy SKU `TEST-MP-1500` AND carries explicit test evidence.
+  if (Array.isArray(parsed.orders)) {
+    for (const ord of parsed.orders) {
+      const items = ord.items ?? [];
+      const exclusivelyTestMp1500 =
+        items.length > 0 &&
+        items.every(
+          (it) =>
+            (it.sku ?? "").trim().toUpperCase() === "TEST-MP-1500" ||
+            it.productId === "prod-test-1500",
+        );
+      const hasExplicitTestEvidence =
+        Boolean(ord.isTestOrder && exclusivelyTestMp1500) ||
+        (ord.tags ?? []).some((t) =>
+          ["TEST_ORDER", "TEST_EVIDENCE", "SYNTHETIC_TEST"].includes(t.toUpperCase()),
+        ) ||
+        /\b(test|prueba)\b/i.test(`${ord.notes ?? ""} ${ord.internalNotes ?? ""} ${ord.customerEmail ?? ""}`);
+      ord.isTestOrder = Boolean(exclusivelyTestMp1500 && hasExplicitTestEvidence);
     }
   }
+
+  parsed.checkoutDrafts = parsed.checkoutDrafts ?? {};
+  parsed.paymentIncidents = Array.isArray(parsed.paymentIncidents)
+    ? parsed.paymentIncidents
+    : [];
+  parsed.adminPushSubscriptions = Array.isArray(parsed.adminPushSubscriptions)
+    ? parsed.adminPushSubscriptions
+    : [];
+  parsed.adminPushDeliveries = Array.isArray(parsed.adminPushDeliveries)
+    ? parsed.adminPushDeliveries
+    : [];
+  parsed.distributedLeases = parsed.distributedLeases ?? {};
+  parsed.gatewaySyncTelemetry = parsed.gatewaySyncTelemetry ?? {
+    WOMPI: {
+      provider: "WOMPI",
+      lastSuccessAt: null,
+      lastAttemptAt: null,
+      lastCursorIso: null,
+      pendingCount: 0,
+      incidentsCount: 0,
+      lastError: null,
+      supportsReferenceSearch: Boolean(process.env.WOMPI_PRIVATE_KEY?.trim()),
+    },
+    MERCADO_PAGO: {
+      provider: "MERCADO_PAGO",
+      lastSuccessAt: null,
+      lastAttemptAt: null,
+      lastCursorIso: null,
+      pendingCount: 0,
+      incidentsCount: 0,
+      lastError: null,
+      supportsReferenceSearch: Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN?.trim()),
+    },
+  };
 
   parsed.products = sortProductsWaterFilterFirst(parsed.products);
 
@@ -505,8 +542,6 @@ export class TransactionalCommerceDB {
       options?.staleLockThresholdMs ??
       Number(process.env.QUAVITE_DB_STALE_LOCK_MS ?? 15000);
 
-    // Protect VIDECOL's live production Neon PostgreSQL database ("Filtros-Agua") as read-only reference:
-    // Only connect to PostgreSQL when explicitly forced in isolated test/tenant mode or when SAMBA_PET_USE_POSTGRES=true
     const isUnitTestProcess =
       Boolean(process.env.NODE_TEST_CONTEXT) ||
       Boolean(customDbFile) ||
@@ -515,14 +550,14 @@ export class TransactionalCommerceDB {
       options?.forcePostgres === true
         ? isPostgresConfigured()
         : !isUnitTestProcess &&
-          process.env.SAMBA_PET_USE_POSTGRES === "true" &&
+          process.env.SAMBA_PET_USE_POSTGRES !== "false" &&
           isPostgresConfigured();
 
     const defaultTenantId =
       process.env.VERCEL_ENV === "preview" ? "samba_pet_preview" : "samba_pet_prod";
     this.pgTenantId = options?.pgTenantId ?? defaultTenantId;
     this.syncRelationalTables =
-      options?.syncRelationalTables ?? false;
+      options?.syncRelationalTables ?? this.usePostgres;
   }
 
   getPgTenantId(): string {
@@ -961,7 +996,13 @@ export class TransactionalCommerceDB {
   }
 
   private load(forceDiskReload = false): CommerceDatabaseState {
-    if (this.usePostgres && Date.now() >= this.pgCircuitOpenUntilMs) {
+    if (this.usePostgres) {
+      if (isPostgresCircuitOpen() || Date.now() < this.pgCircuitOpenUntilMs) {
+        if (this.state) return this.state;
+        throw new Error(
+          "Base de datos Neon PostgreSQL temporalmente inaccesible (cortacircuitos activo). No se realizó caída silenciosa a /tmp para proteger la integridad de los datos.",
+        );
+      }
       const cacheFresh =
         this.state !== null &&
         !forceDiskReload &&
@@ -975,12 +1016,22 @@ export class TransactionalCommerceDB {
         const normalized = normalizeHydratedState(pgRes.state);
         this.state = normalized;
         this.lastPgSyncAtMs = Date.now();
-        this.persist(normalized);
         return this.state;
       }
-      if (!pgRes.ok) {
-        this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+      if (pgRes.ok && !pgRes.found) {
+        const initial = normalizeHydratedState(createInitialSeedState());
+        this.state = initial;
+        this.lastPgSyncAtMs = Date.now();
+        return this.state;
       }
+      this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+      tripPostgresCircuitBreaker(pgRes.error ?? "PG_LOAD_FAILED");
+      if (this.state) {
+        return this.state;
+      }
+      throw new Error(
+        `Error conectando con Neon PostgreSQL: ${sanitizeDatabaseError(pgRes.error ?? "PG_LOAD_FAILED")}`,
+      );
     }
 
     if (this.state && !forceDiskReload) {
@@ -1042,8 +1093,15 @@ export class TransactionalCommerceDB {
   }
 
   async ensureHydrated(forceReload = false): Promise<CommerceDatabaseState> {
-    if (!this.usePostgres || Date.now() < this.pgCircuitOpenUntilMs) {
-      return this.state ?? this.load(forceReload);
+    if (
+      !this.usePostgres ||
+      isPostgresCircuitOpen() ||
+      Date.now() < this.pgCircuitOpenUntilMs
+    ) {
+      if (this.state && !forceReload) {
+        return this.state;
+      }
+      return this.load(forceReload);
     }
     const ageMs = Date.now() - this.lastPgSyncAtMs;
     const cacheFresh =
@@ -1071,8 +1129,11 @@ export class TransactionalCommerceDB {
           this.persist(normalized);
           return this.state;
         }
-      } catch {
+      } catch (err) {
         this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+        tripPostgresCircuitBreaker(
+          err instanceof Error ? err.message : "PG_HYDRATE_FAILED",
+        );
       } finally {
         this.hydratingPromise = null;
       }
@@ -1120,18 +1181,52 @@ export class TransactionalCommerceDB {
     let releaseCrossProcessLock: (() => void) | undefined;
 
     try {
-      if (this.usePostgres && Date.now() >= this.pgCircuitOpenUntilMs) {
-        let pgClient: import("pg").PoolClient | null = null;
-        try {
-          await ensurePostgresMigrationsApplied();
-          const pool = getPostgresPool();
-          pgClient = await pool.connect();
-        } catch {
-          this.pgCircuitOpenUntilMs = Date.now() + 60_000;
-          pgClient = null;
+      if (this.usePostgres) {
+        if (isPostgresCircuitOpen() || Date.now() < this.pgCircuitOpenUntilMs) {
+          throw new Error(
+            "Escritura detenida de forma segura: Neon PostgreSQL temporalmente no disponible. Ninguna venta ni inventario fue sobrescrito en /tmp.",
+          );
         }
-        if (pgClient) {
+
+        const isTransientPgErr = (err: unknown): boolean => {
+          const code = (err as { code?: string })?.code ?? "";
+          const msg = err instanceof Error ? err.message : String(err ?? "");
+          return (
+            ["40001", "40P01", "53300", "57P01", "08006", "08003", "08001"].includes(code) ||
+            /Connection terminated|ECONNRESET|ETIMEDOUT|EPIPE|deadlock|could not serialize|timeout/i.test(
+              msg,
+            )
+          );
+        };
+
+        const maxAttempts = 3;
+        let lastPgErr: unknown = null;
+        let uncertainCommit = false;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          if (attempt > 1) {
+            await new Promise((r) => setTimeout(r, attempt === 2 ? 110 : 280));
+          }
+
+          let pgClient: import("pg").PoolClient | null = null;
+          try {
+            await ensurePostgresMigrationsApplied();
+            const pool = getPostgresPool();
+            pgClient = await pool.connect();
+          } catch (connErr) {
+            lastPgErr = connErr;
+            if (attempt < maxAttempts && isTransientPgErr(connErr)) {
+              continue;
+            }
+            this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+            tripPostgresCircuitBreaker(sanitizeDatabaseError(connErr));
+            throw new Error(
+              `Escritura detenida de forma segura (Neon PostgreSQL no disponible): ${sanitizeDatabaseError(connErr)}`,
+            );
+          }
+
           const client = pgClient;
+          let inCommitPhase = false;
           try {
             await client.query("BEGIN");
             const lockedRow = await client.query(
@@ -1147,9 +1242,13 @@ export class TransactionalCommerceDB {
                 lockedRow.rows[0].state_json as CommerceDatabaseState,
               );
             } else {
-              current = normalizeHydratedState(
-                this.state ?? createInitialSeedState(),
-              );
+              current = normalizeHydratedState(createInitialSeedState());
+            }
+
+            // If previous attempt failed during COMMIT, mutator's own idempotency checks on `current`
+            // (`processedIdempotencyKeys`, `checkoutIdempotencyKey`) prevent duplicate side-effects.
+            if (uncertainCommit) {
+              this.state = current;
             }
 
             const workingCopy = JSON.parse(
@@ -1252,11 +1351,11 @@ export class TransactionalCommerceDB {
               }
             }
 
+            inCommitPhase = true;
             await client.query("COMMIT");
 
             this.state = workingCopy;
             this.lastPgSyncAtMs = Date.now();
-            this.persist(workingCopy);
 
             for (const evt of pendingEvents) {
               eventBus.publish(evt.event, evt.data);
@@ -1264,17 +1363,35 @@ export class TransactionalCommerceDB {
 
             return result;
           } catch (err) {
-            await client.query("ROLLBACK").catch(() => undefined);
-            const msg = err instanceof Error ? err.message : String(err);
-            if (/exceeded the quota|Connection terminated|ECONN|ETIMEDOUT/i.test(msg)) {
-              this.pgCircuitOpenUntilMs = Date.now() + 60_000;
-            } else {
-              throw err;
+            lastPgErr = err;
+            if (inCommitPhase) {
+              uncertainCommit = true;
             }
+            await client.query("ROLLBACK").catch(() => undefined);
+            if (attempt < maxAttempts && isTransientPgErr(err)) {
+              continue;
+            }
+            const msg = err instanceof Error ? err.message : String(err);
+            if (
+              /exceeded the quota|compute time quota|disabled|Connection terminated|ECONN|ETIMEDOUT|ENOTFOUND/i.test(
+                msg,
+              )
+            ) {
+              this.pgCircuitOpenUntilMs = Date.now() + 60_000;
+              tripPostgresCircuitBreaker(msg);
+              throw new Error(
+                `Escritura detenida de forma segura (fallo transitorio/red en Neon PostgreSQL): ${sanitizeDatabaseError(err)}`,
+              );
+            }
+            throw err;
           } finally {
             client.release();
           }
         }
+
+        throw lastPgErr instanceof Error
+          ? lastPgErr
+          : new Error("Fallo en transacción PostgreSQL tras 3 intentos.");
       }
 
       releaseCrossProcessLock = await this.acquireCrossProcessLock();
@@ -1371,7 +1488,7 @@ export class TransactionalCommerceDB {
   async resetToSeed(): Promise<void> {
     if (
       this.usePostgres &&
-      this.pgTenantId === "singleton" &&
+      (this.pgTenantId === "samba_pet_prod" || this.pgTenantId === "singleton") &&
       process.env.NODE_ENV === "production"
     ) {
       throw new Error(
@@ -1394,14 +1511,58 @@ export const commerceDb =
   globalForDb.__sambaPetCommerceDb ??
   (globalForDb.__sambaPetCommerceDb = new TransactionalCommerceDB());
 
+export function getColombiaEffectiveYear(nowMs = Date.now()): number {
+  const bogotaDate = new Date(nowMs - 5 * 3600 * 1000);
+  return bogotaDate.getUTCFullYear();
+}
+
 export function nextSequenceRef(
   db: CommerceDatabaseState,
   prefix: "ORD" | "SHP" | "MOV" | "PO" | "TRF" | "RMA",
-  year = 2026,
+  year = getColombiaEffectiveYear(),
 ): string {
-  const nextVal = (db.sequences[prefix] ?? 0) + 1;
+  const existingRefs = new Set<string>();
+  let maxObservedSeq = db.sequences[prefix] ?? 0;
+
+  const scanRef = (ref?: string | null) => {
+    if (!ref) return;
+    const upper = ref.trim().toUpperCase();
+    existingRefs.add(upper);
+    const m = upper.match(new RegExp(`^${prefix}-\\d{4}-(\\d+)$`));
+    if (m && m[1]) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxObservedSeq) {
+        maxObservedSeq = n;
+      }
+    }
+  };
+
+  if (prefix === "ORD") {
+    for (const o of db.orders ?? []) scanRef(o.orderNumber);
+    for (const a of db.auditLogs ?? []) {
+      const matches = a.summary?.match(/ORD-\d{4}-\d+/gi) ?? [];
+      for (const m of matches) scanRef(m);
+    }
+  } else if (prefix === "SHP") {
+    for (const s of db.shipments ?? []) scanRef(s.shipmentReference);
+  } else if (prefix === "MOV") {
+    for (const mv of db.inventoryMovements ?? []) scanRef(mv.transactionReference);
+  } else if (prefix === "PO") {
+    for (const po of db.purchaseOrders ?? []) scanRef(po.reference);
+  } else if (prefix === "TRF") {
+    for (const tr of db.stockTransfers ?? []) scanRef(tr.reference);
+  } else if (prefix === "RMA") {
+    for (const rm of db.returns ?? []) scanRef(rm.rmaReference);
+  }
+
+  let nextVal = maxObservedSeq + 1;
+  let candidate = `${prefix}-${year}-${String(nextVal).padStart(6, "0")}`;
+  while (existingRefs.has(candidate.toUpperCase())) {
+    nextVal += 1;
+    candidate = `${prefix}-${year}-${String(nextVal).padStart(6, "0")}`;
+  }
   db.sequences[prefix] = nextVal;
-  return `${prefix}-${year}-${String(nextVal).padStart(6, "0")}`;
+  return candidate;
 }
 
 export function nextCatalogRef(

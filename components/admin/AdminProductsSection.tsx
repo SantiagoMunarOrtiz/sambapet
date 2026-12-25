@@ -43,7 +43,6 @@ const PUBLICATION_STATUS_LABELS: Record<
 const SUGGESTED_CATEGORIES = [
   "Snacks y Galletas",
   "Alimento Seco",
-  "Accesorios y Paseo",
   "Cajas Mayoristas",
   "Kits Integrales Caninos",
 ];
@@ -177,18 +176,18 @@ export function AdminProductsSection({
 
   // 2. Imágenes
   const [images, setImages] = useState<string[]>([
-    "/images/products/quavite-chrome-1.webp",
+    "/images/products/IMG_7046.webp",
   ]);
   const [newImageUrl, setNewImageUrl] = useState("");
-  const [cardBg, setCardBg] = useState("#F4F8FB");
+  const [cardBg, setCardBg] = useState("#FFF8F0");
   const [cardScale, setCardScale] = useState(1);
   const [cardPosX, setCardPosX] = useState(50);
   const [cardPosY, setCardPosY] = useState(50);
 
   // 3. Precio
-  const [sellingPrice, setSellingPrice] = useState<number>(189000);
-  const [compareAtPrice, setCompareAtPrice] = useState<number>(229000);
-  const [purchaseCost, setPurchaseCost] = useState<number>(78000);
+  const [sellingPrice, setSellingPrice] = useState<number>(24900);
+  const [compareAtPrice, setCompareAtPrice] = useState<number>(28900);
+  const [purchaseCost, setPurchaseCost] = useState<number>(10500);
 
   // 4. Inventario, tamaños y variantes con precios independientes por tamaño
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
@@ -725,7 +724,7 @@ export function AdminProductsSection({
                     startCreateForm();
                   }
                 }}
-                className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#065F46]"
+                className="rounded-xl bg-[#192B46] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#111E33]"
               >
                 {formMode === "CREATE" ? "✕ Cerrar formulario" : "+ Crear producto"}
               </button>
@@ -747,12 +746,12 @@ export function AdminProductsSection({
       {formMode !== null && canWriteProducts && (
         <div
           id="admin-product-editor-form"
-          className="scroll-mt-20 rounded-2xl border-2 border-[#047857]/30 bg-white p-5 shadow-md sm:p-6"
+          className="scroll-mt-20 rounded-2xl border-2 border-[#192B46]/30 bg-white p-5 shadow-md sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-[#047857] px-3 py-0.5 text-xs font-bold text-white">
+                <span className="rounded-full bg-[#192B46] px-3 py-0.5 text-xs font-bold text-white">
                   {formMode === "CREATE" ? "Crear nuevo producto" : `Editando ${editingProduct?.reference ?? "producto"}`}
                 </span>
                 {isDirty && (
@@ -832,15 +831,15 @@ export function AdminProductsSection({
                         setDescription(e.target.value);
                         setIsDirty(true);
                       }}
-                      placeholder="Ejemplo: Explica qué incluye el producto, sus materiales, beneficios principales, resistencia o capacidad de filtración..."
-                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-[#047857] focus:outline-none"
+                      placeholder="Ejemplo: Explica qué incluye el producto para perros, sus ingredientes 100 % naturales, peso neto, crocancia y beneficios..."
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-[#192B46] focus:outline-none"
                     />
                   </div>
 
                   <div className="grid gap-3.5 sm:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
-                        Materiales / Especificaciones
+                        Ingredientes / Materiales
                       </label>
                       <input
                         type="text"
@@ -849,13 +848,13 @@ export function AdminProductsSection({
                           setTechnicalSpecs(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. Hígado bovino grado alimenticio y avena integral"
+                        placeholder="Ej. Hígado seleccionado grado alimenticio 100 % natural"
                         className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#B94417] focus:outline-none"
                       />
                     </div>
                     <div>
                       <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
-                        Guía de uso / Instalación
+                        Guía de medición y ración (cm / kg)
                       </label>
                       <input
                         type="text"
@@ -864,13 +863,13 @@ export function AdminProductsSection({
                           setInstallationGuide(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. Instalación en 2 min sin herramientas"
-                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                        placeholder="Ej. Perros 2–10 kg (20–35 cm): 2 a 4 galletas/día"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                       />
                     </div>
                     <div>
                       <label className="mb-1.5 block truncate text-xs font-semibold text-slate-700">
-                        Capacidad / Rendimiento
+                        Unidades por empaque / caja
                       </label>
                       <input
                         type="text"
@@ -879,8 +878,8 @@ export function AdminProductsSection({
                           setCapacityInfo(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. 3.000 litros o 8 oz / 12 oz"
-                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                        placeholder="Ej. Bolsa Doypack x 200 g o Caja x 12 bolsas"
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -910,29 +909,29 @@ export function AdminProductsSection({
                         if (formMode === "CREATE") {
                           if (nextLine === "ECOLOGICAL_PRODUCTS") {
                             setPrefix("ECO");
-                            setCategory("Accesorios y Paseo");
-                            setPresentationTitle("Talla S/M · Paseo Diario (14 × 20 cm · 1 Unidad)");
-                            setStockUnitLabel("pouch talla S/M (1 unidad)");
+                            setCategory("Snacks y Galletas");
+                            setPresentationTitle("Bolsa Doypack Kraft x 100 g · 100 % Natural (1 Unidad)");
+                            setStockUnitLabel("bolsa x 100 g (1 unidad)");
                             setCardBg("#FFF8F0");
-                            setImages(["/images/products/treat-pouch-1.webp"]);
+                            setImages(["/images/products/IMG_7047.webp"]);
                             setIsCompostable(false);
                             setManufacturerName("SAMBA PET S.A.S.");
                           } else {
                             setPrefix("FIL");
-                            setCategory("Snacks y Galletas");
-                            setPresentationTitle("Bolsa Doypack Resellable x 200 g (1 Unidad)");
-                            setStockUnitLabel("bolsa x 200 g (1 unidad)");
+                            setCategory("Alimento Seco");
+                            setPresentationTitle("Bolsa Doypack Resellable x 1 kg (1 Unidad)");
+                            setStockUnitLabel("bolsa x 1 kg (1 unidad)");
                             setCardBg("#FFF8F0");
-                            setImages(["/images/products/liver-biscuits-1.webp"]);
+                            setImages(["/images/products/IMG_7046.webp"]);
                             setIsCompostable(false);
                             setManufacturerName("SAMBA PET S.A.S.");
                           }
                         }
                       }}
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#192B46] focus:outline-none"
                     >
-                      <option value="WATER_FILTERS">💧 Filtros de agua y cartuchos</option>
-                      <option value="ECOLOGICAL_PRODUCTS">🌱 Desechables ecológicos</option>
+                      <option value="WATER_FILTERS">🥩 Alimento Seco y Nutrición Horneada</option>
+                      <option value="ECOLOGICAL_PRODUCTS">🦴 Snacks 100 % Naturales y Galletas</option>
                     </select>
                   </div>
 
@@ -947,12 +946,12 @@ export function AdminProductsSection({
                         setPrefix(e.target.value as "FIL" | "CAR" | "KIT" | "ECO");
                         setIsDirty(true);
                       }}
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#047857] focus:outline-none disabled:opacity-60"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none disabled:opacity-60"
                     >
-                      <option value="FIL">FIL · Purificador / Filtro</option>
-                      <option value="CAR">CAR · Cartucho de recambio</option>
-                      <option value="KIT">KIT · Pack o Kit familiar</option>
-                      <option value="ECO">ECO · Producto ecológico</option>
+                      <option value="FIL">SNK · Snack o Galleta Horneada</option>
+                      <option value="CAR">ALI · Alimento Seco Balanceado</option>
+                      <option value="KIT">KIT · Combo o Caja Mayorista</option>
+                      <option value="ECO">NAT · Deshidratado 100 % Natural</option>
                     </select>
                   </div>
 
@@ -961,16 +960,16 @@ export function AdminProductsSection({
                       Categoría del producto *
                     </label>
                     <input
-                      list="videcol-categories-datalist"
+                      list="sambapet-categories-datalist"
                       value={category}
                       onChange={(e) => {
                         setCategory(e.target.value);
                         setIsDirty(true);
                       }}
-                      placeholder="Ej. Vasos y Bebidas, Bolsas y Empaques..."
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      placeholder="Ej. Snacks y Galletas, Alimento Seco..."
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                     />
-                    <datalist id="videcol-categories-datalist">
+                    <datalist id="sambapet-categories-datalist">
                       {allCategories.map((cat) => (
                         <option key={cat} value={cat} />
                       ))}
@@ -981,15 +980,15 @@ export function AdminProductsSection({
                 <div className="mt-4 rounded-xl border border-emerald-200 bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-bold text-[#047857]">
+                      <p className="text-xs font-bold text-[#192B46]">
                         ✓ Autenticidad Técnica y Origen del Producto (Visible en la página del producto)
                       </p>
                       <p className="text-[11px] text-slate-500">
                         Personaliza qué aparece en el bloque &ldquo;Fabricante / Tecnología&rdquo;, &ldquo;Comercializador en Colombia&rdquo;, &ldquo;Ref&rdquo; y &ldquo;Especificación / Norma Documentada&rdquo;.
                       </p>
                     </div>
-                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
-                      Ref: {manufacturerReference.trim() || editingProduct?.reference || `VID-${prefix}-001`}
+                    <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#192B46]">
+                      Ref: {manufacturerReference.trim() || editingProduct?.reference || `SAMBA-${prefix}-001`}
                     </span>
                   </div>
 
@@ -1022,7 +1021,7 @@ export function AdminProductsSection({
                           setIsDirty(true);
                         }}
                         placeholder="SAMBA PET S.A.S."
-                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#192B46] focus:outline-none"
                       />
                     </div>
 
@@ -1037,8 +1036,8 @@ export function AdminProductsSection({
                           setManufacturerReference(e.target.value);
                           setIsDirty(true);
                         }}
-                        placeholder="Ej. VID-ECO-006 o FIL-001"
-                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                        placeholder="Ej. SAMBA-SNK-001 o ALI-001"
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-[#192B46] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1052,7 +1051,7 @@ export function AdminProductsSection({
                           setIsCompostable(e.target.checked);
                           setIsDirty(true);
                         }}
-                        className="size-4 accent-[#047857]"
+                        className="size-4 accent-[#192B46]"
                       />
                       <span>
                         Mostrar Especificación / Norma Documentada (Sello biodegradable / técnico)
@@ -1067,7 +1066,7 @@ export function AdminProductsSection({
                           setIsDirty(true);
                         }}
                         placeholder="Ejemplo: ASTM D6400 / EN 13432 · 100% Compostable"
-                        className="mt-2 h-9 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                        className="mt-2 h-9 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                       />
                     )}
                   </div>
@@ -1085,7 +1084,7 @@ export function AdminProductsSection({
                       Puedes subir 5 o más fotos a la vez desde tu computador o pegar enlaces. La primera imagen (#1) es la portada y las demás aparecen en el carrusel interactivo.
                     </p>
                   </div>
-                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]">
+                  <span className="rounded-full bg-[#FFF8F0] px-2.5 py-1 text-[11px] font-bold text-[#192B46]">
                     Carrusel de {images.length} {images.length === 1 ? "vista" : "vistas"}
                   </span>
                 </div>
@@ -1095,7 +1094,7 @@ export function AdminProductsSection({
                     type="text"
                     value={newImageUrl}
                     onChange={(e) => setNewImageUrl(e.target.value)}
-                    placeholder="Pegar ruta /images/filtro-imagenes/producto-1.webp o https://..."
+                    placeholder="Pegar ruta /images/products/IMG_7046.webp o https://..."
                     className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
                   <button
@@ -1110,7 +1109,7 @@ export function AdminProductsSection({
                   >
                     + Agregar enlace
                   </button>
-                  <label className="cursor-pointer rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#065F46]">
+                  <label className="cursor-pointer rounded-xl bg-[#192B46] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#111E33]">
                     📷 Subir 1 o varias fotos (5+)
                     <input
                       type="file"
@@ -1242,7 +1241,7 @@ export function AdminProductsSection({
                 <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-200/80 pt-3 text-xs">
                   <span className="font-semibold text-slate-700">Fondo de tarjeta:</span>
                   {[
-                    { hex: "#ECFDF5", name: "Verde suave" },
+                    { hex: "#FFF8F0", name: "Verde suave" },
                     { hex: "#F4F8FB", name: "Azul agua" },
                     { hex: "#FFFFFF", name: "Blanco" },
                     { hex: "#FEF3C7", name: "Kraft" },
@@ -1257,7 +1256,7 @@ export function AdminProductsSection({
                       style={{ backgroundColor: preset.hex }}
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                         cardBg === preset.hex
-                          ? "border-[#047857] ring-2 ring-[#047857]/30"
+                          ? "border-[#192B46] ring-2 ring-[#192B46]/30"
                           : "border-slate-300"
                       }`}
                     >
@@ -1285,7 +1284,7 @@ export function AdminProductsSection({
               </section>
 
               {/* SECCIÓN 4: PRECIO Y OFERTA (ANTES Y DESPUÉS) */}
-              <section className="rounded-2xl border border-emerald-700/25 bg-[#ECFDF5]/40 p-4 sm:p-5">
+              <section className="rounded-2xl border border-emerald-700/25 bg-[#FFF8F0]/40 p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h5 className="text-sm font-bold text-slate-900">
@@ -1296,7 +1295,7 @@ export function AdminProductsSection({
                     </p>
                   </div>
                   {compareAtPrice > sellingPrice && sellingPrice > 0 && (
-                    <span className="rounded-full bg-[#047857] px-3 py-1 text-xs font-extrabold text-white shadow-2xs">
+                    <span className="rounded-full bg-[#192B46] px-3 py-1 text-xs font-extrabold text-white shadow-2xs">
                       🔥 Oferta activa: -
                       {Math.round(((compareAtPrice - sellingPrice) / compareAtPrice) * 100)}% OFF
                     </span>
@@ -1319,7 +1318,7 @@ export function AdminProductsSection({
                         setCompareAtPrice(computedBefore);
                         setIsDirty(true);
                       }}
-                      className="rounded-lg border border-[#047857]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#047857] transition-colors hover:bg-[#047857] hover:text-white"
+                      className="rounded-lg border border-[#192B46]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#192B46] transition-colors hover:bg-[#192B46] hover:text-white"
                     >
                       Oferta -{pct}%
                     </button>
@@ -1356,7 +1355,7 @@ export function AdminProductsSection({
                         setIsDirty(true);
                       }}
                       placeholder="Ej. 229000"
-                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-700 focus:border-[#047857] focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-700 focus:border-[#192B46] focus:outline-none"
                     />
                     <span className="mt-1 block truncate text-[11px] text-slate-500">
                       Tachado: {compareAtPrice > 0 ? cop(compareAtPrice) : "$0 COP"}
@@ -1366,7 +1365,7 @@ export function AdminProductsSection({
                   <div className="flex flex-col">
                     <label
                       htmlFor="prod-form-price"
-                      className="mb-1.5 block truncate text-xs font-bold text-[#047857]"
+                      className="mb-1.5 block truncate text-xs font-bold text-[#192B46]"
                     >
                       2. Precio AHORA (Venta) *
                     </label>
@@ -1381,9 +1380,9 @@ export function AdminProductsSection({
                         syncSelectedVariantIntoDraft({ sellingPrice: val });
                         setIsDirty(true);
                       }}
-                      className="h-11 w-full rounded-xl border-2 border-[#047857] bg-white px-3.5 font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
+                      className="h-11 w-full rounded-xl border-2 border-[#192B46] bg-white px-3.5 font-mono text-sm font-extrabold text-slate-900 focus:outline-none"
                     />
-                    <span className="mt-1 block truncate text-[11px] font-semibold text-[#047857]">
+                    <span className="mt-1 block truncate text-[11px] font-semibold text-[#192B46]">
                       Paga el cliente: {cop(sellingPrice)}
                     </span>
                   </div>
@@ -1406,7 +1405,7 @@ export function AdminProductsSection({
                         syncSelectedVariantIntoDraft({ purchaseCost: val });
                         setIsDirty(true);
                       }}
-                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 focus:border-[#047857] focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 focus:border-[#192B46] focus:outline-none"
                     />
                     <span className="mt-1 block truncate text-[11px] text-slate-500">
                       Costo interno para margen
@@ -1417,7 +1416,7 @@ export function AdminProductsSection({
                 {/* Vista previa en vivo del bloque de Oferta Antes / Después */}
                 <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-emerald-300 bg-white p-3.5 text-xs shadow-2xs sm:flex-row sm:items-center">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#192B46]">
                       Vista Previa de Oferta en Tienda
                     </span>
                     <div className="mt-1 flex flex-wrap items-center gap-2.5">
@@ -1430,7 +1429,7 @@ export function AdminProductsSection({
                         Ahora: {cop(sellingPrice)}
                       </strong>
                       {compareAtPrice > sellingPrice && (
-                        <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#047857]">
+                        <span className="rounded-full bg-[#FFF8F0] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#192B46]">
                           Ahorra {cop(compareAtPrice - sellingPrice)} (-
                           {Math.round(((compareAtPrice - sellingPrice) / compareAtPrice) * 100)}%)
                         </span>
@@ -1444,7 +1443,7 @@ export function AdminProductsSection({
                         {cop(estimatedProfit)}
                       </strong>
                     </span>
-                    <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 font-mono font-bold text-[#047857]">
+                    <span className="rounded-full bg-[#FFF8F0] px-2.5 py-1 font-mono font-bold text-[#192B46]">
                       Margen: {estimatedMarginPercent}%
                     </span>
                   </div>
@@ -1462,7 +1461,7 @@ export function AdminProductsSection({
                       Cada tamaño o presentación tiene su propio precio de venta, precio antes (tachado), costo interno y SKU. Si el cliente cambia de tamaño en la tienda, el precio cambia automáticamente.
                     </p>
                   </div>
-                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857]">
+                  <span className="rounded-full bg-[#FFF8F0] px-2.5 py-1 text-[11px] font-bold text-[#192B46]">
                     {variantsDraft.length} {variantsDraft.length === 1 ? "tamaño configurado" : "tamaños configurados"}
                   </span>
                 </div>
@@ -1516,7 +1515,7 @@ export function AdminProductsSection({
                       setPurchaseCost(nextList[0]!.purchaseCost);
                       setIsDirty(true);
                     }}
-                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1.5 font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                    className="rounded-lg border border-emerald-300 bg-[#FFF8F0] px-2.5 py-1.5 font-bold text-[#192B46] hover:bg-[#D1FAE5]"
                   >
                     🥤 Vasos: 8 oz ($15.900) + 12 oz ($18.500) + Caja x 500
                   </button>
@@ -1566,7 +1565,7 @@ export function AdminProductsSection({
                       setPurchaseCost(nextList[0]!.purchaseCost);
                       setIsDirty(true);
                     }}
-                    className="rounded-lg border border-emerald-300 bg-[#ECFDF5] px-2.5 py-1.5 font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                    className="rounded-lg border border-emerald-300 bg-[#FFF8F0] px-2.5 py-1.5 font-bold text-[#192B46] hover:bg-[#D1FAE5]"
                   >
                     🛍️ Bolsas: Pequeña 20x30 + Mediana 30x40 + Grande 50x70
                   </button>
@@ -1596,7 +1595,7 @@ export function AdminProductsSection({
                       setPurchaseCost(newItem.purchaseCost);
                       setIsDirty(true);
                     }}
-                    className="rounded-lg bg-[#047857] px-3 py-1.5 font-bold text-white hover:bg-[#065F46]"
+                    className="rounded-lg bg-[#192B46] px-3 py-1.5 font-bold text-white hover:bg-[#111E33]"
                   >
                     + Agregar nuevo tamaño con su propio precio
                   </button>
@@ -1624,18 +1623,18 @@ export function AdminProductsSection({
                         }}
                         className={`rounded-xl border p-3.5 transition-all ${
                           isSelected
-                            ? "border-2 border-[#047857] bg-[#ECFDF5]/60 shadow-2xs"
+                            ? "border-2 border-[#192B46] bg-[#FFF8F0]/60 shadow-2xs"
                             : "border-slate-200 bg-white hover:border-slate-300"
                         }`}
                       >
                         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                            <span className="rounded bg-[#047857] px-2 py-0.5 font-mono text-[10px] text-white">
+                            <span className="rounded bg-[#192B46] px-2 py-0.5 font-mono text-[10px] text-white">
                               TAMAÑO #{idx + 1}
                             </span>
                             <span>{vd.title || `Opción ${idx + 1}`}</span>
                             {isSelected && (
-                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#192B46]">
                                 ● Editando arriba en Vista Previa
                               </span>
                             )}
@@ -1684,12 +1683,12 @@ export function AdminProductsSection({
                                 setIsDirty(true);
                               }}
                               placeholder="Ej. Vaso 8 oz (Paquete x 50) o Bolsa 30x40 cm"
-                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#047857] focus:outline-none"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#192B46] focus:outline-none"
                             />
                           </div>
 
                           <div className="lg:col-span-2">
-                            <label className="mb-1.5 block truncate text-xs font-bold text-[#047857]">
+                            <label className="mb-1.5 block truncate text-xs font-bold text-[#192B46]">
                               Precio Venta (COP) *
                             </label>
                             <input
@@ -1706,7 +1705,7 @@ export function AdminProductsSection({
                                 if (isSelected) setSellingPrice(val);
                                 setIsDirty(true);
                               }}
-                              className="h-10 w-full rounded-xl border-2 border-[#047857] bg-white px-3 font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
+                              className="h-10 w-full rounded-xl border-2 border-[#192B46] bg-white px-3 font-mono text-xs font-extrabold text-slate-900 focus:outline-none"
                             />
                           </div>
 
@@ -1728,7 +1727,7 @@ export function AdminProductsSection({
                                 if (isSelected) setCompareAtPrice(val);
                                 setIsDirty(true);
                               }}
-                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#047857] focus:outline-none"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#192B46] focus:outline-none"
                             />
                           </div>
 
@@ -1750,7 +1749,7 @@ export function AdminProductsSection({
                                 if (isSelected) setPurchaseCost(val);
                                 setIsDirty(true);
                               }}
-                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#047857] focus:outline-none"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-700 focus:border-[#192B46] focus:outline-none"
                             />
                           </div>
 
@@ -1772,7 +1771,7 @@ export function AdminProductsSection({
                                 setIsDirty(true);
                               }}
                               placeholder="Ej. ECO-001-8OZ"
-                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs uppercase text-slate-800 focus:border-[#047857] focus:outline-none"
+                              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs uppercase text-slate-800 focus:border-[#192B46] focus:outline-none"
                             />
                           </div>
                         </div>
@@ -1796,7 +1795,7 @@ export function AdminProductsSection({
                             setInitialStock(Number(e.target.value));
                             setIsDirty(true);
                           }}
-                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs font-bold text-slate-900 focus:border-[#047857] focus:outline-none"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs font-bold text-slate-900 focus:border-[#192B46] focus:outline-none"
                         />
                       </div>
 
@@ -1810,7 +1809,7 @@ export function AdminProductsSection({
                             setInitialWarehouseId(e.target.value);
                             setIsDirty(true);
                           }}
-                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                         >
                           {warehouses.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -1832,7 +1831,7 @@ export function AdminProductsSection({
                             setReorderPoint(Number(e.target.value));
                             setIsDirty(true);
                           }}
-                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1846,7 +1845,7 @@ export function AdminProductsSection({
                             setHasPackVariant(e.target.checked);
                             setIsDirty(true);
                           }}
-                          className="size-4 accent-[#047857]"
+                          className="size-4 accent-[#192B46]"
                         />
                         <span>
                           Agregar también presentación en Pack o Caja Mayorista (descuenta automáticamente del mismo inventario base)
@@ -1906,7 +1905,7 @@ export function AdminProductsSection({
                     </div>
                   </>
                 ) : (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-[#ECFDF5]/60 p-3.5 text-xs">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-[#FFF8F0]/60 p-3.5 text-xs">
                     <div>
                       <strong className="text-slate-900">
                         ¿Necesitas sumar mercancía que llegó o ajustar las existencias de este producto?
@@ -1923,7 +1922,7 @@ export function AdminProductsSection({
                             selectedVariantId || editingProduct.variants[0]?.id || "",
                           )
                         }
-                        className="rounded-xl bg-[#047857] px-3.5 py-2 font-bold text-white hover:bg-[#065F46]"
+                        className="rounded-xl bg-[#192B46] px-3.5 py-2 font-bold text-white hover:bg-[#111E33]"
                       >
                         + Registrar entrada de stock →
                       </button>
@@ -1955,7 +1954,7 @@ export function AdminProductsSection({
                         }}
                         className={`rounded-xl border p-3 text-left text-xs transition-all ${
                           selected
-                            ? "border-[#047857] bg-[#ECFDF5] ring-2 ring-[#047857]/25"
+                            ? "border-[#192B46] bg-[#FFF8F0] ring-2 ring-[#192B46]/25"
                             : "border-slate-200 bg-white hover:bg-slate-50"
                         }`}
                       >
@@ -1966,7 +1965,7 @@ export function AdminProductsSection({
                             {info.label}
                           </span>
                           {selected && (
-                            <span className="font-bold text-[#047857]">✓ Activo</span>
+                            <span className="font-bold text-[#192B46]">✓ Activo</span>
                           )}
                         </div>
                         <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
@@ -1996,7 +1995,7 @@ export function AdminProductsSection({
                           setMercadoLibreEnabled(e.target.checked);
                           setIsDirty(true);
                         }}
-                        className="size-4 accent-[#047857]"
+                        className="size-4 accent-[#192B46]"
                       />
                       <span>Mostrar bloque en página de producto</span>
                     </label>
@@ -2009,8 +2008,8 @@ export function AdminProductsSection({
                         setMercadoLibreUrl(e.target.value);
                         setIsDirty(true);
                       }}
-                      placeholder="https://www.mercadolibre.com.co/filtro-purificador-de-agua-para-llave-de-cocina--geyser/..."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                      placeholder="https://articulo.mercadolibre.com.co/snacks-naturales-perros-samba-pet..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                     />
                     {mercadoLibreUrl.trim() && (
                       <a
@@ -2045,7 +2044,7 @@ export function AdminProductsSection({
                     type="button"
                     disabled={isPending}
                     onClick={() => handleSaveForm(status)}
-                    className="w-full rounded-xl bg-[#047857] px-5 py-2.5 text-center text-xs font-bold text-white shadow-xs hover:bg-[#065F46] disabled:opacity-50 sm:w-auto"
+                    className="w-full rounded-xl bg-[#192B46] px-5 py-2.5 text-center text-xs font-bold text-white shadow-xs hover:bg-[#111E33] disabled:opacity-50 sm:w-auto"
                   >
                     {isPending
                       ? "Guardando..."
@@ -2062,7 +2061,7 @@ export function AdminProductsSection({
             {/* Columna Derecha: Vista Previa en Vivo de la Tarjeta de Tienda */}
             <div className="lg:col-span-4">
               <div className="sticky top-24 rounded-2xl border border-dashed border-emerald-700/40 bg-slate-50/80 p-4">
-                <p className="mb-3 text-center text-xs font-bold uppercase tracking-wider text-[#047857]">
+                <p className="mb-3 text-center text-xs font-bold uppercase tracking-wider text-[#192B46]">
                   Vista previa en la tienda pública
                 </p>
                 <div className="mx-auto max-w-[300px] rounded-2xl border border-emerald-900/15 bg-white p-4 shadow-sm">
@@ -2076,7 +2075,7 @@ export function AdminProductsSection({
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={images[0] || "/images/products/quavite-chrome-1.webp"}
+                        src={images[0] || "/images/products/IMG_7046.webp"}
                         alt={title || "Vista previa de producto"}
                         style={{
                           objectFit: "contain",
@@ -2089,8 +2088,8 @@ export function AdminProductsSection({
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                           businessLine === "ECOLOGICAL_PRODUCTS"
-                            ? "bg-[#047857] text-white"
-                            : "bg-white/95 text-[#047857]"
+                            ? "bg-[#192B46] text-white"
+                            : "bg-white/95 text-[#192B46]"
                         }`}
                       >
                         {businessLine === "ECOLOGICAL_PRODUCTS"
@@ -2107,7 +2106,7 @@ export function AdminProductsSection({
 
                   <div className="mt-3 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-mono font-bold text-[#047857]">
+                      <span className="font-mono font-bold text-[#192B46]">
                         {sku || `${prefix}-NUEVO`}
                       </span>
                       <span className="text-slate-500">{category || "Categoría"}</span>
@@ -2233,7 +2232,7 @@ export function AdminProductsSection({
                 setCategoryFilter("ALL");
                 setStatusFilter("ALL");
               }}
-              className="mt-3 rounded-xl bg-[#047857] px-4 py-2 text-xs font-bold text-white"
+              className="mt-3 rounded-xl bg-[#192B46] px-4 py-2 text-xs font-bold text-white"
             >
               Mostrar todos los productos
             </button>
@@ -2263,7 +2262,7 @@ export function AdminProductsSection({
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={
-                          prod.images[0]?.url || "/images/products/quavite-chrome-1.webp"
+                          prod.images[0]?.url || "/images/products/IMG_7046.webp"
                         }
                         alt={prod.title}
                         style={{
@@ -2308,7 +2307,7 @@ export function AdminProductsSection({
                         <button
                           type="button"
                           onClick={() => startEditProduct(prod)}
-                          className="rounded-xl bg-[#047857] px-3.5 py-2 text-center text-xs font-bold text-white hover:bg-[#065F46]"
+                          className="rounded-xl bg-[#192B46] px-3.5 py-2 text-center text-xs font-bold text-white hover:bg-[#111E33]"
                         >
                           ✎ Editar producto
                         </button>
@@ -2344,7 +2343,7 @@ export function AdminProductsSection({
                       {prod.status === "ACTIVE" && (
                         <Link
                           href={`/products/${prod.handle}`}
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-[#047857] hover:bg-slate-50"
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-center text-xs font-semibold text-[#192B46] hover:bg-slate-50"
                         >
                           Ver en tienda ↗
                         </Link>
@@ -2389,7 +2388,7 @@ export function AdminProductsSection({
                           className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 text-xs"
                         >
                           <div>
-                            <span className="font-mono font-bold text-[#047857]">
+                            <span className="font-mono font-bold text-[#192B46]">
                               {v.sku}
                             </span>
                             <p className="font-semibold text-slate-900">{v.title}</p>
@@ -2400,7 +2399,7 @@ export function AdminProductsSection({
                           </div>
                           <div className="text-right">
                             {v.compareAtPrice && v.compareAtPrice > v.sellingPrice && (
-                              <span className="mb-0.5 inline-block rounded-full bg-[#047857] px-2 py-0.2 font-mono text-[10px] font-extrabold text-white">
+                              <span className="mb-0.5 inline-block rounded-full bg-[#192B46] px-2 py-0.2 font-mono text-[10px] font-extrabold text-white">
                                 🔥 -{Math.round(((v.compareAtPrice - v.sellingPrice) / v.compareAtPrice) * 100)}%
                               </span>
                             )}
@@ -2416,7 +2415,7 @@ export function AdminProductsSection({
                               <button
                                 type="button"
                                 onClick={() => startEditProduct(prod, v.id)}
-                                className="mt-1 inline-block text-[11px] font-bold text-[#047857] hover:underline"
+                                className="mt-1 inline-block text-[11px] font-bold text-[#192B46] hover:underline"
                               >
                                 ✏️ Editar oferta / precio
                               </button>
@@ -2436,10 +2435,10 @@ export function AdminProductsSection({
                         </p>
                       </div>
                       <div className="text-right">
-                        <span className="block text-[10px] font-semibold text-[#047857]">
+                        <span className="block text-[10px] font-semibold text-[#192B46]">
                           Disponibles
                         </span>
-                        <strong className="font-mono text-base font-bold text-[#047857]">
+                        <strong className="font-mono text-base font-bold text-[#192B46]">
                           {totalAvailable} uds
                         </strong>
                       </div>

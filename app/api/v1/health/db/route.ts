@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import {
+  ADMIN_SESSION_COOKIE_NAME,
   isExecutiveAdminRole,
   validateActiveStaffSession,
   verifySessionToken,
@@ -21,7 +22,7 @@ export async function GET() {
 
   const store = await cookies();
   const h = await headers();
-  const rawToken = store.get("quavite_admin_session")?.value;
+  const rawToken = store.get(ADMIN_SESSION_COOKIE_NAME)?.value;
   const parsed = verifySessionToken(rawToken);
   const { staffAccounts, revokedList } = commerceDb.read((db) => ({
     staffAccounts: db.staffAccounts ?? [],

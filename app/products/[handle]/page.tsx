@@ -347,8 +347,10 @@ async function ProductDetailContent({ params }: Props) {
 
 export default async function ProductDetailPage(props: Props) {
   return (
-    <div className="bg-[#FFF8F0] pb-28 pt-[calc(var(--header-h)+1.75rem)] text-[#192B46] sm:pb-24 sm:pt-[calc(var(--header-h)+2.5rem)] md:pb-32 md:pt-[calc(var(--header-h)+3rem)]">
-      <ProductDetailContent {...props} />
+    <div className="bg-[#FFF8F0] pb-28 pt-[var(--header-h)] text-[#192B46] sm:pb-24 md:pb-32 md:pt-[calc(var(--header-h)+2rem)]">
+      <div className="pt-3 md:pt-0">
+        <ProductDetailContent {...props} />
+      </div>
     </div>
   );
 }

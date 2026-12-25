@@ -56,16 +56,24 @@ function TrackingPageContent() {
   const [token, setToken] = useState(initialToken);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [publicPaymentNotice, setPublicPaymentNotice] = useState<{
+    message: string;
+    confirmed: boolean;
+    failed: boolean;
+    uncertain: boolean;
+  } | null>(null);
   const [result, setResult] = useState<
-    Extract<
-      Awaited<ReturnType<typeof searchPublicOrderTrackingAction>>,
-      { ok: true }
-    >["tracking"] | null
+    NonNullable<
+      Extract<
+        Awaited<ReturnType<typeof searchPublicOrderTrackingAction>>,
+        { ok: true }
+      >["tracking"]
+    > | null
   >(null);
 
   const performLookup = useCallback(
     (ord: string, verif: string, tok: string, txId?: string, mpId?: string) => {
-      if (!ord.trim()) return;
+      if (!ord.trim() && !txId?.trim() && !mpId?.trim()) return;
       startTransition(async () => {
         const res = await searchPublicOrderTrackingAction({
           orderNumberOrGuide: ord,
@@ -76,9 +84,20 @@ function TrackingPageContent() {
         });
         if (!res.ok) {
           setResult(null);
+          setPublicPaymentNotice(null);
           setError(res.error);
+        } else if ("publicPaymentStatusOnly" in res && res.publicPaymentStatusOnly) {
+          setError(null);
+          setResult(null);
+          setPublicPaymentNotice({
+            message: res.message,
+            confirmed: res.paymentConfirmed,
+            failed: res.paymentFailed,
+            uncertain: res.uncertain,
+          });
         } else {
           setError(null);
+          setPublicPaymentNotice(null);
           setResult(res.tracking);
         }
       });
@@ -87,7 +106,7 @@ function TrackingPageContent() {
   );
 
   useEffect(() => {
-    if (initialOrder && initialToken) {
+    if ((initialOrder && initialToken) || wompiTxId || mpPaymentId) {
       performLookup(
         initialOrder,
         "",
@@ -176,10 +195,37 @@ function TrackingPageContent() {
               {error}
             </div>
           )}
+
+          {publicPaymentNotice && (
+            <div
+              role="status"
+              data-testid="public-payment-verification-banner"
+              className={`mt-5 rounded-2xl border p-4 text-xs font-semibold sm:text-sm ${
+                publicPaymentNotice.confirmed
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                  : publicPaymentNotice.failed
+                    ? "border-red-300 bg-red-50 text-red-900"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+              }`}
+            >
+              {publicPaymentNotice.message}
+            </div>
+          )}
         </div>
 
         {result && (
           <div className="mt-8 space-y-8">
+            {result.paymentStatus === "pending" &&
+              (result.paymentProvider === "WOMPI" ||
+                result.paymentProvider === "MERCADO_PAGO") && (
+                <div
+                  role="status"
+                  data-testid="pending-payment-warning-banner"
+                  className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold text-amber-950 sm:text-sm"
+                >
+                  Estamos verificando tu pago. Evita pagar de nuevo mientras lo confirmamos.
+                </div>
+              )}
             <div className="rounded-3xl border border-line bg-white p-6 shadow-xs sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
                 <div>
@@ -348,6 +394,7 @@ function TrackingPageContent() {
                                 weekday: "short",
                                 day: "numeric",
                                 month: "short",
+                                timeZone: "UTC",
                               })}
                             </strong>
                           </div>
@@ -394,7 +441,9 @@ function TrackingPageContent() {
                         {shp.lastSyncedAt && (
                           <span className="font-mono text-[11px] text-[#273447]">
                             Última actualización:{" "}
-                            {new Date(shp.lastSyncedAt).toLocaleString("es-CO")}
+                            {new Date(shp.lastSyncedAt).toLocaleString("es-CO", {
+                              timeZone: "UTC",
+                            })}
                           </span>
                         )}
                       </div>
@@ -412,7 +461,9 @@ function TrackingPageContent() {
                                 {ev.title}
                               </p>
                               <time className="font-mono text-[11px] text-[#273447]">
-                                {new Date(ev.occurredAt).toLocaleString("es-CO")}
+                                {new Date(ev.occurredAt).toLocaleString("es-CO", {
+                                  timeZone: "UTC",
+                                })}
                               </time>
                             </div>
                             <p className="mt-0.5 text-xs text-[#273447]">{ev.description}</p>

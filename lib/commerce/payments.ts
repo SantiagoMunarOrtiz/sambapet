@@ -81,8 +81,8 @@ export interface WompiMerchantAccountInfo {
   error: string | null;
 }
 
-const DEFAULT_TEST_INTEGRITY_SECRET = "test_integrity_quavite_colombia_2026";
-const DEFAULT_TEST_EVENTS_SECRET = "test_events_quavite_colombia_2026";
+const DEFAULT_TEST_INTEGRITY_SECRET = "test_integrity_samba_pet_colombia_2026";
+const DEFAULT_TEST_EVENTS_SECRET = "test_events_samba_pet_colombia_2026";
 
 export function getWompiIntegritySecret(): string {
   const secret = process.env.WOMPI_INTEGRITY_SECRET?.trim();
@@ -206,7 +206,6 @@ export function inspectWompiConfiguration(options?: {
     environment === "PRODUCTION" &&
     isolationValid &&
     hasPublicKey &&
-    hasPrivateKey &&
     hasIntegritySecret &&
     hasEventsSecret &&
     livePaymentsAuthorized;
@@ -403,7 +402,7 @@ export async function fetchWompiTransactionById(
     const headers: Record<string, string> = { Accept: "application/json" };
     if (authHeader) headers.Authorization = authHeader;
 
-    const res = await fetch(
+    const res = await fetchWithGatewayRetry(
       `${cfg.apiBaseUrl}/transactions/${encodeURIComponent(cleanId)}`,
       {
         method: "GET",
@@ -476,7 +475,7 @@ export async function fetchWompiTransactionsByReference(
   }
 
   try {
-    const res = await fetch(
+    const res = await fetchWithGatewayRetry(
       `${cfg.apiBaseUrl}/transactions?reference=${encodeURIComponent(reference.trim())}`,
       {
         method: "GET",
@@ -557,7 +556,7 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
   }
 
   try {
-    const res = await fetch(
+    const res = await fetchWithGatewayRetry(
       `https://api.mercadopago.com/v1/payments/${encodeURIComponent(cleanId)}`,
       {
         method: "GET",
@@ -644,11 +643,57 @@ export async function fetchMercadoPagoPaymentById(paymentId: string): Promise<{
 }
 
 /**
- * Generates a cryptographically unpredictable transaction reference.
- * Format: <PREFIX>-2026-<12-HEX-CHARS>
+ * Resilient HTTP fetch wrapper for payment gateway APIs (Wompi & Mercado Pago)
+ * with progressive backoff on HTTP 429 (Too Many Requests) and transient 5xx / network errors.
+ */
+export async function fetchWithGatewayRetry(
+  url: string,
+  init: RequestInit,
+  options?: { maxAttempts?: number; timeoutMs?: number },
+): Promise<Response> {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
+  const timeoutMs = Math.max(1000, options?.timeoutMs ?? 4500);
+  let lastErr: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: init.signal ?? controller.signal,
+      });
+      clearTimeout(timer);
+
+      if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+        const retryAfterSec = Number(res.headers.get("retry-after") ?? "");
+        const delayMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(2000, retryAfterSec * 1000)
+            : attempt * 180;
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 180));
+        continue;
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Error de red consultando pasarela.");
+}
+
+/**
+ * Generates a cryptographically unpredictable transaction reference with dynamic Colombia year.
+ * Format: <PREFIX>-<AAAA>-<12-HEX-CHARS>
  */
 export function generateUnpredictablePaymentReference(
   provider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY" = "WOMPI",
+  nowMs = Date.now(),
 ): string {
   const prefix =
     provider === "WOMPI"
@@ -658,8 +703,9 @@ export function generateUnpredictablePaymentReference(
         : provider === "CASH_ON_DELIVERY"
           ? "COD"
           : "MAN";
+  const colombiaYear = new Date(nowMs - 5 * 3600 * 1000).getUTCFullYear();
   const randomHex = crypto.randomBytes(6).toString("hex").toUpperCase();
-  return `${prefix}-2026-${randomHex}`;
+  return `${prefix}-${colombiaYear}-${randomHex}`;
 }
 
 /**
@@ -961,6 +1007,13 @@ export function validateAuthoritativeOrderPayment(input: {
           "Violación de aislamiento de entorno: No se aceptan transacciones de prueba (SANDBOX/test) cuando la tienda opera en modo PRODUCCIÓN.",
       };
     }
+    if (cfg.environment === "SANDBOX" && normalizedProviderEnv === "PRODUCTION") {
+      return {
+        valid: false,
+        error:
+          "Violación de aislamiento de entorno: No se aceptan transacciones reales (PRODUCTION/prod) cuando la tienda opera en modo SANDBOX.",
+      };
+    }
   }
 
   return { valid: true };
@@ -974,8 +1027,10 @@ export function normalizeWompiStatus(
 ): PaymentLifecycleStatus {
   const s = (rawStatus ?? "PENDING").trim().toUpperCase();
   if (s === "APPROVED" || s === "PAID") return "APPROVED";
-  if (s === "DECLINED" || s === "ERROR" || s === "FAILED") return "DECLINED";
-  if (s === "EXPIRED" || s === "VOIDED") return "EXPIRED";
+  if (s === "DECLINED" || s === "ERROR" || s === "FAILED" || s === "REJECTED") return "DECLINED";
+  if (s === "VOIDED") return "VOIDED";
+  if (s === "CHARGEBACK" || s === "CHARGED_BACK") return "CHARGEBACK";
+  if (s === "EXPIRED" || s === "CANCELLED") return "EXPIRED";
   if (s === "REFUNDED") return "REFUNDED";
   if (s === "PARTIALLY_REFUNDED") return "PARTIALLY_REFUNDED";
   return "PENDING";
@@ -1001,7 +1056,7 @@ export function buildSignedWompiEventPayload(input: {
     id: input.transactionId ?? `wmp-tx-${crypto.randomUUID().slice(0, 12)}`,
     amount_in_cents: Math.round(input.amountInCents),
     reference: input.reference,
-    customer_email: input.customerEmail ?? "cliente@quavite.co",
+    customer_email: input.customerEmail ?? "cliente@sambapet.co",
     currency: input.currency ?? "COP",
     payment_method_type: input.paymentMethodType ?? "PSE",
     status: input.status,
@@ -1046,7 +1101,7 @@ export async function createPaymentGatewaySession(
   options?: {
     runtimeLiveAuthorized?: boolean;
     /**
-     * Optional mobile deep-link return URL (e.g. "quavite://checkout/return" or "myapp://back")
+     * Optional mobile deep-link return URL (e.g. "sambapet://checkout/return")
      * for Flutter Custom Tabs (`flutter_custom_tabs`), Android Custom Tabs, and iOS SFSafariViewController.
      */
     mobileDeepLinkBaseUrl?: string;
@@ -1155,10 +1210,42 @@ export async function createPaymentGatewaySession(
           ? `${mobileDeepLink}&mp_status=failure`
           : `${cleanBaseUrl}/checkout`;
 
+        const normalizeTitleForCompare = (val: string) =>
+          (val ?? "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim();
+
+        const buildCleanMpItemTitle = (prodTitle: string, varTitle?: string | null) => {
+          const cleanProd = (prodTitle ?? "Producto Samba Pet").trim();
+          const cleanVar = (varTitle ?? "").trim();
+          if (!cleanVar) return cleanProd;
+          const normProd = normalizeTitleForCompare(cleanProd);
+          const normVar = normalizeTitleForCompare(cleanVar);
+          if (
+            !normVar ||
+            normVar === "unidad individual" ||
+            normVar === "presentacion estandar" ||
+            normVar === "default title" ||
+            normProd.includes(normVar)
+          ) {
+            return cleanProd;
+          }
+          if (normVar.startsWith(normProd)) {
+            const suffix = cleanVar.slice(cleanProd.length).replace(/^[\s\-—·:]+/, "").trim();
+            return suffix ? `${cleanProd} — ${suffix}` : cleanProd;
+          }
+          return `${cleanProd} — ${cleanVar}`;
+        };
+
         const preferencePayload: Record<string, unknown> = {
           external_reference: order.id,
-          statement_descriptor: "SAMBA PET COLOMBIA",
+          statement_descriptor: "SAMBA PET SAS",
           metadata: {
+            merchant_legal_name: "SAMBA PET S.A.S.",
+            merchant_nit: "901.782.450-3",
             order_id: order.id,
             order_number: order.orderNumber,
             tracking_token: order.trackingToken,
@@ -1182,32 +1269,40 @@ export async function createPaymentGatewaySession(
             primary_title: order.items[0]?.productTitle ?? "Producto Samba Pet",
             primary_variant_title: order.items[0]?.variantTitle ?? "Unidad Individual",
             primary_quantity: order.items[0]?.quantity ?? 1,
-            primary_unit_price_cop: order.items[0]?.unitPriceSnapshot ?? order.subtotal,
+            primary_unit_price_cop: order.items[0]
+              ? Math.max(
+                  1,
+                  Math.round(
+                    (order.items[0].lineTotal - (order.items[0].discountSnapshot ?? 0)) /
+                      Math.max(1, order.items[0].quantity),
+                  ),
+                )
+              : order.subtotal,
           },
           items: isShippingAdvanceOnly
             ? [
                 {
                   id: `SHIP-${order.orderNumber}`,
-                  title: `Anticipo de Envío Contra Entrega — Pedido ${order.orderNumber}`,
+                  title: `Anticipo de Envío Contra Entrega SAMBA PET S.A.S. — Pedido ${order.orderNumber}`,
                   quantity: 1,
                   currency_id: "COP",
                   unit_price: payableCop,
                 },
               ]
             : order.items.map((item) => {
-                const isDefaultSingleVariant =
-                  !item.variantTitle ||
-                  item.variantTitle === "Unidad Individual" ||
-                  item.variantTitle === "Presentación Estándar" ||
-                  item.productTitle.toLowerCase().includes(item.variantTitle.toLowerCase());
+                const netUnitCop = Math.max(
+                  1,
+                  Math.round(
+                    (item.lineTotal - (item.discountSnapshot ?? 0)) /
+                      Math.max(1, item.quantity),
+                  ),
+                );
                 return {
                   id: item.sku,
-                  title: isDefaultSingleVariant
-                    ? item.productTitle
-                    : `${item.productTitle} — ${item.variantTitle}`,
+                  title: buildCleanMpItemTitle(item.productTitle, item.variantTitle),
                   quantity: item.quantity,
                   currency_id: "COP",
-                  unit_price: item.unitPriceSnapshot,
+                  unit_price: netUnitCop,
                 };
               }),
           shipments: {
@@ -1224,8 +1319,8 @@ export async function createPaymentGatewaySession(
           },
         };
 
-        // Mercado Pago enables automatic redirection back to mobile deep links (e.g. Flutter Custom Tabs
-        // quavite://checkout/return) and public HTTPS URLs via auto_return = "approved"
+        // Mercado Pago enables automatic redirection back to mobile deep links (e.g. sambapet://checkout/return)
+        // and public HTTPS URLs via auto_return = "approved"
         if (isPublicHttps || hasMobileCustomScheme) {
           preferencePayload.auto_return = "approved";
         }

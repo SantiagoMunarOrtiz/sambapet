@@ -6,19 +6,18 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useOptimistic,
+  useRef,
   useState,
-  useTransition,
   type ReactNode,
 } from "react";
-import { addToCartAction, getCartAction, removeLineAction, updateLineAction } from "@/app/actions/cart";
-import { EMPTY_CART, type Cart, type CartLine } from "@/lib/shopify/types";
+import {
+  addToCartAction,
+  getCartAction,
+  removeLineAction,
+  updateLineAction,
+} from "@/app/actions/cart";
 import { trackAddToCart } from "@/components/layout/ShopifyAnalytics";
-
-type OptimisticAction =
-  | { type: "add"; quantity: number }
-  | { type: "update"; lineId: string; quantity: number }
-  | { type: "remove"; lineId: string };
+import { EMPTY_CART, type Cart, type CartLine } from "@/lib/shopify/types";
 
 type CartContextValue = {
   cart: Cart;
@@ -35,8 +34,11 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 
 function recalc(lines: CartLine[], base: Cart): Cart {
-  const subtotal = lines.reduce((s, l) => s + Number(l.merchandise.price.amount) * l.quantity, 0);
-  const currencyCode = base.cost.subtotalAmount.currencyCode;
+  const subtotal = lines.reduce(
+    (s, l) => s + Number(l.merchandise.price.amount) * l.quantity,
+    0,
+  );
+  const currencyCode = base.cost.subtotalAmount.currencyCode || "COP";
   return {
     ...base,
     lines,
@@ -48,48 +50,31 @@ function recalc(lines: CartLine[], base: Cart): Cart {
   };
 }
 
-function reducer(state: Cart, action: OptimisticAction): Cart {
-  switch (action.type) {
-    case "add":
-      return { ...state, totalQuantity: state.totalQuantity + action.quantity };
-    case "update":
-      return recalc(
-        state.lines.map((l) =>
-          l.id === action.lineId
-            ? {
-                ...l,
-                quantity: action.quantity,
-                cost: {
-                  totalAmount: {
-                    amount: String(Number(l.merchandise.price.amount) * action.quantity),
-                    currencyCode: l.merchandise.price.currencyCode,
-                  },
-                },
-              }
-            : l,
-        ),
-        state,
-      );
-    case "remove":
-      return recalc(state.lines.filter((l) => l.id !== action.lineId), state);
-  }
-}
-
+/**
+ * CartProvider without `useOptimistic` inside async `startTransition` to completely
+ * prevent React 19 Error #441 on rapid quantity updates (`-/+`) or line removals.
+ */
 export function CartProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
-  const [optimisticCart, applyOptimistic] = useOptimistic(cart, reducer);
   const [isOpen, setIsOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [pendingCount, setPendingCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const cartRef = useRef<Cart>(EMPTY_CART);
+  const mutationSeqRef = useRef(0);
 
-  // Load the persisted cart after hydration completes so the static shell stays cacheable
-  // and never mutates during React's selective hydration pass.
+  const commitCart = useCallback((next: Cart) => {
+    cartRef.current = next;
+    setCart(next);
+  }, []);
+
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
       getCartAction()
         .then((c) => {
-          if (active) setCart(c);
+          if (active && mutationSeqRef.current === 0) {
+            commitCart(c);
+          }
         })
         .catch(() => undefined);
     }, 0);
@@ -98,62 +83,111 @@ export function CartProvider({ children }: { children: ReactNode }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [commitCart]);
 
   const addItem = useCallback(
-    (merchandiseId: string, quantity = 1) =>
-      new Promise<boolean>((resolve) => {
-        setError(null);
-        startTransition(async () => {
-          applyOptimistic({ type: "add", quantity });
-          try {
-            const next = await addToCartAction(merchandiseId, quantity);
-            setCart(next);
-            setIsOpen(true);
-            trackAddToCart(next, merchandiseId, quantity);
-            resolve(true);
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Could not add to cart.");
-            resolve(false);
-          }
-        });
-      }),
-    [applyOptimistic],
-  );
-
-  const updateItem = useCallback(
-    (lineId: string, quantity: number) => {
-      startTransition(async () => {
-        applyOptimistic(quantity <= 0 ? { type: "remove", lineId } : { type: "update", lineId, quantity });
-        try {
-          setCart(await updateLineAction(lineId, quantity));
-        } catch (e) {
-          setError(e instanceof Error ? e.message : "Could not update cart.");
+    async (merchandiseId: string, quantity = 1): Promise<boolean> => {
+      setError(null);
+      const seq = ++mutationSeqRef.current;
+      setPendingCount((n) => n + 1);
+      try {
+        const next = await addToCartAction(merchandiseId, quantity);
+        if (seq === mutationSeqRef.current) {
+          commitCart(next);
         }
-      });
+        setIsOpen(true);
+        trackAddToCart(next, merchandiseId, quantity);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "No se pudo agregar al carrito.");
+        return false;
+      } finally {
+        setPendingCount((n) => Math.max(0, n - 1));
+      }
     },
-    [applyOptimistic],
+    [commitCart],
   );
 
   const removeItem = useCallback(
     (lineId: string) => {
-      startTransition(async () => {
-        applyOptimistic({ type: "remove", lineId });
-        try {
-          setCart(await removeLineAction(lineId));
-        } catch (e) {
-          setError(e instanceof Error ? e.message : "Could not remove item.");
-        }
-      });
+      setError(null);
+      const previous = cartRef.current;
+      const optimistic = recalc(
+        previous.lines.filter((l) => l.id !== lineId),
+        previous,
+      );
+      commitCart(optimistic);
+
+      const seq = ++mutationSeqRef.current;
+      setPendingCount((n) => n + 1);
+      void removeLineAction(lineId)
+        .then((next) => {
+          if (seq === mutationSeqRef.current) {
+            commitCart(next);
+          }
+        })
+        .catch((e) => {
+          commitCart(previous);
+          setError(e instanceof Error ? e.message : "No se pudo eliminar el producto.");
+        })
+        .finally(() => {
+          setPendingCount((n) => Math.max(0, n - 1));
+        });
     },
-    [applyOptimistic],
+    [commitCart],
+  );
+
+  const updateItem = useCallback(
+    (lineId: string, quantity: number) => {
+      if (quantity <= 0) {
+        removeItem(lineId);
+        return;
+      }
+      setError(null);
+      const previous = cartRef.current;
+      const optimistic = recalc(
+        previous.lines.map((l) =>
+          l.id === lineId
+            ? {
+                ...l,
+                quantity,
+                cost: {
+                  totalAmount: {
+                    amount: String(Number(l.merchandise.price.amount) * quantity),
+                    currencyCode: l.merchandise.price.currencyCode,
+                  },
+                },
+              }
+            : l,
+        ),
+        previous,
+      );
+      commitCart(optimistic);
+
+      const seq = ++mutationSeqRef.current;
+      setPendingCount((n) => n + 1);
+      void updateLineAction(lineId, quantity)
+        .then((next) => {
+          if (seq === mutationSeqRef.current) {
+            commitCart(next);
+          }
+        })
+        .catch((e) => {
+          commitCart(previous);
+          setError(e instanceof Error ? e.message : "No se pudo actualizar la cantidad.");
+        })
+        .finally(() => {
+          setPendingCount((n) => Math.max(0, n - 1));
+        });
+    },
+    [commitCart, removeItem],
   );
 
   const value = useMemo<CartContextValue>(
     () => ({
-      cart: optimisticCart,
+      cart,
       isOpen,
-      isPending,
+      isPending: pendingCount > 0,
       error,
       open: () => setIsOpen(true),
       close: () => setIsOpen(false),
@@ -161,7 +195,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       updateItem,
       removeItem,
     }),
-    [optimisticCart, isOpen, isPending, error, addItem, updateItem, removeItem],
+    [cart, isOpen, pendingCount, error, addItem, updateItem, removeItem],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

@@ -12,8 +12,24 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-async function AdminPageContent() {
+async function AdminPageContent({
+  searchParams,
+}: {
+  searchParams?: Promise<{ section?: string; returnTo?: string }>;
+}) {
   await connection();
+  const resolvedParams = searchParams ? await searchParams : undefined;
+  const requestedSection =
+    resolvedParams?.section === "notifications"
+      ? ("notifications" as const)
+      : ("dashboard" as const);
+  const returnToPath =
+    resolvedParams?.returnTo &&
+    resolvedParams.returnTo.startsWith("/admin") &&
+    !resolvedParams.returnTo.startsWith("//")
+      ? resolvedParams.returnTo
+      : null;
+
   const portal = await getAdminPortalStateAction();
   if (
     !portal.hostAllowed ||
@@ -25,13 +41,24 @@ async function AdminPageContent() {
       <AdminLoginGate
         hostAllowed={portal.hostAllowed}
         hostBlockedReason={portal.hostBlockedReason}
+        initialSection={requestedSection}
+        returnToPath={returnToPath}
       />
     );
   }
-  return <EnterpriseAdminClient initialSnapshot={portal.snapshot} initialSection="dashboard" />;
+  return (
+    <EnterpriseAdminClient
+      initialSnapshot={portal.snapshot}
+      initialSection={requestedSection}
+    />
+  );
 }
 
-export default function AdminPage() {
+export default function AdminPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ section?: string; returnTo?: string }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -40,7 +67,7 @@ export default function AdminPage() {
         </div>
       }
     >
-      <AdminPageContent />
+      <AdminPageContent searchParams={searchParams} />
     </Suspense>
   );
 }

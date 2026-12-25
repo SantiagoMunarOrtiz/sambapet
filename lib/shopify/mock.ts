@@ -178,9 +178,9 @@ export const DEV_PRODUCTS: Product[] = [
       ),
     ],
     sizes: [
-      ["Bolsa Doypack x 500 g · Croqueta Pequeña 9 mm (1 Unidad)", "23900", "ACC-001-SM", 1, "bolsa x 500 g (1 unidad)"],
-      ["Bolsa Doypack x 1,5 kg · Ahorro Mensual (Contiene 3 Unidades de 500 g)", "64900", "ACC-001-LXL", 3, "bolsa x 1,5 kg (3 unidades)"],
-      ["Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)", "209000", "ACC-001-CAJA20", 10, "caja x 10 bolsas de 500 g (10 unidades)"],
+      ["Bolsa Doypack x 500 g · Croqueta Pequeña 9 mm (1 Unidad)", "23900", "ALI-002-500G", 1, "bolsa x 500 g (1 unidad)"],
+      ["Bolsa Doypack x 1,5 kg · Ahorro Mensual (Contiene 3 Unidades de 500 g)", "64900", "ALI-002-1500G", 3, "bolsa x 1,5 kg (3 unidades)"],
+      ["Caja Mayorista x 10 Bolsas de 500 g (5 kg · Contiene 10 Unidades)", "209000", "ALI-002-CAJA10", 10, "caja x 10 bolsas de 500 g (10 unidades)"],
     ],
     ingredients:
       "Carne de res e hígado bovino seleccionado (proteína bruta mín. 28 %), avena y arroz integral cocidos al vapor, DHA natural, calcio quelado y vitaminas A, D3 y E. Micro-croqueta horneada de 9 mm × 5 mm.",

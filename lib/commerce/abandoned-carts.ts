@@ -7,7 +7,11 @@ import {
   verifyCartRecoveryTokenSignature,
   verifyUnsubscribeToken,
 } from "./email";
-import { getVariantAvailableStock } from "./engine";
+import {
+  expandVariantToPhysicalComponents,
+  getVariantAvailableStock,
+  isRetiredOrBlockedPresentation,
+} from "./engine";
 import type { CommerceDatabaseState } from "./seed";
 import type {
   AbandonedCart,
@@ -115,15 +119,25 @@ export async function upsertPersistentCartSession(input: {
       throw new Error("Se requiere un correo electrónico válido para persistir la sesión de carrito.");
     }
 
+    // Deduplicate lines by variantId before persisting
+    const dedupedQtyByVariant = new Map<string, number>();
+    for (const line of input.items) {
+      if (!line.variantId || line.quantity <= 0) continue;
+      dedupedQtyByVariant.set(
+        line.variantId,
+        (dedupedQtyByVariant.get(line.variantId) ?? 0) + Math.floor(line.quantity),
+      );
+    }
+
     const resolvedItems: AbandonedCartItem[] = [];
     let subtotalCop = 0;
     let totalQuantity = 0;
 
-    for (const line of input.items) {
-      if (line.quantity <= 0) continue;
-      const product = db.products.find((p) => p.variants.some((v) => v.id === line.variantId));
-      const variant = product?.variants.find((v) => v.id === line.variantId);
+    for (const [variantId, qty] of dedupedQtyByVariant.entries()) {
+      const product = db.products.find((p) => p.variants.some((v) => v.id === variantId));
+      const variant = product?.variants.find((v) => v.id === variantId);
       if (!product || !variant) continue;
+      if (isRetiredOrBlockedPresentation(product, variant)) continue;
 
       const unitPriceCop = variant.promotionalPrice ?? variant.sellingPrice;
       resolvedItems.push({
@@ -132,28 +146,47 @@ export async function upsertPersistentCartSession(input: {
         sku: variant.sku,
         productTitle: product.title,
         variantTitle: variant.title,
-        quantity: line.quantity,
+        quantity: qty,
         unitPriceCop,
         imageUrl: variant.imageUrl ?? product.images[0]?.url ?? null,
       });
-      subtotalCop += unitPriceCop * line.quantity;
-      totalQuantity += line.quantity;
+      subtotalCop += unitPriceCop * qty;
+      totalQuantity += qty;
     }
 
     if (resolvedItems.length === 0) {
-      throw new Error("El carrito no contiene productos válidos para guardar.");
+      throw new Error("El carrito no contiene productos vigentes disponibles para guardar.");
     }
 
     const nowIso = input.lastActivityAt ?? new Date().toISOString();
     const isUnsubscribed = db.unsubscribedEmails.includes(cleanEmail);
+    const cleanSessionId = input.sessionId?.trim();
 
-    const existing = db.abandonedCarts.find((c) => {
-      if (c.status === "CONVERTED") return false;
-      if (input.sessionId && input.sessionId.trim()) {
-        return c.sessionId === input.sessionId.trim();
-      }
-      return c.customerEmail.toLowerCase() === cleanEmail;
-    });
+    // Entrega 3.3 #1: Update a single abandoned_carts session per cart, and NEVER let delayed/late
+    // client writes revert `CONVERTED` or spawn a new abandoned cart for an already-converted session!
+    const existingBySession = cleanSessionId
+      ? db.abandonedCarts.find((c) => c.sessionId === cleanSessionId)
+      : undefined;
+    if (existingBySession && existingBySession.status === "CONVERTED") {
+      return existingBySession;
+    }
+    const recentConvertedByEmail = !cleanSessionId
+      ? db.abandonedCarts.find(
+          (c) =>
+            c.status === "CONVERTED" &&
+            c.customerEmail.toLowerCase() === cleanEmail &&
+            Date.parse(nowIso) <= Date.parse(c.updatedAt),
+        )
+      : undefined;
+    if (recentConvertedByEmail) {
+      return recentConvertedByEmail;
+    }
+
+    const existing =
+      existingBySession ??
+      db.abandonedCarts.find(
+        (c) => c.status !== "CONVERTED" && c.customerEmail.toLowerCase() === cleanEmail,
+      );
 
     if (existing) {
       const nextConsent = Boolean(input.marketingConsent) && !isUnsubscribed;
@@ -271,20 +304,38 @@ export function markAbandonedCartConvertedInTx(
 /**
  * Restores an abandoned cart using its cryptographic HMAC recovery token.
  */
-export async function restoreAbandonedCartByToken(recoveryToken: string): Promise<{
-  ok: true;
-  cart: AbandonedCart;
-} | {
-  ok: false;
-  error: string;
-}> {
+export async function restoreAbandonedCartByToken(
+  recoveryToken: string,
+  options?: { nowMs?: number },
+): Promise<
+  | {
+      ok: true;
+      cart: AbandonedCart;
+      adjustments: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    }
+> {
   return commerceDb.withTransaction((db, outbox) => {
     const cleanToken = recoveryToken.trim();
     if (!cleanToken) {
       return { ok: false, error: "Token de recuperación vacío." };
     }
 
-    const cart = db.abandonedCarts.find((c) => c.recoveryToken === cleanToken);
+    const tokenParts = cleanToken.split(".");
+    if (tokenParts.length !== 4) {
+      return {
+        ok: false,
+        error: "Formato de enlace de recuperación inválido o obsoleto.",
+      };
+    }
+
+    const cartIdFromToken = tokenParts[0];
+    const cart = db.abandonedCarts.find(
+      (c) => c.id === cartIdFromToken && c.recoveryToken === cleanToken,
+    );
     if (!cart) {
       return {
         ok: false,
@@ -292,15 +343,17 @@ export async function restoreAbandonedCartByToken(recoveryToken: string): Promis
       };
     }
 
+    const nowMs = options?.nowMs ?? Date.now();
     const signatureValid = verifyCartRecoveryTokenSignature(
       cleanToken,
       cart.id,
       cart.customerEmail,
+      { nowMs },
     );
     if (!signatureValid) {
       return {
         ok: false,
-        error: "Firma criptográfica del token de recuperación inválida.",
+        error: "El enlace de recuperación del carrito es inválido o ha expirado.",
       };
     }
 
@@ -310,40 +363,125 @@ export async function restoreAbandonedCartByToken(recoveryToken: string): Promis
         error: `Este carrito ya fue completado en el pedido ${cart.convertedOrderNumber ?? ""}.`,
       };
     }
+    if (cart.status === "EXPIRED" || cart.status === "UNSUBSCRIBED") {
+      return {
+        ok: false,
+        error: "Este carrito ya no está activo para recuperación.",
+      };
+    }
 
+    // Deduplicate lines by variantId, exclude retired presentations, recalculate live prices,
+    // and clamp quantities against SHARED physical component stock across all lines!
+    const dedupedLines = new Map<string, AbandonedCartItem>();
+    for (const item of cart.items) {
+      if (item.quantity <= 0) continue;
+      const prev = dedupedLines.get(item.variantId);
+      if (prev) {
+        prev.quantity += item.quantity;
+      } else {
+        dedupedLines.set(item.variantId, { ...item });
+      }
+    }
+
+    // Build shared physical component pool across active warehouses
+    const remainingPoolByCompVariant = new Map<string, number>();
+    for (const lvl of db.inventoryLevels) {
+      const expiredStillActiveInWh = (db.reservations ?? [])
+        .filter(
+          (r) =>
+            r.status === "ACTIVE" &&
+            r.variantId === lvl.variantId &&
+            r.warehouseId === lvl.warehouseId &&
+            Date.parse(r.expiresAt) <= nowMs,
+        )
+        .reduce((s, r) => s + r.quantity, 0);
+      const effAvail = Math.max(0, lvl.available + Math.min(lvl.reserved, expiredStillActiveInWh));
+      remainingPoolByCompVariant.set(
+        lvl.variantId,
+        (remainingPoolByCompVariant.get(lvl.variantId) ?? 0) + effAvail,
+      );
+    }
+
+    const adjustments: string[] = [];
     const revalidatedItems: AbandonedCartItem[] = [];
     let revalidatedSubtotalCop = 0;
     let revalidatedQty = 0;
 
-    for (const item of cart.items) {
+    for (const item of dedupedLines.values()) {
       const prod = db.products.find((p) => p.variants.some((v) => v.id === item.variantId));
       const variant = prod?.variants.find((v) => v.id === item.variantId);
-      if (!prod || !variant || prod.status !== "ACTIVE" || !variant.availableForSale) {
+      if (!prod || !variant || isRetiredOrBlockedPresentation(prod, variant)) {
+        adjustments.push(
+          `La presentación '${item.productTitle} (${item.variantTitle})' fue retirada del catálogo y se excluyó de tu carrito.`,
+        );
         continue;
       }
-      const avail = getVariantAvailableStock(db, variant.id);
-      if (avail <= 0) continue;
-      const safeQty = Math.min(item.quantity, avail);
+
+      const unitComponents = expandVariantToPhysicalComponents(db, variant.id, 1);
+      let maxAffordableUnits = item.quantity;
+      for (const comp of unitComponents) {
+        const poolRem = remainingPoolByCompVariant.get(comp.variantId) ?? 0;
+        const maxByComp = Math.floor(poolRem / comp.quantityRequired);
+        if (maxByComp < maxAffordableUnits) {
+          maxAffordableUnits = maxByComp;
+        }
+      }
+
+      if (maxAffordableUnits <= 0) {
+        adjustments.push(
+          `'${prod.title} (${variant.title})' se agotó temporalmente y se retiró de tu carrito.`,
+        );
+        continue;
+      }
+
+      if (maxAffordableUnits < item.quantity) {
+        adjustments.push(
+          `Ajustamos '${prod.title} (${variant.title})' de ${item.quantity} a ${maxAffordableUnits} según las existencias disponibles hoy.`,
+        );
+      }
+
+      // Deduct from remaining shared component pool for subsequent lines in the same cart
+      for (const comp of unitComponents) {
+        const prevRem = remainingPoolByCompVariant.get(comp.variantId) ?? 0;
+        remainingPoolByCompVariant.set(
+          comp.variantId,
+          Math.max(0, prevRem - comp.quantityRequired * maxAffordableUnits),
+        );
+      }
+
       const currentUnitPrice = variant.promotionalPrice ?? variant.sellingPrice;
+      if (currentUnitPrice !== item.unitPriceCop) {
+        adjustments.push(
+          `Actualizamos el precio de '${prod.title} (${variant.title})' al valor vigente de $${currentUnitPrice.toLocaleString("es-CO")} COP.`,
+        );
+      }
+
       revalidatedItems.push({
         ...item,
+        sku: variant.sku,
         productTitle: prod.title,
         variantTitle: variant.title,
-        quantity: safeQty,
+        quantity: maxAffordableUnits,
         unitPriceCop: currentUnitPrice,
       });
-      revalidatedSubtotalCop += currentUnitPrice * safeQty;
-      revalidatedQty += safeQty;
+      revalidatedSubtotalCop += currentUnitPrice * maxAffordableUnits;
+      revalidatedQty += maxAffordableUnits;
     }
 
-    if (revalidatedItems.length > 0) {
-      cart.items = revalidatedItems;
-      cart.subtotalCop = revalidatedSubtotalCop;
-      cart.totalQuantity = revalidatedQty;
+    if (revalidatedItems.length === 0) {
+      return {
+        ok: false,
+        error:
+          adjustments[0] ??
+          "Los alimentos de este carrito ya no tienen existencias disponibles en este momento.",
+      };
     }
 
+    cart.items = revalidatedItems;
+    cart.subtotalCop = revalidatedSubtotalCop;
+    cart.totalQuantity = revalidatedQty;
     cart.status = "RECOVERED";
-    cart.recoveredAt = new Date().toISOString();
+    cart.recoveredAt = new Date(nowMs).toISOString();
     cart.updatedAt = cart.recoveredAt;
 
     outbox.audit({
@@ -352,10 +490,10 @@ export async function restoreAbandonedCartByToken(recoveryToken: string): Promis
       action: "ABANDONED_CART_RECOVERED",
       entityType: "AbandonedCart",
       entityId: cart.id,
-      summary: `Carrito abandonado ${cart.id} ($${cart.subtotalCop.toLocaleString("es-CO")} COP) restaurado mediante enlace seguro.`,
+      summary: `Carrito abandonado ${cart.id} ($${cart.subtotalCop.toLocaleString("es-CO")} COP) restaurado mediante enlace seguro de 4 segmentos.`,
     });
 
-    return { ok: true, cart };
+    return { ok: true, cart, adjustments };
   });
 }
 

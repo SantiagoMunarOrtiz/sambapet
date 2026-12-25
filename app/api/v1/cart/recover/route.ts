@@ -3,11 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { restoreAbandonedCartByToken } from "@/lib/commerce/abandoned-carts";
 import { checkEndpointRateLimit, extractTrustedClientIp } from "@/lib/commerce/auth";
 
-const DEV_CART_COOKIE = "quavite_dev_cart";
+const DEV_CART_COOKIE = "sambapet_dev_cart_v1";
 
 /**
  * Restores an abandoned cart using its cryptographic recovery token (`GET /api/v1/cart/recover?token=...`).
- * Sets the restored items into the active `quavite_dev_cart` httpOnly cookie and either returns JSON
+ * Sets the restored items into the active `sambapet_dev_cart_v1` httpOnly cookie and either returns JSON
  * or redirects to `/checkout`.
  */
 export async function GET(req: NextRequest) {

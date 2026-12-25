@@ -55,10 +55,10 @@ export function QualitySection() {
         ? "Talla Mediana (Raza Mediana)"
         : "Talla Grande / Gigante";
 
-  const recommendedPouchSize =
-    safeChest <= 58 && safeNeck <= 36 && safeWeight <= 18
-      ? "Talla S/M · Paseo Diario (14 × 20 cm · Capacidad 250 g · SKU: ACC-001-SM)"
-      : "Talla L/XL · Entrenamiento Canino (18 × 26 cm · Capacidad 500 g · SKU: ACC-001-LXL)";
+  const recommendedKibbleSize =
+    safeChest <= 58 && safeNeck <= 36 && safeWeight <= 10
+      ? "Micro-croqueta Horneada 9 mm · Bolsa x 500 g o 1,5 kg (SKU: ALI-002-500G)"
+      : "Croqueta Horneada 14 mm · Bolsa x 1 kg o Pack x 3 kg (SKU: ALI-001-UND)";
 
   const dailyDryFoodGrams = Math.round(safeWeight * (safeWeight <= 10 ? 22 : safeWeight <= 25 ? 16 : 13));
   const daysPer1KgBag = Math.max(1, Math.round(1000 / Math.max(40, dailyDryFoodGrams)));
@@ -271,8 +271,8 @@ export function QualitySection() {
                     </dd>
                   </div>
                   <div className="flex flex-col justify-between gap-1 pt-0.5">
-                    <dt className="text-[#273447]">Talla de Pouch Dispensador (ACC-001):</dt>
-                    <dd className="font-bold text-[#192B46]">{recommendedPouchSize}</dd>
+                    <dt className="text-[#273447]">Calibre de Croqueta Recomendado:</dt>
+                    <dd className="font-bold text-[#192B46]">{recommendedKibbleSize}</dd>
                   </div>
                 </dl>
               </div>

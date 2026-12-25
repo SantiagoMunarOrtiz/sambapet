@@ -121,14 +121,14 @@ export const PRODUCT_METADATA_BADGES: Record<
     defaultRating: 0,
   },
   "pouch-dispensador-hermetico-paseo-samba-pet": {
-    badge: "Doble Riel Hermético · Tallas S/M y L/XL",
-    salesNote: "Presentación por unidad o caja mayorista x 20 unidades",
+    badge: "Micro-Croqueta Horneada 9 mm · Cachorros y Razas Pequeñas",
+    salesNote: "Presentación por bolsa (500 g), pack ahorro (1,5 kg) o caja mayorista x 10 bolsas",
     defaultCount: 0,
     defaultRating: 0,
   },
   "kit-entrenamiento-y-nutricion-perros-samba-pet": {
-    badge: "Kit Integral Canino · 4 Piezas",
-    salesNote: "Incluye alimento 1 kg + 2 bolsas galletas de hígado + pouch dispensador",
+    badge: "Combo Nutrición Diaria y Premios · 1,4 kg",
+    salesNote: "Incluye 1 bolsa alimento seco 1 kg + 2 bolsas galletas de hígado 200 g",
     defaultCount: 0,
     defaultRating: 0,
   },

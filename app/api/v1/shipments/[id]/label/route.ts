@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  ADMIN_SESSION_COOKIE_NAME,
   assertWarehouseScope,
   checkEndpointRateLimit,
   extractTrustedClientIp,
@@ -64,7 +65,7 @@ export async function GET(
   }
 
   const store = await cookies();
-  const parsedToken = verifySessionToken(store.get("quavite_admin_session")?.value);
+  const parsedToken = verifySessionToken(store.get(ADMIN_SESSION_COOKIE_NAME)?.value);
   const session = validateActiveStaffSession(
     parsedToken,
     staffAccounts,

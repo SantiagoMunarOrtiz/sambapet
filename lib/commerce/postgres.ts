@@ -7,19 +7,48 @@ import type { CommerceDatabaseState } from "./seed";
 
 const { Pool, Client } = pg;
 
-export const CURRENT_MIGRATION_VERSION = "20261121000001_videcol_enterprise_postgres";
+export const CURRENT_MIGRATION_VERSION = "20261224000002_samba_pet_payments_and_admin_web_push_pwa";
 export const CURRENT_MIGRATION_NAME =
-  "Enterprise Normalized Relational Schema & ACID Transactional Coordinator for Filtros-Agua";
+  "Samba Pet Enterprise Schema + Multi-Attempt Payments, Sync Leases & Admin Web Push PWA";
+
+export function isPlaceholderOrInvalidDatabaseUrl(rawUrl?: string | null): boolean {
+  const url = (rawUrl ?? "").trim();
+  if (!url) return true;
+  if (!url.startsWith("postgres://") && !url.startsWith("postgresql://")) return true;
+  if (
+    url.includes("quavite:quavite_password@localhost:5432") ||
+    url.includes("user:password@") ||
+    url.includes("your-host") ||
+    url.includes("example.com")
+  ) {
+    return true;
+  }
+  const isDeployedVercel =
+    process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
+  if (isDeployedVercel && (url.includes("@localhost") || url.includes("@127.0.0.1"))) {
+    return true;
+  }
+  return false;
+}
 
 /**
- * Loads `.env.local` into `process.env` when running in CLI scripts or test runners
- * outside Next.js's automatic env loader. Never logs or exposes values.
+ * Loads `.env.local` into `process.env` ONLY in local non-deployed development
+ * when running CLI scripts or test runners outside Next.js's automatic env loader.
+ * Never overrides deployed environment variables and never logs values.
  */
 let envLoaded = false;
 export function ensureEnvLocalLoaded(): void {
   if (envLoaded) return;
   envLoaded = true;
+  if (
+    process.env.VERCEL === "1" ||
+    Boolean(process.env.VERCEL_ENV) ||
+    process.env.NODE_ENV === "production"
+  ) {
+    return;
+  }
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) return;
+  const isNodeTestRunner = Boolean(process.env.NODE_TEST_CONTEXT);
   try {
     const envPath = path.join(process.cwd(), ".env.local");
     if (fs.existsSync(/*turbopackIgnore: true*/ envPath)) {
@@ -27,6 +56,19 @@ export function ensureEnvLocalLoaded(): void {
       for (const line of content.split(/\r?\n/)) {
         const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/);
         if (m && m[1] && !process.env[m[1]]) {
+          // Isolate automated node:test sandbox suites from live payment gateway keys and production Neon URLs in .env.local
+          if (
+            isNodeTestRunner &&
+            (m[1].startsWith("WOMPI_") ||
+              m[1].startsWith("NEXT_PUBLIC_WOMPI_") ||
+              m[1].startsWith("MERCADOPAGO_") ||
+              (process.env.SAMBA_PET_TEST_USE_POSTGRES !== "true" &&
+                (m[1].startsWith("DATABASE_URL") ||
+                  m[1].startsWith("POSTGRES_") ||
+                  m[1].startsWith("NEON_"))))
+          ) {
+            continue;
+          }
           process.env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
         }
       }
@@ -38,28 +80,40 @@ export function ensureEnvLocalLoaded(): void {
 
 export function getPooledDatabaseUrl(): string {
   ensureEnvLocalLoaded();
-  return (
-    process.env.DATABASE_URL ??
-    process.env.POSTGRES_URL ??
-    process.env.POSTGRES_PRISMA_URL ??
-    ""
-  ).trim();
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.NEON_DATABASE_URL,
+  ];
+  for (const c of candidates) {
+    const trimmed = (c ?? "").trim();
+    if (trimmed && !isPlaceholderOrInvalidDatabaseUrl(trimmed)) {
+      return trimmed;
+    }
+  }
+  return "";
 }
 
 export function getUnpooledDatabaseUrl(): string {
   ensureEnvLocalLoaded();
-  return (
-    process.env.DATABASE_URL_UNPOOLED ??
-    process.env.POSTGRES_URL_NON_POOLING ??
-    getPooledDatabaseUrl()
-  ).trim();
+  const candidates = [
+    process.env.DATABASE_URL_UNPOOLED,
+    process.env.POSTGRES_URL_NON_POOLING,
+    getPooledDatabaseUrl(),
+  ];
+  for (const c of candidates) {
+    const trimmed = (c ?? "").trim();
+    if (trimmed && !isPlaceholderOrInvalidDatabaseUrl(trimmed)) {
+      return trimmed;
+    }
+  }
+  return "";
 }
 
 export function isPostgresConfigured(): boolean {
   const url = getPooledDatabaseUrl();
-  if (!url) return false;
-  if (url.includes("quavite:quavite_password@localhost:5432")) return false;
-  return url.startsWith("postgres://") || url.startsWith("postgresql://");
+  return !isPlaceholderOrInvalidDatabaseUrl(url);
 }
 
 export function normalizePostgresSslUrl(rawUrl: string): string {
@@ -85,13 +139,55 @@ export function sanitizeDatabaseError(err: unknown): string {
 }
 
 const globalForPg = globalThis as unknown as {
-  __videcolPgPool?: pg.Pool;
-  __videcolPgMigrated?: boolean;
+  __sambaPgPool?: pg.Pool;
+  __sambaPgMigrated?: boolean;
+  __sambaPgCircuitOpenUntilMs?: number;
+  __sambaPgCircuitReason?: string | null;
 };
 
+const PG_CIRCUIT_COOLDOWN_MS = 60_000;
+
+export function isPostgresCircuitOpen(nowMs = Date.now()): boolean {
+  return (globalForPg.__sambaPgCircuitOpenUntilMs ?? 0) > nowMs;
+}
+
+export function tripPostgresCircuitBreaker(
+  reason = "PG_QUOTA_OR_NETWORK_FAILURE",
+  cooldownMs = PG_CIRCUIT_COOLDOWN_MS,
+): void {
+  globalForPg.__sambaPgCircuitOpenUntilMs = Date.now() + Math.max(1_000, cooldownMs);
+  globalForPg.__sambaPgCircuitReason = sanitizeDatabaseError(reason);
+}
+
+export function resetPostgresCircuitBreaker(): void {
+  globalForPg.__sambaPgCircuitOpenUntilMs = 0;
+  globalForPg.__sambaPgCircuitReason = null;
+}
+
+export function getPostgresCircuitBreakerStatus(): {
+  isOpen: boolean;
+  openUntilMs: number;
+  remainingMs: number;
+  reason: string | null;
+} {
+  const until = globalForPg.__sambaPgCircuitOpenUntilMs ?? 0;
+  const rem = Math.max(0, until - Date.now());
+  return {
+    isOpen: rem > 0,
+    openUntilMs: until,
+    remainingMs: rem,
+    reason: rem > 0 ? (globalForPg.__sambaPgCircuitReason ?? null) : null,
+  };
+}
+
 export function getPostgresPool(): pg.Pool {
-  if (globalForPg.__videcolPgPool) {
-    return globalForPg.__videcolPgPool;
+  if (isPostgresCircuitOpen()) {
+    throw new Error(
+      `PG_CIRCUIT_BREAKER_OPEN: Cortacircuitos PostgreSQL activo (${globalForPg.__sambaPgCircuitReason ?? "cuota/red"}).`,
+    );
+  }
+  if (globalForPg.__sambaPgPool) {
+    return globalForPg.__sambaPgPool;
   }
 
   const rawUrl = getPooledDatabaseUrl();
@@ -107,15 +203,15 @@ export function getPostgresPool(): pg.Pool {
     ssl: isLocal ? false : { rejectUnauthorized: true },
     max: Number(process.env.PG_POOL_MAX ?? 5),
     idleTimeoutMillis: 15_000,
-    connectionTimeoutMillis: 3_000,
+    connectionTimeoutMillis: 2_500,
     allowExitOnIdle: true,
   });
 
-  pool.on("error", () => {
-    // Prevent unhandled pool idle client errors from crashing serverless worker
+  pool.on("error", (err: Error) => {
+    tripPostgresCircuitBreaker(err?.message ?? "PG_IDLE_CLIENT_ERROR");
   });
 
-  globalForPg.__videcolPgPool = pool;
+  globalForPg.__sambaPgPool = pool;
   return pool;
 }
 
@@ -182,7 +278,7 @@ CREATE TABLE IF NOT EXISTS products (
   title TEXT NOT NULL,
   description TEXT NOT NULL,
   description_html TEXT NOT NULL,
-  brand TEXT NOT NULL DEFAULT 'Quavite',
+  brand TEXT NOT NULL DEFAULT 'Samba Pet',
   business_line TEXT NOT NULL DEFAULT 'WATER_FILTERS',
   product_type TEXT NOT NULL DEFAULT 'SIMPLE',
   status TEXT NOT NULL DEFAULT 'ACTIVE',
@@ -465,15 +561,18 @@ CREATE TABLE IF NOT EXISTS order_allocations (
 
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL DEFAULT 'samba_pet',
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   order_number TEXT NOT NULL,
-  reference TEXT UNIQUE NOT NULL,
+  reference TEXT NOT NULL,
   provider TEXT NOT NULL,
   environment TEXT NOT NULL,
   external_transaction_id TEXT,
   payment_method_type TEXT NOT NULL,
   amount_cop BIGINT NOT NULL CHECK (amount_cop >= 0),
   amount_in_cents BIGINT NOT NULL CHECK (amount_in_cents >= 0),
+  surplus_hold_cop BIGINT NOT NULL DEFAULT 0,
+  incident_id TEXT,
   currency_code TEXT NOT NULL DEFAULT 'COP',
   integrity_signature TEXT NOT NULL,
   status TEXT NOT NULL,
@@ -694,10 +793,126 @@ CREATE TABLE IF NOT EXISTS rate_limit_buckets (
 );
 `;
 
+export const ADDITIVE_PAYMENTS_MIGRATION_DDL = `
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_reference_key;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS store_id TEXT NOT NULL DEFAULT 'samba_pet';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS surplus_hold_cop BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS incident_id TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_payments_reference ON payments(store_id, reference);
+CREATE UNIQUE INDEX IF NOT EXISTS uidx_payments_provider_env_merchant_extid
+  ON payments(store_id, provider, environment, COALESCE(merchant_id, 'default'), external_transaction_id)
+  WHERE external_transaction_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS payment_commercial_effects (
+  effect_key TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL DEFAULT 'samba_pet',
+  order_id TEXT NOT NULL,
+  effect_type TEXT NOT NULL,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payment_incidents (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL DEFAULT 'samba_pet',
+  incident_type TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  external_transaction_id TEXT,
+  reference TEXT,
+  order_id TEXT,
+  order_number TEXT,
+  amount_cop BIGINT NOT NULL DEFAULT 0,
+  currency_code TEXT NOT NULL DEFAULT 'COP',
+  surplus_hold_cop BIGINT NOT NULL DEFAULT 0,
+  block_dispatch BOOLEAN NOT NULL DEFAULT TRUE,
+  resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  masked_summary TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS distributed_sync_leases (
+  lease_key TEXT PRIMARY KEY,
+  holder_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  cursor_iso TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
+export const ADDITIVE_WEB_PUSH_MIGRATION_DDL = `
+CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL DEFAULT 'samba_pet',
+  environment TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  staff_email TEXT NOT NULL,
+  staff_role TEXT NOT NULL,
+  device_label TEXT NOT NULL,
+  device_fingerprint TEXT NOT NULL,
+  endpoint_hash TEXT NOT NULL,
+  encrypted_subscription TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  revoked_at TIMESTAMPTZ,
+  revoked_reason TEXT,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_tested_at TIMESTAMPTZ,
+  UNIQUE (store_id, environment, staff_id, device_fingerprint)
+);
+
+CREATE TABLE IF NOT EXISTS admin_push_deliveries (
+  id TEXT PRIMARY KEY,
+  dedupe_key TEXT UNIQUE NOT NULL,
+  store_id TEXT NOT NULL DEFAULT 'samba_pet',
+  environment TEXT NOT NULL,
+  subscription_id TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  device_label TEXT NOT NULL,
+  order_id TEXT,
+  order_number TEXT,
+  event_type TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TIMESTAMPTZ,
+  http_status INTEGER,
+  masked_endpoint_host TEXT NOT NULL,
+  title_preview TEXT NOT NULL,
+  hide_amounts_applied BOOLEAN NOT NULL DEFAULT FALSE,
+  last_error_masked TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  sent_at TIMESTAMPTZ,
+  opened_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS admin_vapid_keystore (
+  store_id TEXT PRIMARY KEY,
+  public_key TEXT NOT NULL,
+  encrypted_private_key TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  key_version TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE admin_push_subscriptions ADD COLUMN IF NOT EXISTS installation_id TEXT;
+ALTER TABLE admin_push_subscriptions ADD COLUMN IF NOT EXISTS assigned_warehouse_id TEXT;
+ALTER TABLE admin_push_deliveries ADD COLUMN IF NOT EXISTS batch_id TEXT;
+ALTER TABLE admin_push_deliveries ADD COLUMN IF NOT EXISTS claimed_by TEXT;
+ALTER TABLE admin_push_deliveries ADD COLUMN IF NOT EXISTS claimed_until TIMESTAMPTZ;
+ALTER TABLE admin_push_deliveries ADD COLUMN IF NOT EXISTS transport_uncertain BOOLEAN NOT NULL DEFAULT FALSE;
+`;
+
 export function computeSchemaDdlChecksum(): string {
   return crypto
     .createHash("sha256")
-    .update(ENTERPRISE_POSTGRES_SCHEMA_DDL, "utf8")
+    .update(
+      `${ENTERPRISE_POSTGRES_SCHEMA_DDL}\n${ADDITIVE_PAYMENTS_MIGRATION_DDL}\n${ADDITIVE_WEB_PUSH_MIGRATION_DDL}`,
+      "utf8",
+    )
     .digest("hex")
     .slice(0, 32);
 }
@@ -711,8 +926,11 @@ export async function ensurePostgresMigrationsApplied(): Promise<{
   version: string;
   checksum: string;
 }> {
+  if (isPostgresCircuitOpen()) {
+    throw new Error("PG_CIRCUIT_BREAKER_OPEN: Migración omitida por cortacircuitos activo.");
+  }
   const checksum = computeSchemaDdlChecksum();
-  if (globalForPg.__videcolPgMigrated) {
+  if (globalForPg.__sambaPgMigrated) {
     return { applied: false, version: CURRENT_MIGRATION_VERSION, checksum };
   }
 
@@ -723,10 +941,15 @@ export async function ensurePostgresMigrationsApplied(): Promise<{
       [CURRENT_MIGRATION_VERSION],
     );
     if (existing.rows.length > 0) {
-      globalForPg.__videcolPgMigrated = true;
+      globalForPg.__sambaPgMigrated = true;
       return { applied: false, version: CURRENT_MIGRATION_VERSION, checksum };
     }
-  } catch {
+  } catch (err) {
+    const msg = sanitizeDatabaseError(err);
+    if (/exceeded the quota|compute time quota|disabled|ECONN|ETIMEDOUT|ENOTFOUND|Connection terminated/i.test(msg)) {
+      tripPostgresCircuitBreaker(msg);
+      throw new Error(`PG_CIRCUIT_BREAKER_OPEN: ${msg}`);
+    }
     // Table may not exist yet; proceed with full DDL migration below
   }
 
@@ -740,25 +963,45 @@ export async function ensurePostgresMigrationsApplied(): Promise<{
   const client = new Client({
     connectionString: connStr,
     ssl: isLocal ? false : { rejectUnauthorized: true },
-    connectionTimeoutMillis: 12_000,
+    connectionTimeoutMillis: 3_000,
   });
 
   const t0 = Date.now();
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (err) {
+    const msg = sanitizeDatabaseError(err);
+    tripPostgresCircuitBreaker(msg);
+    throw new Error(`PG_CIRCUIT_BREAKER_OPEN: ${msg}`);
+  }
   try {
     await client.query("BEGIN");
     await client.query(ENTERPRISE_POSTGRES_SCHEMA_DDL);
+    await client.query(ADDITIVE_PAYMENTS_MIGRATION_DDL);
+    await client.query(ADDITIVE_WEB_PUSH_MIGRATION_DDL);
     const execMs = Date.now() - t0;
-    await client.query(
-      `INSERT INTO schema_migrations (version, name, checksum, applied_at, execution_ms)
-       VALUES ($1, $2, $3, NOW(), $4)
-       ON CONFLICT (version) DO UPDATE
-       SET checksum = EXCLUDED.checksum,
-           execution_ms = EXCLUDED.execution_ms`,
-      [CURRENT_MIGRATION_VERSION, CURRENT_MIGRATION_NAME, checksum, execMs],
-    );
+    const subMigrations: Array<[string, string]> = [
+      [
+        "20261224000001_samba_pet_payments_multi_attempt_and_sync_leases",
+        "Additive Multi-Attempt Payments Index & Distributed Sync Leases for SAMBA PET",
+      ],
+      [
+        CURRENT_MIGRATION_VERSION,
+        CURRENT_MIGRATION_NAME,
+      ],
+    ];
+    for (const [ver, name] of subMigrations) {
+      await client.query(
+        `INSERT INTO schema_migrations (version, name, checksum, applied_at, execution_ms)
+         VALUES ($1, $2, $3, NOW(), $4)
+         ON CONFLICT (version) DO UPDATE
+         SET checksum = EXCLUDED.checksum,
+             execution_ms = EXCLUDED.execution_ms`,
+        [ver, name, checksum, execMs],
+      );
+    }
     await client.query("COMMIT");
-    globalForPg.__videcolPgMigrated = true;
+    globalForPg.__sambaPgMigrated = true;
     return { applied: true, version: CURRENT_MIGRATION_VERSION, checksum };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -948,7 +1191,7 @@ export async function syncRelationalTablesInTx(
         prod.title,
         prod.description,
         prod.descriptionHtml,
-        prod.brand || "Quavite",
+        prod.brand || "Samba Pet",
         prod.businessLine || "WATER_FILTERS",
         prod.productType || "SIMPLE",
         prod.status || "ACTIVE",
@@ -1836,7 +2079,7 @@ export async function syncRelationalTablesInTx(
  * `commerce_state_store` row from PostgreSQL when a cold-started function calls `read()`
  * before an async transaction has hydrated `this.state`.
  */
-export function fetchPostgresStateSync(tenantId = "singleton"): {
+export function fetchPostgresStateSync(tenantId = "samba_pet_prod"): {
   ok: boolean;
   found: boolean;
   version?: number;
@@ -1844,6 +2087,14 @@ export function fetchPostgresStateSync(tenantId = "singleton"): {
   state?: CommerceDatabaseState;
   error?: string;
 } {
+  // Fast < 0.1 ms short-circuit when PostgreSQL circuit breaker is open (quota exceeded / network down)
+  if (isPostgresCircuitOpen()) {
+    return {
+      ok: false,
+      found: false,
+      error: "PG_CIRCUIT_BREAKER_OPEN",
+    };
+  }
   try {
     ensureEnvLocalLoaded();
     const bridgeScript = path.join(
@@ -1853,12 +2104,13 @@ export function fetchPostgresStateSync(tenantId = "singleton"): {
       "postgres-sync-bridge.mjs",
     );
     if (!fs.existsSync(/*turbopackIgnore: true*/ bridgeScript)) {
+      tripPostgresCircuitBreaker("BRIDGE_NOT_FOUND");
       return { ok: false, found: false, error: "BRIDGE_NOT_FOUND" };
     }
     const rawOut = execFileSync(process.execPath, [bridgeScript, "read", tenantId], {
       cwd: process.cwd(),
       env: process.env,
-      timeout: 9000,
+      timeout: 3500,
     }).toString("utf8");
     const parsed = JSON.parse(rawOut.trim()) as {
       ok: boolean;
@@ -1868,6 +2120,9 @@ export function fetchPostgresStateSync(tenantId = "singleton"): {
       state?: CommerceDatabaseState;
       error?: string;
     };
+    if (!parsed.ok) {
+      tripPostgresCircuitBreaker(parsed.error ?? "PG_SYNC_BRIDGE_ERROR");
+    }
     return {
       ok: Boolean(parsed.ok),
       found: Boolean(parsed.found),
@@ -1877,10 +2132,12 @@ export function fetchPostgresStateSync(tenantId = "singleton"): {
       error: parsed.error,
     };
   } catch (err) {
+    const cleanErr = sanitizeDatabaseError(err);
+    tripPostgresCircuitBreaker(cleanErr);
     return {
       ok: false,
       found: false,
-      error: sanitizeDatabaseError(err),
+      error: cleanErr,
     };
   }
 }
@@ -1902,6 +2159,20 @@ export async function verifyPostgresDatabaseHealth(): Promise<{
   error: string | null;
 }> {
   const t0 = Date.now();
+  if (isPostgresCircuitOpen()) {
+    return {
+      ok: false,
+      database: null,
+      schema: null,
+      pgVersion: null,
+      migrationVersion: null,
+      migrationChecksum: null,
+      stateVersion: null,
+      latencyMs: Date.now() - t0,
+      tableCounts: {},
+      error: "PG_CIRCUIT_BREAKER_OPEN",
+    };
+  }
   try {
     await ensurePostgresMigrationsApplied();
     const pool = getPostgresPool();
@@ -1916,7 +2187,7 @@ export async function verifyPostgresDatabaseHealth(): Promise<{
         `SELECT version, checksum FROM schema_migrations ORDER BY applied_at DESC LIMIT 1`,
       );
       const stateRes = await client.query(
-        `SELECT version FROM commerce_state_store WHERE id = 'singleton'`,
+        `SELECT version FROM commerce_state_store WHERE id IN ('samba_pet_prod', 'samba_pet_preview', 'singleton') ORDER BY updated_at DESC LIMIT 1`,
       );
       const countsRes = await client.query(`
         SELECT
@@ -1952,18 +2223,85 @@ export async function verifyPostgresDatabaseHealth(): Promise<{
     } finally {
       client.release();
     }
-  } catch (err) {
-    return {
-      ok: false,
-      database: null,
-      schema: null,
-      pgVersion: null,
-      migrationVersion: null,
-      migrationChecksum: null,
-      stateVersion: null,
-      latencyMs: Date.now() - t0,
-      tableCounts: {},
-      error: sanitizeDatabaseError(err),
-    };
+    } catch (err) {
+      return {
+        ok: false,
+        database: null,
+        schema: null,
+        pgVersion: null,
+        migrationVersion: null,
+        migrationChecksum: null,
+        stateVersion: null,
+        latencyMs: Date.now() - t0,
+        tableCounts: {},
+        error: sanitizeDatabaseError(err),
+      };
+    }
+}
+
+/**
+ * Acquires or renews a distributed PostgreSQL sync lease with expiration TTL
+ * so concurrent cron/reconciliation requests across serverless instances coalesce cleanly.
+ */
+export async function tryAcquirePostgresDistributedLease(input: {
+  leaseKey: string;
+  holderId: string;
+  ttlMs?: number;
+}): Promise<{
+  acquired: boolean;
+  holderId: string;
+  cursorIso: string | null;
+}> {
+  const ttlMs = Math.max(1_000, input.ttlMs ?? 25_000);
+  if (!isPostgresConfigured() || isPostgresCircuitOpen() || Boolean(process.env.NODE_TEST_CONTEXT)) {
+    return { acquired: true, holderId: input.holderId, cursorIso: null };
+  }
+  try {
+    await ensurePostgresMigrationsApplied();
+    const pool = getPostgresPool();
+    const expiresIso = new Date(Date.now() + ttlMs).toISOString();
+    const res = await pool.query(
+      `INSERT INTO distributed_sync_leases (lease_key, holder_id, expires_at, updated_at)
+       VALUES ($1, $2, $3::timestamptz, NOW())
+       ON CONFLICT (lease_key) DO UPDATE SET
+         holder_id = EXCLUDED.holder_id,
+         expires_at = EXCLUDED.expires_at,
+         updated_at = NOW()
+       WHERE distributed_sync_leases.expires_at <= NOW()
+          OR distributed_sync_leases.holder_id = EXCLUDED.holder_id
+       RETURNING holder_id, cursor_iso`,
+      [input.leaseKey, input.holderId, expiresIso],
+    );
+    if (res.rows.length > 0) {
+      return {
+        acquired: true,
+        holderId: res.rows[0].holder_id,
+        cursorIso: res.rows[0].cursor_iso ?? null,
+      };
+    }
+    return { acquired: false, holderId: input.holderId, cursorIso: null };
+  } catch {
+    return { acquired: false, holderId: input.holderId, cursorIso: null };
+  }
+}
+
+export async function updatePostgresDistributedLeaseCursor(input: {
+  leaseKey: string;
+  holderId: string;
+  cursorIso: string;
+}): Promise<void> {
+  if (!isPostgresConfigured() || isPostgresCircuitOpen() || Boolean(process.env.NODE_TEST_CONTEXT)) {
+    return;
+  }
+  try {
+    const pool = getPostgresPool();
+    await pool.query(
+      `UPDATE distributed_sync_leases
+       SET cursor_iso = $3, updated_at = NOW()
+       WHERE lease_key = $1 AND holder_id = $2`,
+      [input.leaseKey, input.holderId, input.cursorIso],
+    );
+  } catch {
+    // Non-fatal cursor update
   }
 }

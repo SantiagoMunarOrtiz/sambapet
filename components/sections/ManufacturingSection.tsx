@@ -128,37 +128,54 @@ export function ManufacturingSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const activeMedia =
     PLANT_MEDIA_GALLERY[activeMediaIdx] ?? PLANT_MEDIA_GALLERY[0]!;
 
-  // Pausa automática fuera de pantalla con IntersectionObserver
+  // Defer secondary plant video download until visitor approaches section after scrolling or presses Play.
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || activeMedia.mediaType !== "video") return;
-    if (prefersReducedMotion()) {
+    if (!vid || activeMedia.mediaType !== "video" || !activeMedia.videoSrc) return;
+
+    const pauseSafely = () => {
       vid.pause();
-      return;
-    }
+      setIsPlaying(false);
+    };
+    const onVisibility = () => {
+      if (document.hidden) pauseSafely();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let hasUserScrolled = window.scrollY > 60;
+    const onScrollOnce = () => {
+      if (window.scrollY > 60) hasUserScrolled = true;
+    };
+    window.addEventListener("scroll", onScrollOnce, { passive: true });
 
     const io = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            if (vid.preload === "none") vid.preload = "metadata";
+          if (entry.isIntersecting && hasUserScrolled && !prefersReducedMotion()) {
+            if (!vid.getAttribute("src") && activeMedia.videoSrc) {
+              vid.src = activeMedia.videoSrc;
+              vid.preload = "metadata";
+            }
             vid.play().then(() => setIsPlaying(true)).catch(() => undefined);
-          } else {
-            vid.pause();
-            setIsPlaying(false);
+          } else if (!entry.isIntersecting) {
+            pauseSafely();
           }
         }
       },
-      { threshold: 0.15, rootMargin: "240px 0px" },
+      { threshold: 0.2, rootMargin: "80px 0px" },
     );
 
     io.observe(vid);
-    return () => io.disconnect();
-  }, [activeMediaIdx, activeMedia.mediaType]);
+    return () => {
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("scroll", onScrollOnce);
+    };
+  }, [activeMediaIdx, activeMedia.mediaType, activeMedia.videoSrc]);
 
   useGSAP(
     () => {
@@ -188,6 +205,10 @@ export function ManufacturingSection() {
   const togglePlayPause = () => {
     const vid = videoRef.current;
     if (!vid) return;
+    if (!vid.getAttribute("src") && activeMedia.videoSrc) {
+      vid.src = activeMedia.videoSrc;
+      vid.preload = "metadata";
+    }
     if (vid.paused) {
       vid.play().then(() => setIsPlaying(true)).catch(() => undefined);
     } else {
@@ -236,7 +257,7 @@ export function ManufacturingSection() {
                       <video
                         key={activeMedia.videoSrc}
                         ref={videoRef}
-                        src={activeMedia.videoSrc}
+                        data-video-src={activeMedia.videoSrc}
                         poster={activeMedia.posterSrc}
                         muted
                         loop

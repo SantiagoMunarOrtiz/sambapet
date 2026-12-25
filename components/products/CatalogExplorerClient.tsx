@@ -6,7 +6,7 @@ import { useSambaPetExperience } from "@/components/storefront/SambaPetExperienc
 import { SearchIcon } from "@/components/ui/Icons";
 import { getProductRatingSummary } from "@/lib/reviews/data";
 import type { Product } from "@/lib/shopify/types";
-import { sortProductsWaterFilterFirst } from "@/lib/utils";
+import { matchesCanineProductSearch, sortProductsWaterFilterFirst } from "@/lib/utils";
 
 export type PresentationFilter = "ALL" | "UNIT_ONLY" | "BOX_PACK";
 export type SortOption =
@@ -87,8 +87,8 @@ export function CatalogExplorerClient({
       if (q) {
         const skuBlob = p.variants.map((v) => `${v.sku ?? ""} ${v.title}`).join(" ");
         const haystack =
-          `${p.title} ${p.reference ?? ""} ${p.category ?? ""} ${p.description} ${p.tags.join(" ")} ${skuBlob}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
+          `${p.title} ${p.reference ?? ""} ${p.category ?? ""} ${p.description} ${p.ingredients ?? ""} ${p.tags.join(" ")} ${skuBlob}`;
+        if (!matchesCanineProductSearch(q, haystack)) return false;
       }
 
       return true;

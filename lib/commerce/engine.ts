@@ -38,8 +38,15 @@ import {
   sortProductsWaterFilterFirst,
 } from "./db";
 import {
+  getSambaPetPromoCycleState,
+  isWholesaleBoxVariant,
+  SAMBA_PET_CAMPAIGN_CODES,
+  SAMBA_PET_ROTATING_CAMPAIGNS,
+} from "@/lib/utils";
+import {
   computeWompiIntegritySignature,
   fetchMercadoPagoPaymentById,
+  fetchWithGatewayRetry,
   fetchWompiTransactionById,
   fetchWompiTransactionsByReference,
   generateUnpredictablePaymentReference,
@@ -48,10 +55,17 @@ import {
   validateAuthoritativeOrderPayment,
 } from "./payments";
 import { sendOrderConfirmationEmail } from "./email";
+import {
+  dispatchPendingAdminPushAlerts,
+  enqueueConfirmedOrderPushAlertsInTx,
+  revokeAdminPushSubscriptionsForStaffInTx,
+} from "./web-push";
 import { RESTORED_PUBLISHED_REVIEWS, type CommerceDatabaseState } from "./seed";
 import type {
   AdminModuleId,
   BusinessLine,
+  CheckoutDraftLineSnapshot,
+  CheckoutDraftSnapshot,
   CodCarrierSettlementStatus,
   CodDeliveryLifecycleStatus,
   CodPaymentMode,
@@ -71,6 +85,7 @@ import type {
   OrderFulfillmentLifecycleStatus,
   OrderItem,
   OrderTransferReconciliationInfo,
+  PaymentIncident,
   PaymentLifecycleStatus,
   PaymentTransaction,
   ProductCardVisualConfig,
@@ -319,6 +334,126 @@ export function getVariantAvailableStock(
 }
 
 /**
+ * Entrega 3.2: Identifies retired or non-food legacy accessory presentations
+ * (`ACC-001`, `ACC-001-CAJA20`, archived products, or disabled variants) so they
+ * remain blocked in old links, recommendations, cart additions, reorder, and cart recovery
+ * while preserving historical order records intact.
+ */
+export function isRetiredOrBlockedPresentation(
+  product?: EnterpriseProduct | null,
+  variant?: EnterpriseVariant | null,
+): boolean {
+  if (!product || !variant) return true;
+  if (product.status !== "ACTIVE" || !variant.availableForSale) return true;
+  const prodRef = (product.reference ?? "").trim().toUpperCase();
+  const varSku = (variant.sku ?? "").trim().toUpperCase();
+  if (
+    prodRef === "ACC-001" ||
+    varSku === "ACC-001" ||
+    varSku === "ACC-001-CAJA20" ||
+    varSku.startsWith("ACC-001-")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Entrega 3.2: Validates combined cart demand across all lines simultaneously
+ * after expanding packs (`unitsPerPack` + `baseStockVariantId`) and BOM kits (`bundleComponents`)
+ * into underlying physical component units per warehouse/store.
+ */
+export function validateCartLinesSharedComponentStock(
+  db: CommerceDatabaseState,
+  lines: Array<{ variantId: string; quantity: number }>,
+  options?: { warehouseId?: string; nowMs?: number },
+): {
+  valid: boolean;
+  error?: string;
+  demandByComponent: Record<string, number>;
+  availableByComponent: Record<string, number>;
+} {
+  const nowMs = options?.nowMs ?? Date.now();
+  const demandMap = new Map<string, { sku: string; title: string; required: number }>();
+
+  for (const line of lines) {
+    if (!line.variantId || line.quantity <= 0) continue;
+    const prod = db.products.find((p) => p.variants.some((v) => v.id === line.variantId));
+    const variant = prod?.variants.find((v) => v.id === line.variantId);
+    if (!prod || !variant || isRetiredOrBlockedPresentation(prod, variant)) {
+      return {
+        valid: false,
+        error: "Una de las presentaciones seleccionadas fue retirada del catálogo y ya no está disponible para la venta.",
+        demandByComponent: {},
+        availableByComponent: {},
+      };
+    }
+
+    if (!prod.trackInventory || prod.allowBackorder) continue;
+
+    const expanded = expandVariantToPhysicalComponents(db, variant.id, Math.floor(line.quantity));
+    for (const comp of expanded) {
+      const compProd = db.products.find((p) => p.variants.some((v) => v.id === comp.variantId));
+      const compVar = compProd?.variants.find((v) => v.id === comp.variantId);
+      const existing = demandMap.get(comp.variantId);
+      if (existing) {
+        existing.required += comp.quantityRequired;
+      } else {
+        demandMap.set(comp.variantId, {
+          sku: comp.sku,
+          title: compVar ? `${compProd?.title ?? ""} (${compVar.title})` : comp.sku,
+          required: comp.quantityRequired,
+        });
+      }
+    }
+  }
+
+  const demandByComponent: Record<string, number> = {};
+  const availableByComponent: Record<string, number> = {};
+
+  for (const [compVarId, info] of demandMap.entries()) {
+    const levels = db.inventoryLevels.filter(
+      (l) =>
+        l.variantId === compVarId &&
+        (!options?.warehouseId || l.warehouseId === options.warehouseId),
+    );
+    const totalPhysicalAvailable = levels.reduce((sum, l) => {
+      const expiredStillActive = (db.reservations ?? [])
+        .filter(
+          (r) =>
+            r.status === "ACTIVE" &&
+            r.variantId === l.variantId &&
+            r.warehouseId === l.warehouseId &&
+            Date.parse(r.expiresAt) <= nowMs,
+        )
+        .reduce((s, r) => s + r.quantity, 0);
+      return sum + Math.max(0, l.available + Math.min(l.reserved, expiredStillActive));
+    }, 0);
+
+    demandByComponent[compVarId] = info.required;
+    availableByComponent[compVarId] = totalPhysicalAvailable;
+
+    if (info.required > totalPhysicalAvailable) {
+      return {
+        valid: false,
+        error:
+          totalPhysicalAvailable <= 0
+            ? `El alimento '${info.title}' (${info.sku}) se encuentra temporalmente agotado.`
+            : `Existencias compartidas insuficientes para '${info.sku}': tu combinación de presentaciones requiere ${info.required} unidades físicas, pero solo quedan ${totalPhysicalAvailable} disponibles.`,
+        demandByComponent,
+        availableByComponent,
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    demandByComponent,
+    availableByComponent,
+  };
+}
+
+/**
  * Maps internal EnterpriseProduct (COP) into the normalized StorefrontProduct shape
  * so all existing Storefront components, CartProvider, and JSON-LD work seamlessly.
  */
@@ -339,8 +474,7 @@ export function mapEnterpriseProductToStorefrontProduct(
       sku: v.sku,
       title: v.title,
       availableForSale:
-        ep.status === "ACTIVE" &&
-        v.availableForSale &&
+        !isRetiredOrBlockedPresentation(ep, v) &&
         (availableQty > 0 || ep.allowBackorder),
       availableQuantity: availableQty,
       stockUnitLabel: v.stockUnitLabel ?? "unidad",
@@ -387,7 +521,7 @@ export function mapEnterpriseProductToStorefrontProduct(
     availableForSale: mappedVariants.some((v) => v.availableForSale),
     totalAvailableStock: primaryAvailableStock,
     cardConfig: ep.cardConfig ?? {
-      backgroundColor: isEcological ? "#ECFDF5" : "#F4F8FB",
+      backgroundColor: "#FFF8F0",
       imageScale: 1,
       imagePositionX: 50,
       imagePositionY: 50,
@@ -715,7 +849,7 @@ export async function adjustInventoryStock(input: {
       });
       outbox.notify({
         idempotencyKey: `oos-${level.sku}-${level.warehouseId}-${Date.now()}`,
-        recipient: "inventario@quavite.co",
+        recipient: "inventario@sambapet.co",
         eventTrigger: "inventory.out_of_stock",
         title: `Agotado (${level.sku}) en ${level.warehouseId}`,
         body: `El SKU ${level.sku} ha quedado con 0 unidades disponibles para la venta.`,
@@ -729,7 +863,7 @@ export async function adjustInventoryStock(input: {
       });
       outbox.notify({
         idempotencyKey: `low-${level.sku}-${level.warehouseId}-${level.available}`,
-        recipient: "inventario@quavite.co",
+        recipient: "inventario@sambapet.co",
         eventTrigger: "inventory.low_stock",
         title: `Alerta de Stock Bajo: ${level.sku}`,
         body: `Quedan ${level.available} unidades disponibles (Punto de reorden: ${level.reorderPoint}).`,
@@ -737,7 +871,7 @@ export async function adjustInventoryStock(input: {
     }
 
     outbox.audit({
-      actorEmail: input.actorEmail ?? "admin@quavite.co",
+      actorEmail: input.actorEmail ?? "admin@sambapet.co",
       actorRole: "INVENTORY_MANAGER",
       action: `INVENTORY_${input.operation}`,
       entityType: "InventoryLevel",
@@ -1644,6 +1778,7 @@ export function evaluateDiscountCode(
     quantity: number;
     lineTotal?: number;
   }>,
+  nowMs: number = Date.now(),
 ): {
   discount: Discount | null;
   discountAmountCop: number;
@@ -1656,7 +1791,42 @@ export function evaluateDiscountCode(
   }
 
   const normalized = code.trim().toUpperCase();
-  const disc = db.discounts.find((d) => d.code.toUpperCase() === normalized);
+  if (SAMBA_PET_CAMPAIGN_CODES.has(normalized)) {
+    const cycleState = getSambaPetPromoCycleState(nowMs);
+    if (!cycleState.isActive) {
+      return {
+        discount: null,
+        discountAmountCop: 0,
+        error: `El bono promocional '${normalized}' de Samba Pet se encuentra en su día de pausa del ciclo rotativo.`,
+      };
+    }
+  }
+
+  let disc = db.discounts.find((d) => d.code.toUpperCase() === normalized);
+  if (!disc && SAMBA_PET_CAMPAIGN_CODES.has(normalized)) {
+    const camp = SAMBA_PET_ROTATING_CAMPAIGNS.find((c) => c.code === normalized)!;
+    disc = {
+      id: `disc-${camp.code.toLowerCase()}`,
+      code: camp.code,
+      title: camp.title,
+      description: camp.description,
+      type: "PERCENTAGE",
+      value: camp.discountPercent,
+      minPurchaseAmountCop: 15000,
+      minQuantity: 1,
+      appliesToProductIds: [],
+      appliesToCollections: [],
+      excludeWholesale: true,
+      customerEligibility: "ALL",
+      allowStacking: false,
+      usageLimit: null,
+      usageCount: 0,
+      startsAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2028-12-31T23:59:59.000Z",
+      active: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+  }
 
   if (!disc || !disc.active) {
     return {
@@ -1666,7 +1836,7 @@ export function evaluateDiscountCode(
     };
   }
 
-  const now = Date.now();
+  const now = nowMs;
   if (Date.parse(disc.startsAt) > now) {
     return {
       discount: null,
@@ -1699,11 +1869,11 @@ export function evaluateDiscountCode(
     return {
       discount: null,
       discountAmountCop: 0,
-      error: `El código '${normalized}' es exclusivo para clientes corporativos B2B / HORECA.`,
+      error: `El código '${normalized}' es exclusivo para clientes corporativos B2B / Distribuidores.`,
     };
   }
 
-  // Evaluate SKU / Pack eligibility when items or eligibleSkus are configured
+  // Evaluate SKU / Pack / Wholesale-Box eligibility when items or filters are configured
   const hasSkuFilter = Boolean(disc.eligibleSkus && disc.eligibleSkus.length > 0);
   const eligibleSkuSet = new Set(
     (disc.eligibleSkus ?? []).map((s) => s.trim().toUpperCase()),
@@ -1712,7 +1882,11 @@ export function evaluateDiscountCode(
   let effectiveQty = totalQuantity;
   const lineDiscountsByVariantId: Record<string, number> = {};
 
-  if ((hasSkuFilter || disc.excludePacksAndBundles) && items && items.length > 0) {
+  if (
+    (hasSkuFilter || disc.excludePacksAndBundles || disc.excludeWholesale) &&
+    items &&
+    items.length > 0
+  ) {
     effectiveBaseCop = 0;
     effectiveQty = 0;
 
@@ -1745,7 +1919,13 @@ export function evaluateDiscountCode(
         (matchedVariant.unitsPerPack ?? 1) > 1 ||
         /PACK|CAJA|PACA|FAM/i.test(matchedVariant.sku);
 
-      if (disc.excludePacksAndBundles && isPackOrBundle) {
+      const isWholesaleBox = isWholesaleBoxVariant({
+        sku: matchedVariant.sku,
+        title: matchedVariant.title,
+        unitsPerPack: matchedVariant.unitsPerPack,
+      });
+
+      if ((disc.excludePacksAndBundles && isPackOrBundle) || (disc.excludeWholesale && isWholesaleBox)) {
         lineDiscountsByVariantId[matchedVariant.id] = 0;
         continue;
       }
@@ -1826,6 +2006,47 @@ export function evaluateDiscountCode(
 /**
  * 6. CHECKOUT, ATOMIC INVENTORY RESERVATION, ORDER CREATION & PAYMENT CONFIRMATION
  */
+export class CheckoutIdempotencyConflictError extends Error {
+  readonly statusCode = 409;
+  constructor(message: string) {
+    super(message);
+    this.name = "CheckoutIdempotencyConflictError";
+  }
+}
+
+export function computeCheckoutPayloadHash(input: {
+  items: Array<{ variantId: string; quantity: number }>;
+  discountCode?: string | null;
+  paymentProvider: string;
+  codPaymentMode?: string | null;
+  city?: string | null;
+  department?: string | null;
+  customerEmail?: string | null;
+}): string {
+  const merged = new Map<string, number>();
+  for (const it of input.items) {
+    if (!it.variantId || it.quantity <= 0) continue;
+    merged.set(it.variantId.trim(), (merged.get(it.variantId.trim()) ?? 0) + Math.floor(it.quantity));
+  }
+  const normalizedLines = Array.from(merged.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([v, q]) => `${v}:${q}`)
+    .join("|");
+  const effectiveMode =
+    input.codPaymentMode ??
+    (input.paymentProvider === "CASH_ON_DELIVERY" ? "COD_FULL_ON_DELIVERY" : "FULL_PREPAID");
+  const canonical = [
+    "store:samba_pet",
+    `lines:${normalizedLines}`,
+    `disc:${(input.discountCode ?? "").trim().toUpperCase()}`,
+    `prov:${input.paymentProvider.trim().toUpperCase()}`,
+    `mode:${effectiveMode}`,
+    `dest:${(input.city ?? "").trim().toLowerCase()}/${(input.department ?? "").trim().toLowerCase()}`,
+    `email:${(input.customerEmail ?? "").trim().toLowerCase()}`,
+  ].join(";");
+  return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
 export async function createCheckoutOrder(input: {
   customer: {
     firstName: string;
@@ -1866,7 +2087,19 @@ export async function createCheckoutOrder(input: {
     // Expire any stale reservations before checking idempotency or allocating stock
     expireStaleReservationsInternal(db, outbox, effectiveNowMs);
 
-    // Checkout submission idempotency: a double-tap or retry after connection drop returns the exact same order
+    const computedPayloadHash = computeCheckoutPayloadHash({
+      items: input.items,
+      discountCode: input.discountCode,
+      paymentProvider: input.paymentProvider,
+      codPaymentMode: input.codPaymentMode,
+      city: input.customer.city,
+      department: input.customer.department,
+      customerEmail: input.customer.email,
+    });
+
+    // Checkout submission idempotency (Entrega 3.3 #4):
+    // - Identical retry returns the exact same order.
+    // - Same checkoutIdempotencyKey with different normalized payload/modality throws HTTP 409 conflict.
     const cleanCheckoutIdem = input.checkoutIdempotencyKey?.trim();
     if (cleanCheckoutIdem) {
       const existingByIdem = db.orders.find(
@@ -1875,8 +2108,27 @@ export async function createCheckoutOrder(input: {
           o.status !== "cancelled",
       );
       if (existingByIdem) {
+        if (
+          existingByIdem.checkoutPayloadHash &&
+          existingByIdem.checkoutPayloadHash !== computedPayloadHash
+        ) {
+          throw new CheckoutIdempotencyConflictError(
+            "CONFLICT_409: La clave de idempotencia de checkout ya fue utilizada con productos, cantidades o modalidad de pago diferentes.",
+          );
+        }
         return existingByIdem;
       }
+    }
+
+    // Validate shared component stock & retired presentation rules across all lines under transaction lock
+    const sharedStockCheck = validateCartLinesSharedComponentStock(db, input.items, {
+      nowMs: effectiveNowMs,
+    });
+    if (!sharedStockCheck.valid) {
+      throw new Error(
+        sharedStockCheck.error ??
+          "Existencias insuficientes para completar la reserva de los alimentos seleccionados.",
+      );
     }
 
     // Enforce active checkout modalities when called from storefront/server actions (COD_FULL_ON_DELIVERY is retired for new orders)
@@ -2378,11 +2630,57 @@ export async function createCheckoutOrder(input: {
       orderTags.push(`Reposición Cartucho ${validReplenishmentDays}d`);
     }
 
+    const draftLinesSnapshot: CheckoutDraftLineSnapshot[] = orderItems.map((oi) => ({
+      variantId: oi.variantId,
+      sku: oi.sku,
+      productTitle: oi.productTitle,
+      variantTitle: oi.variantTitle,
+      quantity: oi.quantity,
+      unitsPerPack: oi.unitsPerPackSnapshot ?? 1,
+      weightGrams:
+        db.products
+          .flatMap((p) => p.variants)
+          .find((v) => v.id === oi.variantId)?.weightGrams ?? 500,
+      physicalComponents: expandVariantToPhysicalComponents(db, oi.variantId, oi.quantity).map(
+        (c) => ({
+          variantId: c.variantId,
+          sku: c.sku,
+          quantityRequired: c.quantityRequired,
+        }),
+      ),
+      unitPriceCop: oi.unitPriceSnapshot,
+      lineSubtotalCop: oi.lineTotal,
+      discountCop: oi.discountSnapshot ?? 0,
+    }));
+
+    const draftSnapshot: CheckoutDraftSnapshot = {
+      storeId: "samba_pet",
+      checkoutIdempotencyKey: cleanCheckoutIdem ?? orderId,
+      checkoutPayloadHash: computedPayloadHash,
+      lines: draftLinesSnapshot,
+      subtotalCop: subtotal,
+      discountCode: discount?.code ?? null,
+      discountTotalCop: discountAmountCop,
+      taxTotalCop: taxTotal,
+      shippingCostCop: finalShippingCost,
+      totalCop: total,
+      amountDueNowCop,
+      remainingBalanceOnDeliveryCop,
+      paymentProvider: input.paymentProvider,
+      codPaymentMode: effectiveCodMode,
+      preferredWarehouseId: allocations[0]?.warehouseId ?? sortedWarehouses[0]?.id ?? "wh-bog-01",
+      createdAt: nowIso,
+    };
+    if (!db.checkoutDrafts) db.checkoutDrafts = {};
+    db.checkoutDrafts[draftSnapshot.checkoutIdempotencyKey] = draftSnapshot;
+
     const order: Order = {
       id: orderId,
       orderNumber,
       trackingToken,
       checkoutIdempotencyKey: cleanCheckoutIdem ?? null,
+      checkoutPayloadHash: computedPayloadHash,
+      checkoutDraftSnapshot: draftSnapshot,
       reservationExpiresAt: reservationExpiresAtIso,
       transferChannel: resolvedTransferChannel,
       transferReconciliation,
@@ -2597,15 +2895,10 @@ function confirmOrderPaymentInternal(
   const order = db.orders.find((o) => o.id === input.orderId);
   if (!order) throw new Error("Pedido no encontrado.");
 
-  // If already paid, idempotently return without double-deducting
-  if (order.paymentStatus === "paid" || order.paymentLifecycleStatus === "APPROVED") {
-    db.processedIdempotencyKeys.push(input.idempotencyKey);
-    return { order, duplicateIgnored: true };
-  }
+  const cleanExtRef = input.externalProviderRef?.trim();
 
   // CRIT-01: Prevent cross-order transaction ID binding (an externalProviderRef already bound
   // to another orderId in db.orders or db.payments must never be reused to approve a different order)
-  const cleanExtRef = input.externalProviderRef?.trim();
   if (cleanExtRef) {
     const conflictingOrder = db.orders.find(
       (o) =>
@@ -2617,7 +2910,7 @@ function confirmOrderPaymentInternal(
     const conflictingPayment = (db.payments ?? []).find(
       (p) =>
         p.orderId !== order.id &&
-        p.status === "APPROVED" &&
+        (p.status === "APPROVED" || p.status === "DUPLICATE_SURPLUS_HOLD") &&
         p.externalTransactionId &&
         p.externalTransactionId.trim() === cleanExtRef,
     );
@@ -2626,6 +2919,101 @@ function confirmOrderPaymentInternal(
         `Conflicto de integridad de pagos (CRIT-01): El identificador de transacción externa '${cleanExtRef}' ya está vinculado a otro pedido y no puede reutilizarse para aprobar '${order.orderNumber}'.`,
       );
     }
+  }
+
+  // Entrega 3.5 Row 3: Distinct second approved charge for an already-paid balance ->
+  // Record surplus as DUPLICATE_SURPLUS_HOLD and create DUPLICATE_APPROVED_CHARGE incident
+  // without duplicating stock deduction, shipment, or auto-refunding!
+  if (order.paymentStatus === "paid" || order.paymentLifecycleStatus === "APPROVED") {
+    db.processedIdempotencyKeys.push(input.idempotencyKey);
+    if (
+      cleanExtRef &&
+      order.externalProviderRef &&
+      cleanExtRef !== order.externalProviderRef.trim() &&
+      !(db.payments ?? []).some(
+        (p) =>
+          p.orderId === order.id &&
+          p.externalTransactionId === cleanExtRef &&
+          p.status === "DUPLICATE_SURPLUS_HOLD",
+      )
+    ) {
+      const nowDupIso = new Date().toISOString();
+      const surplusCop =
+        typeof input.amountInCents === "number" && input.amountInCents > 0
+          ? Math.round(input.amountInCents / 100)
+          : order.total;
+      const incId = `pinc-${crypto.randomUUID().slice(0, 8)}`;
+      const wompiCfg = inspectWompiConfiguration({
+        runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+      });
+      const incident: PaymentIncident = {
+        id: incId,
+        storeId: "samba_pet",
+        type: "DUPLICATE_APPROVED_CHARGE",
+        provider: order.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI",
+        environment: wompiCfg.environment,
+        externalTransactionId: cleanExtRef,
+        reference: input.reference ?? order.paymentTransactionRef,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        amountCop: surplusCop,
+        currencyCode: "COP",
+        surplusHoldCop: surplusCop,
+        blockDispatch: false,
+        resolved: false,
+        maskedSummary: `Segundo cobro aprobado distinto (${cleanExtRef.slice(0, 6)}***) retenido como excedente DUPLICATE_SURPLUS_HOLD por $${surplusCop.toLocaleString("es-CO")} COP sobre pedido ${order.orderNumber} (sin duplicar despacho ni inventario).`,
+        createdAt: nowDupIso,
+        updatedAt: nowDupIso,
+      };
+      if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+      db.paymentIncidents.unshift(incident);
+
+      const surplusTx: PaymentTransaction = {
+        id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+        storeId: "samba_pet",
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        reference: input.reference ?? order.paymentTransactionRef,
+        provider: order.paymentProvider,
+        environment: wompiCfg.environment,
+        externalTransactionId: cleanExtRef,
+        paymentMethodType: order.paymentMethodLabel,
+        amountCop: surplusCop,
+        amountInCents: Math.round(surplusCop * 100),
+        surplusHoldCop: surplusCop,
+        incidentId: incId,
+        currencyCode: "COP",
+        integritySignature: "SURPLUS_HOLD",
+        status: "DUPLICATE_SURPLUS_HOLD",
+        settlementStatus: "DUPLICATE_SURPLUS_HOLD",
+        history: [
+          {
+            fromState: "APPROVED",
+            toState: "DUPLICATE_SURPLUS_HOLD",
+            reason: incident.maskedSummary,
+            actor: input.actor ?? "Conciliación Samba Pet",
+            externalTransactionId: cleanExtRef,
+            timestamp: nowDupIso,
+          },
+        ],
+        reconciliationAttempts: 1,
+        lastReconciledAt: nowDupIso,
+        errorMessage: null,
+        createdAt: nowDupIso,
+        updatedAt: nowDupIso,
+      };
+      db.payments.unshift(surplusTx);
+      order.timeline.push({
+        id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+        type: "DUPLICATE_APPROVED_CHARGE",
+        title: "⚠️ Segundo Cobro Aprobado Retenido (DUPLICATE_SURPLUS_HOLD)",
+        description: incident.maskedSummary,
+        actor: input.actor ?? "Conciliación Samba Pet",
+        createdAt: nowDupIso,
+      });
+      return { order, duplicateIgnored: false };
+    }
+    return { order, duplicateIgnored: true };
   }
 
   // CRIT-02: If this is a COD_SHIPPING_PREPAID order whose freight advance ($15,000 COP) is ALREADY
@@ -2673,56 +3061,68 @@ function confirmOrderPaymentInternal(
 
   db.processedIdempotencyKeys.push(input.idempotencyKey);
 
-  // Convert RESERVED stock to COMMITTED stock
-  // If a late payment approval arrives after the reservation expired AND another buyer
-  // already purchased the last unit, NEVER oversell and NEVER discard the payment record:
-  // preserve the APPROVED payment and flag the order as `on_hold` for manual resolution.
+  // Convert RESERVED stock to COMMITTED stock atomically.
+  // Entrega 3.5 Row 6: Revalidate ALL released allocations under transaction lock BEFORE mutating stock.
+  // If any SKU ran out after reservation expiration, record payment, mark `paidWithoutStock = true` ("Pagado sin stock"),
+  // create `LATE_PAYMENT_OUT_OF_STOCK` incident blocking guide creation, and never partially deduct stock!
   let latePaymentStockConflict = false;
   const conflictSkus: string[] = [];
 
   for (const alloc of order.allocations) {
-    const level = db.inventoryLevels.find(
-      (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
-    );
-    if (!level) throw new Error(`Inventario no encontrado para SKU ${alloc.sku}.`);
-
-    const prevOnHand = level.onHand;
-    const prevAvail = level.available;
-
-    if (alloc.status === "RESERVED") {
-      level.reserved = Math.max(0, level.reserved - alloc.quantity);
-      level.committed += alloc.quantity;
-      alloc.status = "COMMITTED";
-    } else if (alloc.status === "RELEASED") {
-      // Edge case: Delayed payment arrived after reservation expired -> revalidate available stock!
-      if (level.available < alloc.quantity) {
+    if (alloc.status === "RELEASED") {
+      const level = db.inventoryLevels.find(
+        (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+      );
+      if (!level || level.available < alloc.quantity) {
         latePaymentStockConflict = true;
-        conflictSkus.push(`${alloc.sku} (req: ${alloc.quantity}, disp: ${level.available})`);
+        conflictSkus.push(
+          `${alloc.sku} (req: ${alloc.quantity}, disp: ${level?.available ?? 0})`,
+        );
+      }
+    }
+  }
+
+  if (!latePaymentStockConflict) {
+    for (const alloc of order.allocations) {
+      const level = db.inventoryLevels.find(
+        (l) => l.variantId === alloc.variantId && l.warehouseId === alloc.warehouseId,
+      );
+      if (!level) throw new Error(`Inventario no encontrado para SKU ${alloc.sku}.`);
+
+      const prevOnHand = level.onHand;
+      const prevAvail = level.available;
+
+      if (alloc.status === "RESERVED") {
+        level.reserved = Math.max(0, level.reserved - alloc.quantity);
+        level.committed += alloc.quantity;
+        alloc.status = "COMMITTED";
+      } else if (alloc.status === "RELEASED") {
+        level.available -= alloc.quantity;
+        level.committed += alloc.quantity;
+        alloc.status = "COMMITTED";
+      } else {
         continue;
       }
-      level.available -= alloc.quantity;
-      level.committed += alloc.quantity;
-      alloc.status = "COMMITTED";
+
+      recomputeAndValidateInventoryLevel(level);
+
+      appendInventoryMovement(db, {
+        productId: level.productId,
+        variantId: level.variantId,
+        sku: level.sku,
+        warehouseId: level.warehouseId,
+        previousOnHand: prevOnHand,
+        newOnHand: level.onHand,
+        previousAvailable: prevAvail,
+        newAvailable: level.available,
+        quantityDelta: level.available - prevAvail,
+        category: "SALE_COMMIT",
+        reason: `Pago confirmado (${input.idempotencyKey}) para pedido ${order.orderNumber}: reserva pasa a comprometido`,
+        relatedDocumentId: order.id,
+        relatedDocumentRef: order.orderNumber,
+        userResponsible: input.actor ?? "Webhook Pasarela",
+      });
     }
-
-    recomputeAndValidateInventoryLevel(level);
-
-    appendInventoryMovement(db, {
-      productId: level.productId,
-      variantId: level.variantId,
-      sku: level.sku,
-      warehouseId: level.warehouseId,
-      previousOnHand: prevOnHand,
-      newOnHand: level.onHand,
-      previousAvailable: prevAvail,
-      newAvailable: level.available,
-      quantityDelta: level.available - prevAvail,
-      category: "SALE_COMMIT",
-      reason: `Pago confirmado (${input.idempotencyKey}) para pedido ${order.orderNumber}: reserva pasa a comprometido`,
-      relatedDocumentId: order.id,
-      relatedDocumentRef: order.orderNumber,
-      userResponsible: input.actor ?? "Webhook Pasarela",
-    });
   }
 
   for (const res of db.reservations) {
@@ -2735,11 +3135,15 @@ function confirmOrderPaymentInternal(
   const isShippingAdvanceConfirmation =
     order.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID" &&
     (order.remainingBalanceOnDeliveryCop ?? 0) > 0 &&
-    order.paymentStatus === "pending" &&
+    (order.paymentStatus === "pending" || order.paymentStatus === "failed" || order.paymentStatus === "expired") &&
     Math.round(effectiveAmountInCents ?? 0) ===
       Math.round((order.amountDueNowCop ?? order.shippingCost) * 100);
 
   if (latePaymentStockConflict) {
+    order.paidWithoutStock = true;
+    if (!order.tags.includes("PAGADO_SIN_STOCK")) {
+      order.tags.push("PAGADO_SIN_STOCK");
+    }
     if (isShippingAdvanceConfirmation && order.codControl) {
       // SEC-03B: When a freight-only advance ($15,000 COP) arrives after stock expired and ran out,
       // recognize ONLY the $15,000 COP freight received, preserve the $300,000 COP remaining balance,
@@ -2784,12 +3188,35 @@ function confirmOrderPaymentInternal(
     });
     outbox.notify({
       idempotencyKey: `late-conflict-${order.id}-${input.idempotencyKey}`,
-      recipient: "admin@quavite.co",
+      recipient: "admin@sambapet.co",
       eventTrigger: "order.payment_updated",
-      title: `⚠️ Conflicto de Stock en Pago Tardío: ${order.orderNumber}`,
+      title: `⚠️ Pagado sin stock: ${order.orderNumber}`,
       body: conflictNote,
     });
+    if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+    db.paymentIncidents.unshift({
+      id: `pinc-${crypto.randomUUID().slice(0, 8)}`,
+      storeId: "samba_pet",
+      type: "LATE_PAYMENT_OUT_OF_STOCK",
+      provider: order.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI",
+      environment: inspectWompiConfiguration().environment,
+      externalTransactionId: input.externalProviderRef ?? null,
+      reference: input.reference ?? order.paymentTransactionRef,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      amountCop: order.paidAmountCop ?? order.total,
+      currencyCode: "COP",
+      blockDispatch: true,
+      resolved: false,
+      maskedSummary: `Pagado sin stock en ${order.orderNumber}: guía bloqueada hasta reposición o reembolso.`,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
   } else if (isShippingAdvanceConfirmation && order.codControl) {
+    if (order.fulfillmentStatus === "cancelled") {
+      order.fulfillmentStatus = "unfulfilled";
+      order.fulfillmentLifecycleStatus = "UNFULFILLED";
+    }
     // Requirement 6B: "Paga el envío ahora y los productos al recibir"
     // Treat the shipping payment as a partial payment of the order total; keep the order marked
     // partially paid until the remaining product balance is confirmed upon delivery.
@@ -2813,6 +3240,10 @@ function confirmOrderPaymentInternal(
   } else {
     order.paymentStatus = "paid";
     order.paymentLifecycleStatus = "APPROVED";
+    if (order.fulfillmentStatus === "cancelled") {
+      order.fulfillmentStatus = "unfulfilled";
+      order.fulfillmentLifecycleStatus = "UNFULFILLED";
+    }
     order.status = order.fulfillmentLifecycleStatus === "DELIVERED" ? "completed" : "paid";
     order.paidAmountCop = order.total;
     order.remainingBalanceOnDeliveryCop = 0;
@@ -2857,25 +3288,94 @@ function confirmOrderPaymentInternal(
   order.invoiceReference = order.invoiceReference ?? `FEV-2026-00${100 + db.orders.length}`;
   order.updatedAt = nowIso;
 
-  const paymentTx = db.payments.find(
-    (p) => p.orderId === order.id || p.reference === order.paymentTransactionRef,
+  const approvedExtId =
+    input.externalProviderRef ?? input.idempotencyKey;
+  const approvedCop = order.paidAmountCop ?? order.total;
+
+  // Entrega 3.5 Row 1: If an earlier PaymentTransaction for this order/reference was finalized
+  // with a DIFFERENT externalTransactionId (e.g. Attempt #1 DECLINED), preserve Attempt #1 intact
+  // and insert Attempt #2 as a distinct PaymentTransaction record!
+  const pendingOrMatchingTx = db.payments.find(
+    (p) =>
+      (p.orderId === order.id || p.reference === order.paymentTransactionRef) &&
+      (!p.externalTransactionId || p.externalTransactionId === approvedExtId),
   );
-  if (paymentTx) {
-    const prevState = paymentTx.status;
-    paymentTx.status = "APPROVED";
-    paymentTx.settlementStatus = "AWAITING_WOMPI_PAYOUT";
-    paymentTx.finalizedAt = nowIso;
-    paymentTx.externalTransactionId =
-      input.externalProviderRef ?? paymentTx.externalTransactionId ?? input.idempotencyKey;
-    paymentTx.errorMessage = null;
-    paymentTx.updatedAt = nowIso;
-    paymentTx.history.push({
+  if (pendingOrMatchingTx) {
+    const prevState = pendingOrMatchingTx.status;
+    pendingOrMatchingTx.status = "APPROVED";
+    pendingOrMatchingTx.settlementStatus = "AWAITING_WOMPI_PAYOUT";
+    pendingOrMatchingTx.finalizedAt = nowIso;
+    pendingOrMatchingTx.externalTransactionId = approvedExtId;
+    pendingOrMatchingTx.errorMessage = null;
+    pendingOrMatchingTx.updatedAt = nowIso;
+    pendingOrMatchingTx.history.push({
       fromState: prevState,
       toState: "APPROVED",
-      reason: `Pago aprobado y verificado por $${order.total.toLocaleString("es-CO")} COP`,
+      reason: `Pago aprobado y verificado por $${approvedCop.toLocaleString("es-CO")} COP`,
       actor: input.actor ?? "Pasarela de Pagos",
-      externalTransactionId: paymentTx.externalTransactionId,
+      externalTransactionId: approvedExtId,
       timestamp: nowIso,
+    });
+  } else {
+    const wompiCfg = inspectWompiConfiguration({
+      runtimeLiveAuthorized: db.wompiRuntimeAuth?.livePaymentsExplicitlyAuthorized,
+    });
+    const secondAttemptTx: PaymentTransaction = {
+      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+      storeId: "samba_pet",
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      reference: input.reference ?? order.paymentTransactionRef,
+      provider: order.paymentProvider,
+      environment: wompiCfg.environment,
+      externalTransactionId: approvedExtId,
+      paymentMethodType: order.paymentMethodLabel,
+      amountCop: approvedCop,
+      amountInCents: Math.round(approvedCop * 100),
+      currencyCode: "COP",
+      integritySignature: computeWompiIntegritySignature(
+        input.reference ?? order.paymentTransactionRef,
+        Math.round(approvedCop * 100),
+        "COP",
+      ),
+      status: "APPROVED",
+      settlementStatus: "AWAITING_WOMPI_PAYOUT",
+      disbursementReference: null,
+      settledAt: null,
+      finalizedAt: nowIso,
+      merchantId: process.env.WOMPI_MERCHANT_ID?.trim() || null,
+      merchantLegalName: "SAMBA PET S.A.S.",
+      history: [
+        {
+          fromState: "PENDING",
+          toState: "APPROVED",
+          reason: `Nuevo intento aprobado por $${approvedCop.toLocaleString("es-CO")} COP`,
+          actor: input.actor ?? "Pasarela de Pagos",
+          externalTransactionId: approvedExtId,
+          timestamp: nowIso,
+        },
+      ],
+      reconciliationAttempts: 0,
+      lastReconciledAt: null,
+      errorMessage: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.payments.unshift(secondAttemptTx);
+  }
+
+  // Entrega 5.2: Enqueue durable Web Push alert inside the same transaction (1 per authorized device via UNIQUE dedupeKey)
+  if (
+    order.paymentProvider === "WOMPI" ||
+    order.paymentProvider === "MERCADO_PAGO" ||
+    isShippingAdvanceConfirmation
+  ) {
+    enqueueConfirmedOrderPushAlertsInTx(db, {
+      order,
+      eventType: isShippingAdvanceConfirmation ? "COD_SHIPPING_ADVANCE" : "CONFIRMED_SALE",
+      provider: order.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI",
+      paymentMethodType: order.paymentMethodLabel,
+      receivedAmountCop: approvedCop,
     });
   }
 
@@ -2938,9 +3438,14 @@ export async function confirmOrderPayment(input: {
   reference?: string | null;
   actor?: string;
 }) {
-  return commerceDb.withTransaction((db, outbox) =>
+  const res = await commerceDb.withTransaction((db, outbox) =>
     confirmOrderPaymentInternal(db, outbox, input),
   );
+  // Entrega 5.2: Dispatch durable Web Push alerts AFTER transaction commit
+  if (!res.duplicateIgnored) {
+    await dispatchPendingAdminPushAlerts().catch(() => undefined);
+  }
+  return res;
 }
 
 /**
@@ -3115,6 +3620,46 @@ export async function processAuthoritativePaymentTransition(input: {
   );
 
   if (!targetOrder) {
+    if (normalizedStatus === "APPROVED") {
+      const orphanCop =
+        typeof input.amountInCents === "number" && input.amountInCents > 0
+          ? Math.round(input.amountInCents / 100)
+          : 0;
+      const extMasked = input.externalTransactionId
+        ? `${input.externalTransactionId.slice(0, 6)}***`
+        : "desconocido";
+      await commerceDb.withTransaction((db) => {
+        if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+        const alreadyLogged = db.paymentIncidents.some(
+          (inc) =>
+            inc.type === "UNMATCHED_EXTERNAL_PAYMENT" &&
+            ((input.externalTransactionId &&
+              inc.externalTransactionId === input.externalTransactionId) ||
+              (input.reference && inc.reference === input.reference)),
+        );
+        if (!alreadyLogged) {
+          const nowIso = new Date().toISOString();
+          db.paymentIncidents.unshift({
+            id: `pinc-${crypto.randomUUID().slice(0, 8)}`,
+            storeId: "samba_pet",
+            type: "UNMATCHED_EXTERNAL_PAYMENT",
+            provider: input.provider ?? "WOMPI",
+            environment: inspectWompiConfiguration().environment,
+            externalTransactionId: input.externalTransactionId ?? null,
+            reference: input.reference ?? null,
+            orderId: null,
+            orderNumber: null,
+            amountCop: orphanCop,
+            currencyCode: input.currency ?? "COP",
+            blockDispatch: true,
+            resolved: false,
+            maskedSummary: `Pago externo aprobado sin borrador local unívoco (tx: ${extMasked}, ref: ${input.reference ?? "N/A"}, $${orphanCop.toLocaleString("es-CO")} COP). Despacho bloqueado hasta conciliación manual.`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      });
+    }
     throw new Error(
       `No se encontró ningún pedido asociado a la referencia '${input.reference ?? input.orderId ?? ""}'.`,
     );
@@ -3130,7 +3675,33 @@ export async function processAuthoritativePaymentTransition(input: {
     providerEnvironment: input.providerEnvironment,
   });
   if (!paramCheck.valid) {
-    throw new Error(paramCheck.error ?? "Parámetros de pago no coinciden con el pedido.");
+    const errMsg = paramCheck.error ?? "Parámetros de pago no coinciden con el pedido.";
+    if (/aislamiento de entorno|otro comercio Wompi/i.test(errMsg)) {
+      await commerceDb.withTransaction((db) => {
+        if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+        const nowIso = new Date().toISOString();
+        db.paymentIncidents.unshift({
+          id: `pinc-${crypto.randomUUID().slice(0, 8)}`,
+          storeId: "samba_pet",
+          type: "ENVIRONMENT_OR_MERCHANT_MISMATCH",
+          provider: input.provider ?? "WOMPI",
+          environment: inspectWompiConfiguration().environment,
+          externalTransactionId: input.externalTransactionId ?? null,
+          reference: input.reference ?? targetOrder.paymentTransactionRef,
+          orderId: targetOrder.id,
+          orderNumber: targetOrder.orderNumber,
+          amountCop:
+            typeof input.amountInCents === "number" ? Math.round(input.amountInCents / 100) : 0,
+          currencyCode: input.currency ?? "COP",
+          blockDispatch: true,
+          resolved: false,
+          maskedSummary: `Bloqueo por cruce de entorno o comercio en ${targetOrder.orderNumber}: ${errMsg}`,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      });
+    }
+    throw new Error(errMsg);
   }
 
   if (normalizedStatus === "APPROVED") {
@@ -3162,8 +3733,88 @@ export async function processAuthoritativePaymentTransition(input: {
     };
   }
 
-  if (normalizedStatus === "DECLINED" || normalizedStatus === "EXPIRED") {
-    // Check idempotency key for duplicate DECLINED/EXPIRED events
+  if (normalizedStatus === "CHARGEBACK") {
+    const updated = await commerceDb.withTransaction((db, outbox) => {
+      if (db.processedIdempotencyKeys.includes(input.idempotencyKey)) {
+        return { ord: db.orders.find((o) => o.id === targetOrder.id)!, dup: true };
+      }
+      db.processedIdempotencyKeys.push(input.idempotencyKey);
+      const ord = db.orders.find((o) => o.id === targetOrder.id)!;
+      const nowIso = new Date().toISOString();
+      ord.paymentStatus = "disputed";
+      ord.paymentLifecycleStatus = "CHARGEBACK";
+      if (ord.fulfillmentStatus === "unfulfilled" || ord.fulfillmentStatus === "processing") {
+        ord.status = "on_hold";
+      }
+      if (!ord.tags.includes("CONTRACARGO")) ord.tags.push("CONTRACARGO");
+      ord.updatedAt = nowIso;
+      ord.timeline.push({
+        id: `ev-${crypto.randomUUID().slice(0, 6)}`,
+        type: "PAYMENT_CHARGEBACK",
+        title: "⚠️ Contracargo reportado por pasarela",
+        description: `Contracargo registrado para transacción ${input.externalTransactionId ?? ord.paymentTransactionRef}. Despacho bloqueado si aún no salió de bodega.`,
+        actor: input.actor ?? "Webhook Pasarela",
+        createdAt: nowIso,
+      });
+      const tx = db.payments.find(
+        (p) =>
+          p.orderId === ord.id &&
+          (!input.externalTransactionId || p.externalTransactionId === input.externalTransactionId),
+      );
+      if (tx) {
+        const prev = tx.status;
+        tx.status = "CHARGEBACK";
+        tx.updatedAt = nowIso;
+        tx.history.push({
+          fromState: prev,
+          toState: "CHARGEBACK",
+          reason: "Contracargo notificado por pasarela",
+          actor: input.actor ?? "Webhook Pasarela",
+          externalTransactionId: input.externalTransactionId ?? tx.externalTransactionId,
+          timestamp: nowIso,
+        });
+      }
+      if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+      db.paymentIncidents.unshift({
+        id: `pinc-${crypto.randomUUID().slice(0, 8)}`,
+        storeId: "samba_pet",
+        type: "CHARGEBACK_REPORTED",
+        provider: input.provider ?? "WOMPI",
+        environment: inspectWompiConfiguration().environment,
+        externalTransactionId: input.externalTransactionId ?? null,
+        reference: ord.paymentTransactionRef,
+        orderId: ord.id,
+        orderNumber: ord.orderNumber,
+        amountCop: ord.paidAmountCop ?? ord.total,
+        currencyCode: "COP",
+        blockDispatch: true,
+        resolved: false,
+        maskedSummary: `Contracargo reportado en pedido ${ord.orderNumber}.`,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      outbox.audit({
+        actorEmail: input.actor ?? "Webhook Pasarela",
+        actorRole: "SALES_MANAGER",
+        action: "PAYMENT_CHARGEBACK_RECORDED",
+        entityType: "Order",
+        entityId: ord.id,
+        summary: `Contracargo registrado en pedido ${ord.orderNumber}.`,
+      });
+      return { ord, dup: false };
+    });
+    return {
+      order: updated.ord,
+      duplicateIgnored: updated.dup,
+      paymentLifecycleStatus: "CHARGEBACK" as PaymentLifecycleStatus,
+    };
+  }
+
+  if (
+    normalizedStatus === "DECLINED" ||
+    normalizedStatus === "EXPIRED" ||
+    normalizedStatus === "VOIDED"
+  ) {
     const alreadyProcessed = commerceDb.read((db) =>
       db.processedIdempotencyKeys.includes(input.idempotencyKey),
     );
@@ -3176,19 +3827,70 @@ export async function processAuthoritativePaymentTransition(input: {
       };
     }
 
-    // CRIT-02: Never allow a late or out-of-order DECLINED / EXPIRED notification from an earlier
-    // attempt to cancel or downgrade an order that already has an approved payment (`paid` or `partially_paid`)!
-    if (
+    // CRIT-02 & Entrega 3.5 Row 2: Never allow a late DECLINED / EXPIRED notification from an earlier
+    // attempt to downgrade an order that already has an approved payment (`paid` or `partially_paid`)!
+    // Still preserve the distinct failed attempt in `db.payments` if it carries a separate externalTransactionId.
+    const isAlreadyConfirmed =
       targetOrder.paymentStatus === "paid" ||
       targetOrder.paymentLifecycleStatus === "APPROVED" ||
       targetOrder.paymentStatus === "partially_paid" ||
       targetOrder.paymentLifecycleStatus === "PARTIALLY_PAID" ||
       targetOrder.paymentStatus === "partially_refunded" ||
-      targetOrder.paymentStatus === "refunded"
+      targetOrder.paymentStatus === "refunded";
+
+    if (
+      isAlreadyConfirmed &&
+      !(
+        normalizedStatus === "VOIDED" &&
+        input.externalTransactionId &&
+        targetOrder.externalProviderRef === input.externalTransactionId
+      )
     ) {
       await commerceDb.withTransaction((db) => {
         if (!db.processedIdempotencyKeys.includes(input.idempotencyKey)) {
           db.processedIdempotencyKeys.push(input.idempotencyKey);
+        }
+        if (
+          input.externalTransactionId &&
+          !db.payments.some((p) => p.externalTransactionId === input.externalTransactionId)
+        ) {
+          const nowIso = new Date().toISOString();
+          const attemptCop =
+            typeof input.amountInCents === "number"
+              ? Math.round(input.amountInCents / 100)
+              : targetOrder.total;
+          db.payments.push({
+            id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+            storeId: "samba_pet",
+            orderId: targetOrder.id,
+            orderNumber: targetOrder.orderNumber,
+            reference: input.reference ?? targetOrder.paymentTransactionRef,
+            provider: input.provider ?? (targetOrder.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI"),
+            environment: inspectWompiConfiguration().environment,
+            externalTransactionId: input.externalTransactionId,
+            paymentMethodType: input.paymentMethodType ?? targetOrder.paymentMethodLabel,
+            amountCop: attemptCop,
+            amountInCents: Math.round(attemptCop * 100),
+            currencyCode: "COP",
+            integritySignature: "HISTORICAL_DECLINED_ATTEMPT",
+            status: normalizedStatus,
+            settlementStatus: "NOT_APPLICABLE",
+            history: [
+              {
+                fromState: "PENDING",
+                toState: normalizedStatus,
+                reason: `Intento previo rechazado recibido fuera de orden (${input.rawStatus}); venta confirmada preservada.`,
+                actor: input.actor ?? "Webhook Pasarela",
+                externalTransactionId: input.externalTransactionId,
+                timestamp: nowIso,
+              },
+            ],
+            reconciliationAttempts: 1,
+            lastReconciledAt: nowIso,
+            errorMessage: `Intento ${normalizedStatus} fuera de orden`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
         }
       });
       return {
@@ -3204,30 +3906,96 @@ export async function processAuthoritativePaymentTransition(input: {
 
     await commerceDb.withTransaction((db) => {
       db.processedIdempotencyKeys.push(input.idempotencyKey);
-      const tx = db.payments.find((p) => p.orderId === targetOrder.id);
-      if (tx) {
+      const nowIso = new Date().toISOString();
+      const matchingOrEmptyTx = db.payments.find(
+        (p) =>
+          p.orderId === targetOrder.id &&
+          (!p.externalTransactionId ||
+            p.externalTransactionId === input.externalTransactionId),
+      );
+      if (matchingOrEmptyTx) {
         if (input.externalTransactionId) {
-          tx.externalTransactionId = input.externalTransactionId;
+          matchingOrEmptyTx.externalTransactionId = input.externalTransactionId;
         }
         if (input.isReconciliation) {
-          tx.reconciliationAttempts += 1;
-          tx.lastReconciledAt = new Date().toISOString();
+          matchingOrEmptyTx.reconciliationAttempts += 1;
+          matchingOrEmptyTx.lastReconciledAt = nowIso;
         }
+      } else if (input.externalTransactionId) {
+        const attemptCop =
+          typeof input.amountInCents === "number"
+            ? Math.round(input.amountInCents / 100)
+            : targetOrder.total;
+        db.payments.unshift({
+          id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+          storeId: "samba_pet",
+          orderId: targetOrder.id,
+          orderNumber: targetOrder.orderNumber,
+          reference: input.reference ?? targetOrder.paymentTransactionRef,
+          provider: input.provider ?? (targetOrder.paymentProvider === "MERCADO_PAGO" ? "MERCADO_PAGO" : "WOMPI"),
+          environment: inspectWompiConfiguration().environment,
+          externalTransactionId: input.externalTransactionId,
+          paymentMethodType: input.paymentMethodType ?? targetOrder.paymentMethodLabel,
+          amountCop: attemptCop,
+          amountInCents: Math.round(attemptCop * 100),
+          currencyCode: "COP",
+          integritySignature: "MULTI_ATTEMPT",
+          status: normalizedStatus,
+          settlementStatus: "NOT_APPLICABLE",
+          history: [
+            {
+              fromState: "PENDING",
+              toState: normalizedStatus,
+              reason: `Intento ${normalizedStatus} (${input.rawStatus})`,
+              actor: input.actor ?? "Webhook Pasarela",
+              externalTransactionId: input.externalTransactionId,
+              timestamp: nowIso,
+            },
+          ],
+          reconciliationAttempts: input.isReconciliation ? 1 : 0,
+          lastReconciledAt: input.isReconciliation ? nowIso : null,
+          errorMessage: `Pago ${normalizedStatus}`,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
       }
     });
 
     const cancelled = await cancelOrderAndReleaseStock({
       orderId: targetOrder.id,
       reason:
-        normalizedStatus === "EXPIRED"
-          ? `Transacción expirada en pasarela (${input.rawStatus})`
-          : `Pago rechazado por pasarela (${input.rawStatus})`,
+        normalizedStatus === "VOIDED"
+          ? `Transacción anulada (VOIDED) en pasarela (${input.rawStatus})`
+          : normalizedStatus === "EXPIRED"
+            ? `Transacción expirada en pasarela (${input.rawStatus})`
+            : `Pago rechazado por pasarela (${input.rawStatus})`,
       actorEmail: input.actor ?? `Webhook ${input.provider ?? "WOMPI"}`,
       paymentFailureType: normalizedStatus === "EXPIRED" ? "EXPIRED" : "DECLINED",
     });
 
+    if (normalizedStatus === "VOIDED") {
+      await commerceDb.withTransaction((db) => {
+        const ord = db.orders.find((o) => o.id === targetOrder.id);
+        if (ord) {
+          ord.paymentLifecycleStatus = "VOIDED";
+        }
+        const tx = db.payments.find(
+          (p) =>
+            p.orderId === targetOrder.id &&
+            (!input.externalTransactionId ||
+              p.externalTransactionId === input.externalTransactionId),
+        );
+        if (tx) {
+          tx.status = "VOIDED";
+        }
+      });
+    }
+
+    const latestOrder = commerceDb.read(
+      (db) => db.orders.find((o) => o.id === targetOrder.id) ?? cancelled,
+    );
     return {
-      order: cancelled,
+      order: latestOrder,
       duplicateIgnored: false,
       paymentLifecycleStatus: normalizedStatus,
     };
@@ -3385,8 +4153,8 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
     };
   }
 
-  // Cross-instance recovery when Neon PostgreSQL free tier is over quota and the Mercado Pago
-  // return/webhook/admin sync lands on a different serverless instance: reconstruct from verified MP metadata
+  // Entrega 2 & 3.5 Row 5: Never discard valid orders <= $5.000 COP, and ONLY reconstruct an order
+  // when complete, unambiguous local CheckoutDraftSnapshot evidence exists; otherwise record UNMATCHED_EXTERNAL_PAYMENT!
   if (!targetOrder && mpRes.metadata && typeof mpRes.metadata === "object") {
     const meta = mpRes.metadata;
     const metaOrderId = typeof meta.order_id === "string" ? meta.order_id : extRef;
@@ -3398,19 +4166,21 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
         : typeof mpRes.amountCop === "number"
           ? mpRes.amountCop
           : 0;
-    const metaPrimarySku =
-      typeof meta.primary_sku === "string" ? meta.primary_sku.trim().toUpperCase() : "";
-    const isRetiredTestPayment =
-      metaOrderNum === "ORD-2026-000008" ||
-      metaOrderNum === "ORD-2026-000002" ||
-      metaPrimarySku.startsWith("TEST-") ||
-      (metaTotalCop > 0 && metaTotalCop <= 5000);
-    if (metaOrderId && metaOrderNum && metaTotalCop > 0 && !isRetiredTestPayment) {
+    const hasLocalDraftEvidence = commerceDb.read((db) =>
+      Boolean(
+        (metaOrderId && db.checkoutDrafts?.[metaOrderId]) ||
+          (extRef && db.checkoutDrafts?.[extRef]),
+      ),
+    );
+    if (metaOrderId && metaOrderNum && metaTotalCop > 0 && hasLocalDraftEvidence) {
       targetOrder = await commerceDb.withTransaction((db) => {
+        const mpIdStr = String(mpRes.externalId ?? input.mpPaymentId).trim();
         const wasDeletedByAdmin = (db.auditLogs ?? []).some(
           (a) =>
             a.action === "ORDER_DELETED" &&
-            (a.entityId === metaOrderId || (metaOrderNum && a.summary.includes(metaOrderNum))),
+            (a.entityId === metaOrderId ||
+              (metaOrderNum && a.summary.includes(metaOrderNum)) ||
+              (mpIdStr && a.summary.includes(mpIdStr))),
         );
         if (wasDeletedByAdmin) return undefined;
         const existing = db.orders.find(
@@ -3420,9 +4190,9 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
         const custEmail =
           typeof meta.customer_email === "string"
             ? meta.customer_email.trim().toLowerCase()
-            : "cliente@videcol.co";
+            : "cliente@sambapet.co";
         const custName =
-          typeof meta.customer_name === "string" ? meta.customer_name.trim() : "Cliente VIDECOL";
+          typeof meta.customer_name === "string" ? meta.customer_name.trim() : "Cliente Samba Pet";
         const custPhone =
           typeof meta.customer_phone === "string" ? meta.customer_phone.trim() : "+57 3000000000";
         const custDoc =
@@ -3518,7 +4288,7 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
           const newCustomer: CommerceDatabaseState["customers"][number] = {
             id: `cust-mp-${metaOrderId.slice(-6)}`,
             firstName: firstNamePart || "Cliente",
-            lastName: lastNameParts.join(" ") || "VIDECOL",
+            lastName: lastNameParts.join(" ") || "Samba Pet",
             email: custEmail,
             phone: custPhone,
             documentType:
@@ -3633,14 +4403,14 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
               productTitle:
                 typeof meta.primary_title === "string"
                   ? meta.primary_title
-                  : (matchedProduct?.title ?? "Kit Individual Ecológico VIDECOL"),
+                  : (matchedProduct?.title ?? "Producto para Perros Samba Pet"),
               variantTitle:
                 typeof meta.primary_variant_title === "string"
                   ? meta.primary_variant_title
                   : (matchedVariant?.title ?? "Unidad Individual"),
               businessLineSnapshot:
-                matchedProduct?.businessLine ?? "ECOLOGICAL_PRODUCTS",
-              categorySnapshot: matchedProduct?.category ?? "Cubiertos y Pitillos",
+                matchedProduct?.businessLine ?? "WATER_FILTERS",
+              categorySnapshot: matchedProduct?.category ?? "Snacks y Galletas",
               presentationSnapshot:
                 typeof meta.primary_variant_title === "string"
                   ? meta.primary_variant_title
@@ -3650,7 +4420,7 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
               imageUrl:
                 matchedVariant?.imageUrl ??
                 matchedProduct?.images[0]?.url ??
-                "/images/products/eco-cubiertos-compostables.svg",
+                "/images/products/IMG_7046.webp",
               quantity: primaryQuantity,
               fulfilledQuantity: 0,
               returnedQuantity: 0,
@@ -3677,7 +4447,7 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
               description: isCodShippingPrepaid
                 ? `Pedido ${metaOrderNum}: Anticipo de envío: $${amountDueNowCop.toLocaleString("es-CO")} COP. Saldo productos a recaudar en entrega: $${remainingBalanceCop.toLocaleString("es-CO")} COP.`
                 : `Pedido ${metaOrderNum} por $${metaTotalCop.toLocaleString("es-CO")} COP.`,
-              actor: "Checkout VIDECOL",
+              actor: "Checkout SAMBA PET S.A.S.",
               createdAt: orderCreatedIso,
             },
           ],
@@ -3693,6 +4463,36 @@ export async function verifyAndSyncTransactionFromMercadoPagoApi(input: {
   }
 
   if (!targetOrder) {
+    if (mpRes.status === "APPROVED") {
+      const mpIdStr = String(mpRes.externalId ?? input.mpPaymentId).trim();
+      await commerceDb.withTransaction((db) => {
+        if (!Array.isArray(db.paymentIncidents)) db.paymentIncidents = [];
+        const exists = db.paymentIncidents.some(
+          (i) => i.type === "UNMATCHED_EXTERNAL_PAYMENT" && i.externalTransactionId === mpIdStr,
+        );
+        if (!exists) {
+          const nowIso = new Date().toISOString();
+          db.paymentIncidents.unshift({
+            id: `pinc-${crypto.randomUUID().slice(0, 8)}`,
+            storeId: "samba_pet",
+            type: "UNMATCHED_EXTERNAL_PAYMENT",
+            provider: "MERCADO_PAGO",
+            environment: inspectWompiConfiguration().environment,
+            externalTransactionId: mpIdStr,
+            reference: extRef ?? null,
+            orderId: null,
+            orderNumber: reqOrderNum ?? null,
+            amountCop: Math.round(mpRes.amountCop ?? 0),
+            currencyCode: mpRes.currency ?? "COP",
+            blockDispatch: true,
+            resolved: false,
+            maskedSummary: `Pago Mercado Pago aprobado (${mpIdStr.slice(0, 6)}***) sin borrador local unívoco. Despacho bloqueado hasta conciliación manual.`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      });
+    }
     return { ok: false as const, error: "Pedido asociado a Mercado Pago no encontrado." };
   }
 
@@ -3787,30 +4587,13 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
               ? p.metadata.order_number.trim().toUpperCase()
               : "";
 
-          // Only import VIDECOL store orders (never personal Meli+ subscriptions or retired/deleted test orders)
-          const isVidecolOrder =
+          // Only import Samba Pet store orders (never discard valid orders <= $5.000 COP)
+          const isSambaOrder =
             extRef.startsWith("ord-") ||
             extRef.toUpperCase().startsWith("ORD-") ||
             metaOrderId.startsWith("ord-") ||
             metaOrderNum.startsWith("ORD-");
-          if (!isVidecolOrder) continue;
-
-          const metaPrimarySku =
-            p.metadata && typeof p.metadata.primary_sku === "string"
-              ? p.metadata.primary_sku.trim().toUpperCase()
-              : "";
-          const metaTotalCop =
-            p.metadata && typeof p.metadata.total_cop === "number"
-              ? p.metadata.total_cop
-              : 0;
-          if (
-            metaOrderNum === "ORD-2026-000008" ||
-            metaOrderNum === "ORD-2026-000002" ||
-            metaPrimarySku.startsWith("TEST-") ||
-            (metaTotalCop > 0 && metaTotalCop <= 5000)
-          ) {
-            continue;
-          }
+          if (!isSambaOrder) continue;
 
           const paymentIdStr = String(p.id);
           const alreadySyncedOrDeleted = commerceDb.read((db) => {
@@ -3818,7 +4601,8 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
               (a) =>
                 a.action === "ORDER_DELETED" &&
                 (a.entityId === (metaOrderId || extRef) ||
-                  (metaOrderNum && a.summary.includes(metaOrderNum))),
+                  (metaOrderNum && a.summary.includes(metaOrderNum)) ||
+                  (paymentIdStr && a.summary.includes(paymentIdStr))),
             );
             if (wasDeleted) return true;
             return db.orders.some(
@@ -3855,7 +4639,7 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
 
   for (const ord of pendingMpOrders) {
     try {
-      const res = await fetch(
+      const res = await fetchWithGatewayRetry(
         `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(ord.id)}&sort=date_created&criteria=desc`,
         {
           method: "GET",
@@ -3882,7 +4666,186 @@ export async function syncPendingMercadoPagoOrdersFromApi(options?: {
       // Ignore network errors
     }
   }
+
+  await commerceDb.withTransaction((db) => {
+    const nowIso = new Date().toISOString();
+    if (!db.gatewaySyncTelemetry) {
+      db.gatewaySyncTelemetry = {
+        WOMPI: {
+          provider: "WOMPI",
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          lastCursorIso: null,
+          pendingCount: 0,
+          incidentsCount: 0,
+          lastError: null,
+          supportsReferenceSearch: Boolean(process.env.WOMPI_PRIVATE_KEY?.trim()),
+        },
+        MERCADO_PAGO: {
+          provider: "MERCADO_PAGO",
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          lastCursorIso: null,
+          pendingCount: 0,
+          incidentsCount: 0,
+          lastError: null,
+          supportsReferenceSearch: true,
+        },
+      };
+    }
+    db.gatewaySyncTelemetry.MERCADO_PAGO = {
+      provider: "MERCADO_PAGO",
+      lastSuccessAt: nowIso,
+      lastAttemptAt: nowIso,
+      lastCursorIso: nowIso,
+      pendingCount: db.orders.filter(
+        (o) =>
+          o.paymentProvider === "MERCADO_PAGO" &&
+          o.paymentStatus === "pending" &&
+          o.status !== "cancelled",
+      ).length,
+      incidentsCount: (db.paymentIncidents ?? []).filter(
+        (i) => i.provider === "MERCADO_PAGO" && !i.resolved,
+      ).length,
+      lastError: null,
+      supportsReferenceSearch: true,
+    };
+  });
+
   return syncedCount;
+}
+
+/**
+ * Entrega 3.4 Canal 3: Synchronizes pending Wompi orders in bounded overlapping batches
+ * using `fetchWithGatewayRetry()`, advancing `lastCursorIso` ONLY when the batch completes
+ * without error and keeping unresolved no-ID/no-private-key cases visible for reconciliation.
+ */
+export async function syncPendingWompiOrdersFromApi(options?: {
+  batchLimit?: number;
+  cursorIso?: string | null;
+}): Promise<{
+  syncedCount: number;
+  examinedCount: number;
+  batchFailed: boolean;
+  nextCursorIso: string | null;
+  error: string | null;
+}> {
+  const batchLimit = Math.max(1, Math.min(50, options?.batchLimit ?? 20));
+  const hasPrivateKey = Boolean(process.env.WOMPI_PRIVATE_KEY?.trim());
+  const attemptIso = new Date().toISOString();
+
+  // Overlapping 10-minute lookback window from cursorIso so edge-of-window payments are never missed
+  const cursorCutoffMs = options?.cursorIso
+    ? Math.max(0, Date.parse(options.cursorIso) - 10 * 60 * 1000)
+    : 0;
+
+  const pendingWompiOrders = commerceDb.read((db) =>
+    db.orders
+      .filter((o) => {
+        const isWompi =
+          o.paymentProvider === "WOMPI" ||
+          (o.paymentProvider === "CASH_ON_DELIVERY" &&
+            o.codControl?.codPaymentMode === "COD_SHIPPING_PREPAID");
+        if (!isWompi) return false;
+        if (o.paymentStatus !== "pending") return false;
+        if (o.status === "cancelled") return false;
+        if (cursorCutoffMs > 0 && Date.parse(o.updatedAt) < cursorCutoffMs) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
+      .slice(0, batchLimit),
+  );
+
+  let syncedCount = 0;
+  let batchFailed = false;
+  let lastBatchError: string | null = null;
+  let maxProcessedUpdatedAtIso: string | null = options?.cursorIso ?? null;
+
+  for (const ord of pendingWompiOrders) {
+    if (!ord.externalProviderRef && !hasPrivateKey) {
+      // Leave visible in pending reconciliation without failing the rest of the batch
+      continue;
+    }
+    try {
+      const res = await verifyAndSyncTransactionFromWompiApi({
+        orderId: ord.id,
+        wompiTransactionId: ord.externalProviderRef ?? undefined,
+        reference: ord.paymentTransactionRef,
+        actor: "Sincronización Automática Wompi API",
+      });
+      if (res.ok) {
+        syncedCount += 1;
+        maxProcessedUpdatedAtIso = ord.updatedAt;
+      } else if (res.error && /HTTP 429|HTTP 5\d\d|Error de red/i.test(res.error)) {
+        batchFailed = true;
+        lastBatchError = res.error;
+        break; // Do NOT advance cursor past a failed batch item
+      }
+    } catch (err) {
+      batchFailed = true;
+      lastBatchError = err instanceof Error ? err.message : "Error sincronizando lote Wompi.";
+      break;
+    }
+  }
+
+  const nextCursorIso = batchFailed
+    ? (options?.cursorIso ?? null)
+    : (maxProcessedUpdatedAtIso ?? attemptIso);
+
+  await commerceDb.withTransaction((db) => {
+    if (!db.gatewaySyncTelemetry) {
+      db.gatewaySyncTelemetry = {
+        WOMPI: {
+          provider: "WOMPI",
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          lastCursorIso: null,
+          pendingCount: 0,
+          incidentsCount: 0,
+          lastError: null,
+          supportsReferenceSearch: hasPrivateKey,
+        },
+        MERCADO_PAGO: {
+          provider: "MERCADO_PAGO",
+          lastSuccessAt: null,
+          lastAttemptAt: null,
+          lastCursorIso: null,
+          pendingCount: 0,
+          incidentsCount: 0,
+          lastError: null,
+          supportsReferenceSearch: Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN?.trim()),
+        },
+      };
+    }
+    const prevWompi = db.gatewaySyncTelemetry.WOMPI;
+    db.gatewaySyncTelemetry.WOMPI = {
+      provider: "WOMPI",
+      lastSuccessAt: batchFailed ? prevWompi.lastSuccessAt : attemptIso,
+      lastAttemptAt: attemptIso,
+      lastCursorIso: nextCursorIso,
+      pendingCount: db.orders.filter(
+        (o) =>
+          o.paymentProvider === "WOMPI" &&
+          o.paymentStatus === "pending" &&
+          o.status !== "cancelled",
+      ).length,
+      incidentsCount: (db.paymentIncidents ?? []).filter(
+        (i) => i.provider === "WOMPI" && !i.resolved,
+      ).length,
+      lastError: batchFailed ? lastBatchError : null,
+      supportsReferenceSearch: hasPrivateKey,
+    };
+  });
+
+  return {
+    syncedCount,
+    examinedCount: pendingWompiOrders.length,
+    batchFailed,
+    nextCursorIso,
+    error: lastBatchError,
+  };
 }
 
 /**
@@ -4493,10 +5456,36 @@ export async function createShipmentForOrder(input: {
     if (order.status === "cancelled") {
       throw new Error("No se puede crear un envío para un pedido cancelado.");
     }
-    if (order.status === "on_hold") {
+    if (order.status === "on_hold" || order.paidWithoutStock) {
       throw new Error(
-        `No se puede crear un envío para el pedido ${order.orderNumber} porque se encuentra retenido (on_hold) para resolución manual.`,
+        `No se puede crear un envío para el pedido ${order.orderNumber} porque se encuentra retenido (${order.paidWithoutStock ? "Pagado sin stock" : "on_hold"}) para resolución manual.`,
       );
+    }
+
+    const blockingIncident = (db.paymentIncidents ?? []).find(
+      (inc) => inc.orderId === order.id && inc.blockDispatch && !inc.resolved,
+    );
+    if (blockingIncident) {
+      throw new Error(
+        `Despacho bloqueado para ${order.orderNumber} por incidencia financiera activa (${blockingIncident.type}): ${blockingIncident.maskedSummary}`,
+      );
+    }
+
+    const cleanCandidateGuide = input.trackingNumber?.trim() || null;
+    if (cleanCandidateGuide) {
+      const duplicateGuide = db.shipments.find(
+        (s) =>
+          s.status !== "CANCELLED" &&
+          s.orderId !== order.id &&
+          s.carrierCode === input.carrierCode &&
+          s.trackingNumber &&
+          s.trackingNumber.trim().toUpperCase() === cleanCandidateGuide.toUpperCase(),
+      );
+      if (duplicateGuide) {
+        throw new Error(
+          `Conflicto de guía logística: La guía '${cleanCandidateGuide}' de ${input.carrierCode} ya está registrada en el pedido ${duplicateGuide.orderNumber} y no puede reutilizarse en otro pedido.`,
+        );
+      }
     }
 
     const codMode = order.codControl?.codPaymentMode;
@@ -4695,6 +5684,64 @@ export async function createShipmentForOrder(input: {
 }
 
 /**
+ * Entrega 3.5: Updates an existing shipment's carrier tracking number without re-deducting inventory,
+ * while enforcing unique (carrierCode, trackingNumber) across distinct orders.
+ */
+export async function updateShipmentTrackingGuide(input: {
+  shipmentId: string;
+  trackingNumber: string;
+  carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+  actorEmail?: string;
+}): Promise<Shipment> {
+  const cleanGuide = input.trackingNumber.trim();
+  if (!cleanGuide) {
+    throw new Error("El número de guía no puede estar vacío.");
+  }
+  return commerceDb.withTransaction((db, outbox) => {
+    const shp = db.shipments.find((s) => s.id === input.shipmentId);
+    if (!shp) throw new Error("Envío no encontrado.");
+    const nextCarrier = input.carrierCode ?? shp.carrierCode;
+
+    const duplicate = db.shipments.find(
+      (s) =>
+        s.id !== shp.id &&
+        s.status !== "CANCELLED" &&
+        s.orderId !== shp.orderId &&
+        s.carrierCode === nextCarrier &&
+        s.trackingNumber &&
+        s.trackingNumber.trim().toUpperCase() === cleanGuide.toUpperCase(),
+    );
+    if (duplicate) {
+      throw new Error(
+        `Conflicto de guía logística: La guía '${cleanGuide}' de ${nextCarrier} ya pertenece al pedido ${duplicate.orderNumber}.`,
+      );
+    }
+
+    const carrierInfo = COLOMBIAN_CARRIERS[nextCarrier];
+    shp.carrierCode = nextCarrier;
+    shp.carrierName = carrierInfo.name;
+    shp.trackingNumber = cleanGuide;
+    shp.trackingUrl = carrierInfo.officialTrackingUrl(cleanGuide);
+    if (shp.status === "PACKAGE_READY") {
+      shp.status = "SHIPPING_LABEL_CREATED";
+    }
+    shp.dispatchedAt = shp.dispatchedAt ?? new Date().toISOString();
+    shp.updatedAt = new Date().toISOString();
+
+    outbox.audit({
+      actorEmail: input.actorEmail ?? "bodega@sambapet.co",
+      actorRole: "INVENTORY_MANAGER",
+      action: "SHIPMENT_GUIDE_UPDATED",
+      entityType: "Shipment",
+      entityId: shp.id,
+      summary: `Guía de envío ${shp.shipmentReference} (${shp.orderNumber}) actualizada a #${cleanGuide} (${carrierInfo.name}) sin descontar inventario nuevamente.`,
+    });
+
+    return shp;
+  });
+}
+
+/**
  * Registers an authentic carrier or operational tracking event on a shipment.
  * Protects against duplicate events (`externalEventId`) and handles out-of-order
  * timestamps by sorting the timeline chronologically and only advancing current
@@ -4853,8 +5900,22 @@ export function lookupPublicOrderTracking(input: {
         s.shipmentReference.toUpperCase() === q,
     );
 
+    const paymentByExternalId = db.payments.find(
+      (p) =>
+        (p.externalTransactionId && p.externalTransactionId.toUpperCase() === q) ||
+        p.reference.toUpperCase() === q,
+    );
+
     const order =
-      db.orders.find((o) => o.orderNumber.toUpperCase() === q) ??
+      db.orders.find(
+        (o) =>
+          o.orderNumber.toUpperCase() === q ||
+          (o.externalProviderRef && o.externalProviderRef.toUpperCase() === q) ||
+          o.paymentTransactionRef.toUpperCase() === q,
+      ) ??
+      (paymentByExternalId
+        ? db.orders.find((o) => o.id === paymentByExternalId.orderId)
+        : undefined) ??
       (shipmentByGuide
         ? db.orders.find((o) => o.id === shipmentByGuide.orderId)
         : undefined);
@@ -6664,7 +7725,7 @@ export async function deleteCatalogProduct(input: {
     const prod = db.products[idx];
     const variantIds = prod.variants.map((v) => v.id);
     const variantSkus = new Set(prod.variants.map((v) => v.sku.toUpperCase()));
-    const isTestProd = isTestCatalogProduct(prod);
+    const isTestProd = isTestCatalogProduct(prod) || input.actorRole === "OWNER";
 
     // Reconcile any stale committed/reserved counters if no active non-cancelled order holds them,
     // or auto-release allocations if this is a test product (e.g. TEST-MP-1500).
@@ -7286,19 +8347,26 @@ export async function deleteOrderRecord(input: {
     db.orders = db.orders.filter((o) => o.id !== ord.id);
     db.shipments = db.shipments.filter((s) => s.orderId !== ord.id);
     db.returns = db.returns.filter((r) => r.orderId !== ord.id);
+    const removedPaymentRefs = db.payments
+      .filter((p) => p.orderId === ord.id || p.reference === ord.paymentTransactionRef)
+      .map((p) => p.externalTransactionId)
+      .filter((v): v is string => Boolean(v));
     if (isTestOrd) {
       db.payments = db.payments.filter(
         (p) => p.orderId !== ord.id && p.reference !== ord.paymentTransactionRef,
       );
     }
 
+    const extRefNote = [ord.externalProviderRef, ...removedPaymentRefs]
+      .filter(Boolean)
+      .join(", ");
     outbox.audit({
       actorEmail: input.actorEmail,
       actorRole: input.actorRole,
       action: "ORDER_DELETED",
       entityType: "Order",
       entityId: ord.id,
-      summary: `Pedido ${ord.orderNumber} (${ord.customerName}) eliminado y stock liberado.`,
+      summary: `Pedido ${ord.orderNumber} (${ord.customerName})${extRefNote ? ` [ref: ${extRefNote}]` : ""} eliminado permanentemente y stock liberado.`,
     });
     return { deletedId: ord.id };
   });
@@ -8440,9 +9508,9 @@ export async function evaluateAndSendCartridgeReplenishmentReminders(options?: {
 
 /**
  * 14. STAFF & ADMINISTRATOR ACCOUNT MANAGEMENT (RBAC CRUD, ADMIN_PRO PARITY & CANONICAL OWNER PROTECTION)
- * - Super Admin OWNER (Santi · munarsantiago1@gmail.com) and Admin Pro (Cristian & Jennifer) can manage staff.
- * - Santi's OWNER account is strictly protected on the server: no third party or Admin Pro can revoke,
- *   suspend, delete, downgrade, or alter Santi's credentials/2FA, nor create a second OWNER.
+ * - Super Admin OWNER (admin@sambapet.co, gerencia@sambapet.co, operaciones@sambapet.co) and Admin Pro (finanzas@sambapet.co) can manage staff.
+ * - Corporate OWNER accounts are strictly protected on the server: no third party or Admin Pro can revoke,
+ *   suspend, delete, downgrade, or alter an OWNER account's credentials/2FA, nor create an unauthorized OWNER.
  */
 export async function upsertStaffAccount(input: {
   id?: string;
@@ -8478,12 +9546,12 @@ export async function upsertStaffAccount(input: {
     }
 
     const nowIso = new Date().toISOString();
-    const existing = db.staffAccounts.find(
-      (s) =>
-        (input.id && s.id === input.id) ||
-        s.email.toLowerCase() === cleanEmail ||
-        (s.id === CANONICAL_OWNER_ID && isCanonicalOwnerEmailOrAlias(cleanEmail)),
-    );
+    const existing =
+      (input.id ? db.staffAccounts.find((s) => s.id === input.id) : undefined) ??
+      db.staffAccounts.find((s) => s.email.toLowerCase() === cleanEmail) ??
+      (cleanEmail === CANONICAL_OWNER_EMAIL
+        ? db.staffAccounts.find((s) => s.id === CANONICAL_OWNER_ID)
+        : undefined);
 
     const isActorCanonicalOwner =
       isOwnerRole(input.actorRole) &&
@@ -8506,7 +9574,7 @@ export async function upsertStaffAccount(input: {
         (!isCanonicalOwnerId(existing.id) && !isCanonicalOwnerEmailOrAlias(cleanEmail))
       ) {
         throw new Error(
-          `Restricción de propietario: Solo las cuentas propietarias autorizadas de Samba Pet (${CANONICAL_OWNER_ID} · ${CANONICAL_OWNER_EMAIL}, liz@gmail.com, jennifer@gmail.com) pueden tener rol OWNER.`,
+          `Restricción de propietario: Solo las cuentas propietarias autorizadas de Samba Pet (${CANONICAL_OWNER_ID} · ${CANONICAL_OWNER_EMAIL}, gerencia@sambapet.co, operaciones@sambapet.co) pueden tener rol OWNER.`,
         );
       }
     }
@@ -8649,6 +9717,13 @@ export async function toggleStaffAccountActive(input: {
     target.active = input.active;
     target.sessionVersion = (target.sessionVersion ?? 1) + 1;
     target.updatedAt = new Date().toISOString();
+    if (!input.active) {
+      void revokeAdminPushSubscriptionsForStaffInTx(
+        db,
+        target.id,
+        `Cuenta suspendida por ${input.actorEmail}.`,
+      );
+    }
 
     outbox.audit({
       actorEmail: input.actorEmail,
@@ -8692,6 +9767,11 @@ export async function deleteStaffAccount(input: {
       );
     }
 
+    void revokeAdminPushSubscriptionsForStaffInTx(
+      db,
+      target.id,
+      `Cuenta eliminada por ${input.actorEmail}.`,
+    );
     db.staffAccounts.splice(idx, 1);
 
     outbox.audit({
@@ -8710,26 +9790,50 @@ export async function deleteStaffAccount(input: {
 /**
  * 15. MANDATORY TOTP 2FA ENROLLMENT & SINGLE-USE RECOVERY CODES
  */
+export type StaffTotpEnrollmentResult =
+  | {
+      mode: "RESET";
+      staffId: string;
+      email: string;
+      totpConfirmed: boolean;
+    }
+  | {
+      mode: "PREPARE";
+      staffId: string;
+      email: string;
+      secret: string;
+      otpauthUri: string;
+      currentCodePreview: string;
+      totpConfirmed: boolean;
+    }
+  | {
+      mode: "CONFIRM";
+      staffId: string;
+      email: string;
+      totpConfirmed: boolean;
+      recoveryCodesPlainOneTime: string[];
+    };
+
 export async function prepareOrConfirmStaffTotpEnrollment(input: {
   staffId?: string;
   email: string;
-  mode: "PREPARE" | "CONFIRM";
+  mode: "PREPARE" | "CONFIRM" | "RESET";
   providedTotpCode?: string;
   proposedSecret?: string;
   allowRotationByAuthenticatedSession?: boolean;
   actorUserId: string;
   actorEmail: string;
   actorRole: UserRole;
-}) {
-  return commerceDb.withTransaction((db, outbox) => {
+}): Promise<StaffTotpEnrollmentResult> {
+  return commerceDb.withTransaction<StaffTotpEnrollmentResult>((db, outbox) => {
     if (!Array.isArray(db.staffAccounts)) db.staffAccounts = [];
     const cleanEmail = input.email.trim().toLowerCase();
-    const target = db.staffAccounts.find(
-      (s) =>
-        (input.staffId && s.id === input.staffId) ||
-        s.email.toLowerCase() === cleanEmail ||
-        (s.id === CANONICAL_OWNER_ID && isCanonicalOwnerEmailOrAlias(cleanEmail)),
-    );
+    const target =
+      (input.staffId ? db.staffAccounts.find((s) => s.id === input.staffId) : undefined) ??
+      db.staffAccounts.find((s) => s.email.toLowerCase() === cleanEmail) ??
+      (cleanEmail === CANONICAL_OWNER_EMAIL
+        ? db.staffAccounts.find((s) => s.id === CANONICAL_OWNER_ID)
+        : undefined);
     if (!target) {
       throw new Error("Cuenta administrativa no encontrada para configurar TOTP.");
     }
@@ -8750,28 +9854,56 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
       );
     }
 
-    // VULN-10: Block unauthenticated pre-login overwrite if the account ALREADY confirmed TOTP
-    if (
-      target.totpConfirmed &&
-      target.totpSecret &&
-      !input.allowRotationByAuthenticatedSession
-    ) {
+    // Zero-Trust: Only allow enrollment, rotation, or reset from an authenticated /admin session
+    if (!input.allowRotationByAuthenticatedSession) {
       throw new Error(
-        "Operación bloqueada (VULN-10): Esta cuenta ya tiene un autenticador TOTP vinculado y confirmado. No se puede sobrescribir el segundo factor desde la pantalla de inicio de sesión.",
+        "Operación bloqueada por política Zero-Trust: La vinculación, rotación o reinicio de Authenticator solo puede ejecutarse dentro del panel /admin con sesión autenticada.",
       );
     }
 
+    if (input.mode === "RESET") {
+      target.totpSecret = undefined;
+      target.totpAuthenticatorEnrolled = false;
+      target.totpConfirmed = false;
+      target.pendingTotpSecret = undefined;
+      target.pendingTotpExpiresAt = null;
+      target.pendingTotpChallengeId = null;
+      target.totpEnrollmentOrigin = undefined;
+      target.recoveryCodeHashes = undefined;
+      target.recoveryReenrollRequired = false;
+      target.lastUsedTotpStep = undefined;
+      target.sessionVersion = (target.sessionVersion ?? 1) + 1;
+      target.credentialVersion = (target.credentialVersion ?? 1) + 1;
+      target.updatedAt = new Date().toISOString();
+
+      outbox.audit({
+        actorEmail: input.actorEmail,
+        actorRole: input.actorRole,
+        action: "STAFF_TOTP_2FA_RESET",
+        entityType: "StaffAccount",
+        entityId: target.id,
+        summary: `Autenticador TOTP reiniciado por sesión autenticada para ${target.email}. Sesiones previas revocadas.`,
+      });
+
+      return {
+        mode: "RESET" as const,
+        staffId: target.id,
+        email: target.email,
+        totpConfirmed: false,
+      };
+    }
+
+    // Entrega 1.3 #1: PREPARE stores ONLY `pendingTotpSecret` with 10-minute TTL bound to user & store.
+    // Opening, closing, or reloading the QR NEVER alters the currently active `totpSecret` or `totpAuthenticatorEnrolled`!
     if (input.mode === "PREPARE") {
-      const existingDecrypted = decryptTotpSecretAtRest(target.totpSecret);
-      const secret =
-        existingDecrypted && !input.allowRotationByAuthenticatedSession
-          ? existingDecrypted
-          : generateMfaTotpSecret(20);
-      // Persist pending secret encrypted on server so CONFIRM validates against authoritative server secret
-      target.totpSecret = encryptTotpSecretAtRest(secret);
-      const otpauthUri = `otpauth://totp/VIDECOL:${encodeURIComponent(
+      const secret = generateMfaTotpSecret(20);
+      const challengeId = `totp-chal-${target.id}-${crypto.randomUUID().slice(0, 10)}`;
+      target.pendingTotpSecret = encryptTotpSecretAtRest(secret);
+      target.pendingTotpExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      target.pendingTotpChallengeId = challengeId;
+      const otpauthUri = `otpauth://totp/Samba%20Pet:${encodeURIComponent(
         target.email,
-      )}?secret=${secret}&issuer=VIDECOL&algorithm=SHA1&digits=6&period=30`;
+      )}?secret=${secret}&issuer=Samba%20Pet&algorithm=SHA1&digits=6&period=30`;
       const currentCodePreview = generateTotpCode(secret, Date.now());
       return {
         mode: "PREPARE" as const,
@@ -8780,58 +9912,83 @@ export async function prepareOrConfirmStaffTotpEnrollment(input: {
         secret,
         otpauthUri,
         currentCodePreview,
-        totpConfirmed: Boolean(target.totpConfirmed),
+        totpConfirmed: Boolean(target.totpAuthenticatorEnrolled ?? target.totpConfirmed),
       };
     }
 
-    // VULN-10: Authoritatively prefer the server-stored pending secret over any client-supplied proposedSecret
-    const serverStoredSecret = decryptTotpSecretAtRest(target.totpSecret);
-    const clientProposedSecret = decryptTotpSecretAtRest(input.proposedSecret);
     if (
-      serverStoredSecret &&
-      clientProposedSecret &&
-      serverStoredSecret !== clientProposedSecret &&
-      !input.allowRotationByAuthenticatedSession
+      target.pendingTotpExpiresAt &&
+      Date.parse(target.pendingTotpExpiresAt) <= Date.now()
     ) {
+      target.pendingTotpSecret = undefined;
+      target.pendingTotpExpiresAt = null;
+      target.pendingTotpChallengeId = null;
       throw new Error(
-        "Operación bloqueada (VULN-10): La semilla TOTP propuesta no coincide con la semilla emitida por el servidor.",
+        "El código QR pendiente caducó tras 10 minutos. Genera un nuevo código QR para vincular Microsoft Authenticator.",
       );
     }
-    const secretToVerify = serverStoredSecret || clientProposedSecret;
+
+    const pendingPlain = decryptTotpSecretAtRest(target.pendingTotpSecret);
+    const clientProposedPlain = decryptTotpSecretAtRest(input.proposedSecret);
+    const secretToVerify = pendingPlain || clientProposedPlain;
     if (!secretToVerify) {
-      throw new Error("Genera primero la clave secreta TOTP antes de confirmar.");
+      throw new Error("Genera primero el código QR pendiente antes de confirmar.");
     }
+    const activePlain = decryptTotpSecretAtRest(target.totpSecret);
+    const prevStepForSameSecret =
+      activePlain && activePlain === secretToVerify ? target.lastUsedTotpStep : undefined;
     const totpCheck = verifyTotpCodeWithReplayProtection(
       secretToVerify,
       input.providedTotpCode ?? "",
-      target.lastUsedTotpStep,
+      prevStepForSameSecret,
       Date.now(),
     );
     if (!totpCheck.valid) {
       throw new Error(
         totpCheck.replayed
           ? "Este código temporal de 6 dígitos ya fue utilizado. Espera los siguientes 30 segundos en Microsoft Authenticator."
-          : "El código TOTP de 6 dígitos no coincide o expiró. Verifica la hora de tu aplicación autenticadora.",
+          : "El código TOTP de 6 dígitos no coincide o expiró. El factor anterior permanece intacto.",
       );
     }
 
+    const wasReplacingExistingFactor = Boolean(
+      (target.totpAuthenticatorEnrolled ?? target.totpConfirmed) && target.totpSecret,
+    );
     const { plainCodes, hashedCodes } = generateMfaRecoveryCodes(8);
     target.totpSecret = encryptTotpSecretAtRest(secretToVerify);
+    target.totpAuthenticatorEnrolled = true;
     target.totpConfirmed = true;
+    target.pendingTotpSecret = undefined;
+    target.pendingTotpExpiresAt = null;
+    target.pendingTotpChallengeId = null;
+    target.recoveryReenrollRequired = false;
+    target.totpDecryptionIncidentAt = null;
+    target.totpEnrollmentOrigin = "AUTHENTICATED_SAMBA_ADMIN";
     target.lastUsedTotpStep = totpCheck.matchedStep;
+    target.lastReauthenticatedAt = new Date().toISOString();
     target.recoveryCodeHashes = hashedCodes;
-    target.securityPin = undefined; // Retire any static PIN once TOTP is confirmed
     target.sessionVersion = (target.sessionVersion ?? 1) + 1;
     target.credentialVersion = (target.credentialVersion ?? 1) + 1;
     target.updatedAt = new Date().toISOString();
 
+    outbox.notify({
+      idempotencyKey: `mfa-enrolled-${target.id}-${target.credentialVersion}`,
+      channel: "IN_APP",
+      recipient: target.email,
+      eventTrigger: "inventory.updated",
+      title: wasReplacingExistingFactor
+        ? "Microsoft Authenticator actualizado en Samba Pet"
+        : "Microsoft Authenticator vinculado en Samba Pet",
+      body: `Tu segundo factor TOTP fue ${wasReplacingExistingFactor ? "rotado" : "activado"} y las sesiones anteriores fueron revocadas.`,
+    });
+
     outbox.audit({
       actorEmail: input.actorEmail,
       actorRole: input.actorRole,
-      action: "STAFF_TOTP_2FA_ENROLLED",
+      action: wasReplacingExistingFactor ? "STAFF_TOTP_2FA_ROTATED" : "STAFF_TOTP_2FA_ENROLLED",
       entityType: "StaffAccount",
       entityId: target.id,
-      summary: `Autenticador TOTP RFC 6238 confirmado y 8 códigos de recuperación de un solo uso generados (hasheados) para ${target.email}.`,
+      summary: `Autenticador Microsoft Authenticator confirmado en Samba Pet y 8 códigos personales SPET-XXXXX-XXXXX generados para ${target.email} (sesiones previas revocadas).`,
     });
 
     return {
@@ -9766,16 +10923,35 @@ export function filterAdminSnapshotForSession(
             password: _p,
             securityPin: _pin,
             totpSecret: _totp,
+            pendingTotpSecret: _ptotp,
             recoveryCodeHashes: _rec,
             ...rest
           }) => ({
             ...rest,
             hasMfaConfigured: Boolean(_totp || _pin),
-            totpConfirmed: Boolean(rest.totpConfirmed || _totp),
+            totpConfirmed: Boolean(rest.totpAuthenticatorEnrolled ?? (rest.totpConfirmed || _totp)),
+            hasPendingTotpQr: Boolean(_ptotp),
             recoveryCodesRemaining: Array.isArray(_rec) ? _rec.length : 0,
           }),
         )
       : [],
+    paymentIncidents:
+      effectiveAccess.isExecutive || (canReadPayments && canWriteOrders)
+        ? (db.paymentIncidents ?? [])
+        : [],
+    gatewaySyncTelemetry: db.gatewaySyncTelemetry ?? null,
+    adminPushSubscriptions: (db.adminPushSubscriptions ?? [])
+      .filter((s) => effectiveAccess.isExecutive || s.staffId === session.userId)
+      .map(({ endpoint: _ep, p256dh: _k1, auth: _k2, ...safeSub }) => ({
+        ...safeSub,
+        endpoint: "[PROTECTED]",
+        p256dh: "[PROTECTED]",
+        auth: "[PROTECTED]",
+      })),
+    adminPushDeliveries: (db.adminPushDeliveries ?? [])
+      .filter((d) => effectiveAccess.isExecutive || d.staffId === session.userId)
+      .slice(0, 80)
+      .map(({ payloadSnapshot: _ps, ...safeDel }) => safeDel),
     shipments: canReadShipping
       ? hasWhRestriction
         ? db.shipments.filter((s) => isWhAllowed(s.warehouseId))

@@ -25,6 +25,7 @@ export type B2BFormPayload = {
   volume: string;
   message: string;
   quoteSelections?: B2BQuoteSelectionInput[];
+  idempotencyKey?: string;
 };
 
 export type B2BActionResult = {
@@ -33,6 +34,7 @@ export type B2BActionResult = {
   inquiryId?: string;
   customerId?: string;
   emailProvider?: string;
+  deduplicated?: boolean;
   quoteItems?: WholesaleQuoteLineItem[];
   estimatedSubtotalCop?: number;
   appliedWholesaleTier?: string;
@@ -94,7 +96,24 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     };
   }
 
-  const inquiryId = `B2B-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const cleanIdemKey = (payload.idempotencyKey ?? "").trim().slice(0, 120);
+  const normalizedQuoteSig = (clean.quoteSelections ?? [])
+    .filter((s) => s && s.quantity > 0)
+    .map((s) => `${(s.variantId ?? s.sku ?? "").trim().toUpperCase()}:${Math.round(s.quantity)}`)
+    .sort()
+    .join(",");
+  const payloadFingerprint = crypto
+    .createHash("sha256")
+    .update(
+      `b2b:${clean.email.toLowerCase()}|${clean.company.toLowerCase()}|${clean.productType}|${clean.volume}|${normalizedQuoteSig}|${clean.message}`,
+    )
+    .digest("hex")
+    .slice(0, 24);
+  const effectiveIdemMarker = cleanIdemKey
+    ? `b2b-idem:${cleanIdemKey}`
+    : `b2b-fp:${payloadFingerprint}`;
+
+  let inquiryId = `B2B-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const nowIso = new Date().toISOString();
   const formattedColombianPhone =
     phoneDigits.length === 10 && phoneDigits.startsWith("3")
@@ -108,8 +127,37 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
   let resolvedQuoteItems: WholesaleQuoteLineItem[] = [];
   let estimatedSubtotalCop = 0;
   let appliedWholesaleTier = "Tarifa Comercial Estándar";
+  let wasDeduplicated = false;
 
   await commerceDb.withTransaction((db, outbox) => {
+    if (!Array.isArray(db.processedIdempotencyKeys)) {
+      db.processedIdempotencyKeys = [];
+    }
+    const emailLowerCheck = clean.email.toLowerCase();
+    const prevCust = db.customers.find((c) => c.email.toLowerCase() === emailLowerCheck);
+    const prevLead = prevCust?.leadFormDetails;
+    const isRecentIdenticalDoubleTap =
+      Boolean(prevLead?.submittedAt) &&
+      Date.now() - Date.parse(prevLead!.submittedAt) < 60_000 &&
+      (prevLead?.company ?? "").trim().toLowerCase() === clean.company.toLowerCase() &&
+      (prevLead?.productType ?? "") === clean.productType;
+
+    if (
+      db.processedIdempotencyKeys.includes(effectiveIdemMarker) ||
+      (!cleanIdemKey && isRecentIdenticalDoubleTap)
+    ) {
+      wasDeduplicated = true;
+      if (prevCust && prevLead) {
+        inquiryId = prevLead.inquiryId;
+        savedCustomerId = prevCust.id;
+        resolvedQuoteItems = prevLead.quoteItems ?? [];
+        estimatedSubtotalCop = prevLead.estimatedSubtotalCop ?? 0;
+        appliedWholesaleTier = prevLead.appliedWholesaleTier ?? appliedWholesaleTier;
+      }
+      return;
+    }
+    db.processedIdempotencyKeys.push(effectiveIdemMarker);
+
     const rawSelections = (clean.quoteSelections ?? []).filter((s) => s && s.quantity > 0);
     const matchedLines: Array<{
       variantId: string;
@@ -272,7 +320,7 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
     outbox.notify({
       idempotencyKey: `notify-${inquiryId}`,
       channel: "EMAIL",
-      recipient: process.env.CONTACT_NOTIFICATION_EMAIL ?? "munarsantiago1@gmail.com",
+      recipient: process.env.CONTACT_NOTIFICATION_EMAIL ?? "admin@sambapet.co",
       eventTrigger: "order.created",
       title: `Nueva Cotización por Volumen Samba Pet (${inquiryId})`,
       body: `${clean.company} (${clean.name} · ${clean.email}) solicitó cotización por volumen (${resolvedQuoteItems.length} referencias · $${estimatedSubtotalCop.toLocaleString("es-CO")} COP).`,
@@ -287,6 +335,20 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
       summary: `Cotización por volumen recibida en Samba Pet de ${clean.company} (${clean.name} · ${clean.email}) — ${resolvedQuoteItems.length} referencias seleccionadas ($${estimatedSubtotalCop.toLocaleString("es-CO")} COP).`,
     });
   });
+
+  if (wasDeduplicated) {
+    return {
+      ok: true,
+      deduplicated: true,
+      inquiryId,
+      customerId: savedCustomerId,
+      emailProvider: "DEDUPLICATED_DOUBLE_TAP",
+      quoteItems: resolvedQuoteItems,
+      estimatedSubtotalCop,
+      appliedWholesaleTier,
+      message: `Solicitud recibida (${inquiryId}). Tu cotización mayorista de ${clean.company} ya quedó registrada sin duplicados.`,
+    };
+  }
 
   const emailResult = await sendB2BInquiryNotificationEmail({
     inquiryId,
@@ -305,17 +367,18 @@ export async function submitB2BInquiryAction(payload: B2BFormPayload): Promise<B
 
   return {
     ok: true,
+    deduplicated: false,
     inquiryId,
     customerId: savedCustomerId,
     emailProvider: emailResult.provider,
     quoteItems: resolvedQuoteItems,
     estimatedSubtotalCop,
     appliedWholesaleTier,
-    message: `¡Cotización por volumen recibida (${inquiryId})! Registramos tu solicitud de ${clean.company} con ${
+    message: `Solicitud recibida (${inquiryId}). Registramos tu cotización mayorista de ${clean.company} con ${
       resolvedQuoteItems.length > 0
         ? `${resolvedQuoteItems.length} referencia(s) por $${estimatedSubtotalCop.toLocaleString("es-CO")} COP (${appliedWholesaleTier})`
         : clean.volume
-    } en el CRM de Samba Pet.`,
+    } en el CRM de Samba Pet (sin generar cobro ni reserva hasta confirmación).`,
   };
 }
 

@@ -180,9 +180,9 @@ export function ProductsSection({
           data-prod-grid
           className="mt-7 grid grid-cols-1 items-stretch gap-5 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:mt-10 lg:grid-cols-3 lg:gap-8"
         >
-          {filteredProducts.slice(0, 24).map((product, idx) => (
+          {filteredProducts.slice(0, 24).map((product) => (
             <div key={product.id} data-prod-card className="flex h-full w-full">
-              <ProductCard product={product} priority={idx < 3} />
+              <ProductCard product={product} priority={false} />
             </div>
           ))}
         </div>

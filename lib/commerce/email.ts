@@ -181,31 +181,51 @@ export function verifyUnsubscribeToken(email: string, token: string): boolean {
   }
 }
 
-export function signCartRecoveryToken(cartId: string, customerEmail: string): string {
+export function signCartRecoveryToken(
+  cartId: string,
+  customerEmail: string,
+  options?: { ttlMs?: number; nowMs?: number },
+): string {
   const secret = getCustomerTokenSecret();
-  const nonce = crypto.randomBytes(6).toString("hex");
+  const nowMs = options?.nowMs ?? Date.now();
+  const ttlMs = Math.max(1_000, options?.ttlMs ?? 14 * 24 * 60 * 60 * 1000);
+  const expSec = Math.floor((nowMs + ttlMs) / 1000);
+  const expSeg = expSec.toString(36);
+  const nonce = crypto.randomBytes(8).toString("hex");
   const sig = crypto
     .createHmac("sha256", secret)
-    .update(`recover:${cartId}:${customerEmail.trim().toLowerCase()}:${nonce}`)
+    .update(
+      `samba_pet:cart_recover:${cartId}:${expSeg}:${customerEmail.trim().toLowerCase()}:${nonce}`,
+    )
     .digest("hex")
     .slice(0, 28);
-  return `${cartId}.${nonce}.${sig}`;
+  // 4-segment opaque signed token with TTL and zero PII in URL
+  return `${cartId}.${expSeg}.${nonce}.${sig}`;
 }
 
 export function verifyCartRecoveryTokenSignature(
   token: string,
   expectedCartId: string,
   customerEmail: string,
+  options?: { nowMs?: number },
 ): boolean {
   const parts = token.trim().split(".");
-  if (parts.length !== 3) return false;
-  const [cartId, nonce, providedSig] = parts;
-  if (cartId !== expectedCartId || !nonce || !providedSig) return false;
+  if (parts.length !== 4) return false;
+  const [cartId, expSeg, nonce, providedSig] = parts;
+  if (cartId !== expectedCartId || !expSeg || !nonce || !providedSig) return false;
+
+  const expSec = Number.parseInt(expSeg, 36);
+  const nowSec = Math.floor((options?.nowMs ?? Date.now()) / 1000);
+  if (!Number.isFinite(expSec) || nowSec > expSec) {
+    return false;
+  }
 
   const secret = getCustomerTokenSecret();
   const expectedSig = crypto
     .createHmac("sha256", secret)
-    .update(`recover:${cartId}:${customerEmail.trim().toLowerCase()}:${nonce}`)
+    .update(
+      `samba_pet:cart_recover:${cartId}:${expSeg}:${customerEmail.trim().toLowerCase()}:${nonce}`,
+    )
     .digest("hex")
     .slice(0, 28);
 
@@ -362,6 +382,18 @@ export function buildAbandonedCartRecoveryEmailTemplate(input: {
  * Dispatches a transactional email via configured provider (Resend / Gmail SMTP / SendGrid)
  * or records delivery deterministically in the transactional outbox ledger.
  */
+let testEmailInterceptor:
+  | ((input: TransactionalEmailInput) => Promise<TransactionalEmailResult> | TransactionalEmailResult)
+  | null = null;
+
+export function setTransactionalEmailTestInterceptor(
+  fn:
+    | ((input: TransactionalEmailInput) => Promise<TransactionalEmailResult> | TransactionalEmailResult)
+    | null,
+): void {
+  testEmailInterceptor = fn;
+}
+
 export async function sendTransactionalEmail(
   input: TransactionalEmailInput,
 ): Promise<TransactionalEmailResult> {
@@ -372,6 +404,21 @@ export async function sendTransactionalEmail(
       messageId: null,
       deliveredAt: null,
       error: "Simulated SMTP/provider delivery failure for retry verification.",
+    };
+  }
+
+  if (testEmailInterceptor) {
+    return await testEmailInterceptor(input);
+  }
+
+  // Entrega 3.1: Intercept external email providers automatically during automated test runs (`npm test`)
+  if (Boolean(process.env.NODE_TEST_CONTEXT)) {
+    return {
+      ok: true,
+      provider: "OUTBOX_LEDGER",
+      messageId: `test-intercepted-${crypto.randomUUID().slice(0, 10)}`,
+      deliveredAt: new Date().toISOString(),
+      error: null,
     };
   }
 
@@ -448,7 +495,7 @@ export async function sendTransactionalEmail(
   const smtpUser = (
     process.env.SMTP_USER ??
     process.env.CONTACT_NOTIFICATION_EMAIL ??
-    "munarsantiago1@gmail.com"
+    "admin@sambapet.co"
   ).trim();
   const smtpPass = (process.env.SMTP_PASS ?? process.env.GMAIL_APP_PASSWORD ?? "")
     .replace(/\s+/g, "")
@@ -669,7 +716,7 @@ export async function sendB2BInquiryNotificationEmail(input: {
   const recipientEmail = (
     process.env.CONTACT_NOTIFICATION_EMAIL ??
     process.env.ADMIN_NOTIFICATION_EMAIL ??
-    "munarsantiago1@gmail.com"
+    "admin@sambapet.co"
   ).trim();
 
   const subject = `[Samba Pet · Cotización por Volumen] ${input.company} — ${input.name} (${input.volume})`;

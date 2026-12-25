@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import {
+  ADMIN_SESSION_COOKIE_NAME,
   validateActiveStaffSession,
   verifySessionToken,
 } from "@/lib/commerce/auth";
@@ -9,13 +10,13 @@ import { eventBus } from "@/lib/commerce/events";
 
 /**
  * Protected real-time event polling endpoint for the Administrative Operations Center.
- * Requires a valid signed `quavite_admin_session` cookie on the current request,
+ * Requires a valid signed `sambapet_admin_session` cookie on the current request,
  * verified against active staff accounts, cross-instance `revokedSessionIds`, and User-Agent binding.
  */
 export async function GET() {
   const store = await cookies();
   const h = await headers();
-  const rawToken = store.get("quavite_admin_session")?.value;
+  const rawToken = store.get(ADMIN_SESSION_COOKIE_NAME)?.value;
   const parsed = verifySessionToken(rawToken);
   const { staffAccounts, revokedList } = commerceDb.read((db) => ({
     staffAccounts: db.staffAccounts ?? [],

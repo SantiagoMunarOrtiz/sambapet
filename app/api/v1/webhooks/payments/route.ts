@@ -219,12 +219,29 @@ export async function POST(req: NextRequest) {
     parsed.data && typeof parsed.data === "object"
       ? (parsed.data as Record<string, unknown>)
       : null;
-  const mpDataId =
-    (mpDataObj && (typeof mpDataObj.id === "string" || typeof mpDataObj.id === "number")
-      ? String(mpDataObj.id)
-      : null) ??
+  const bodyDataId =
+    mpDataObj && (typeof mpDataObj.id === "string" || typeof mpDataObj.id === "number")
+      ? String(mpDataObj.id).trim()
+      : null;
+  const urlDataId = (
     req.nextUrl.searchParams.get("data.id") ??
-    req.nextUrl.searchParams.get("id");
+    req.nextUrl.searchParams.get("id") ??
+    ""
+  ).trim() || null;
+
+  // Entrega 3.4 Canal 1: Contrast URL data.id against body data.id; reject contradictory IDs!
+  if (urlDataId && bodyDataId && urlDataId !== bodyDataId) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Identificador data.id contradictorio entre parámetros de URL y cuerpo del webhook.",
+      },
+      { status: 400 },
+    );
+  }
+
+  // Official Mercado Pago HMAC-SHA256 manifest signs over URL data.id (falling back to body data.id)
+  const mpDataId = urlDataId ?? bodyDataId;
 
   if (mpTopic === "payment" && mpDataId) {
     const sigCheck = verifyMercadoPagoSignature({
@@ -276,33 +293,42 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
-      mpPaymentId: mpDataId,
-    });
+    try {
+      const syncRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+        mpPaymentId: mpDataId,
+      });
 
-    await recordWebhookEventLog({
-      eventId: `mp-${mpDataId}`,
-      provider: "MERCADO_PAGO",
-      eventType: typeof parsed.action === "string" ? parsed.action : "payment.webhook",
-      reference: syncRes.ok ? syncRes.order.paymentTransactionRef : null,
-      externalTransactionId: mpDataId,
-      statusReceived: syncRes.ok ? syncRes.paymentLifecycleStatus : "UNRESOLVED",
-      amountInCents: syncRes.ok ? Math.round(syncRes.order.total * 100) : null,
-      currency: "COP",
-      signatureValid: sigCheck.cryptographicHeaderVerified || syncRes.ok,
-      processed: syncRes.ok,
-      duplicateIgnored: false,
-      errorMessage: syncRes.ok ? null : syncRes.error,
-    });
+      await recordWebhookEventLog({
+        eventId: `mp-${mpDataId}`,
+        provider: "MERCADO_PAGO",
+        eventType: typeof parsed.action === "string" ? parsed.action : "payment.webhook",
+        reference: syncRes.ok ? syncRes.order.paymentTransactionRef : null,
+        externalTransactionId: mpDataId,
+        statusReceived: syncRes.ok ? syncRes.paymentLifecycleStatus : "UNRESOLVED",
+        amountInCents: syncRes.ok ? Math.round(syncRes.order.total * 100) : null,
+        currency: "COP",
+        signatureValid: sigCheck.cryptographicHeaderVerified || syncRes.ok,
+        processed: syncRes.ok,
+        duplicateIgnored: false,
+        errorMessage: syncRes.ok ? null : syncRes.error,
+      });
 
-    // Always respond 200 OK to Mercado Pago webhook notifications so MP does not retry indefinitely
-    return NextResponse.json({
-      ok: syncRes.ok,
-      provider: "MERCADO_PAGO",
-      mpPaymentId: mpDataId,
-      orderNumber: syncRes.ok ? syncRes.order.orderNumber : null,
-      paymentStatus: syncRes.ok ? syncRes.order.paymentStatus : null,
-    });
+      return NextResponse.json({
+        ok: syncRes.ok,
+        provider: "MERCADO_PAGO",
+        mpPaymentId: mpDataId,
+        orderNumber: syncRes.ok ? syncRes.order.orderNumber : null,
+        paymentStatus: syncRes.ok ? syncRes.order.paymentStatus : null,
+      });
+    } catch (mpErr) {
+      const mpMsg = mpErr instanceof Error ? mpErr.message : "Error persistiendo webhook Mercado Pago.";
+      const isPersistenceDown =
+        /Neon PostgreSQL|PG_CIRCUIT_BREAKER_OPEN|DB_LOCK_TIMEOUT|Escritura detenida/i.test(mpMsg);
+      return NextResponse.json(
+        { ok: false, error: mpMsg },
+        { status: isPersistenceDown ? 503 : 400 },
+      );
+    }
   }
 
   // Handle non-payment Mercado Pago webhook topics (e.g. merchant_order, claim, chargebacks, fraud_alert)
@@ -550,21 +576,29 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : "Error procesando webhook de pago.";
-    await recordWebhookEventLog({
-      eventId: idempotencyKey,
-      provider,
-      eventType,
-      reference,
-      externalTransactionId,
-      statusReceived: rawStatus,
-      amountInCents,
-      currency,
-      signatureValid: true,
-      processed: false,
-      duplicateIgnored: false,
-      errorMessage: errMsg,
-    });
+    const isPersistenceFailure =
+      /Neon PostgreSQL|PG_CIRCUIT_BREAKER_OPEN|DB_LOCK_TIMEOUT|Escritura detenida/i.test(errMsg);
+    if (!isPersistenceFailure) {
+      await recordWebhookEventLog({
+        eventId: idempotencyKey,
+        provider,
+        eventType,
+        reference,
+        externalTransactionId,
+        statusReceived: rawStatus,
+        amountInCents,
+        currency,
+        signatureValid: true,
+        processed: false,
+        duplicateIgnored: false,
+        errorMessage: errMsg,
+      }).catch(() => undefined);
+    }
 
-    return NextResponse.json({ ok: false, error: errMsg }, { status: 400 });
+    // Entrega 3.4 Canal 1: Return HTTP 503 when persistence fails so gateway retries and resumes incomplete event
+    return NextResponse.json(
+      { ok: false, error: errMsg },
+      { status: isPersistenceFailure ? 503 : 400 },
+    );
   }
 }

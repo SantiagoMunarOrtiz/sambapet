@@ -69,7 +69,7 @@ const TECHNICAL_TABS: TechnicalSpecTab[] = [
     imageUrl: "/images/products/IMG_7050.webp",
     secondaryImageUrl: "/images/products/IMG_7051.webp",
     imageAlt: "Empaque real SAMBA Pets junto a oreja de cerdo deshidratada 100% natural libre de carnaza",
-    skuBadge: "SKU: ACC-001-SM / LXL / CAJA20",
+    skuBadge: "SKU: ALI-002-500G / 1500G / CAJA10",
     materialsAndDimensions:
       "Orejas de cerdo 100 % naturales deshidratadas lentamente sin químicos, blanqueadores ni carnaza, junto a nutrición horneada de fácil digestión. Empaque Doypack kraft con ventana de inspección y cierre hermético de doble riel.",
     dogMeasurementGuide:
@@ -108,35 +108,58 @@ export function BrandFilmSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const showcaseVideoRef = useRef<HTMLVideoElement>(null);
   const [activeTabIdx, setActiveTabIdx] = useState(0);
-  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoSrcAttached, setVideoSrcAttached] = useState(false);
   const activeSpec = TECHNICAL_TABS[activeTabIdx] ?? TECHNICAL_TABS[0]!;
 
-  // IntersectionObserver para el video comercial 16:9
+  // Defer secondary video download until visitor approaches section after scrolling or presses Play.
+  // Pause on IntersectionObserver exit and tab visibilitychange without detaching src (prevents duplicate downloads).
   useEffect(() => {
     const vid = showcaseVideoRef.current;
     if (!vid) return;
-    if (prefersReducedMotion()) {
+
+    const pauseSafely = () => {
       vid.pause();
-      return;
-    }
+      setVideoPlaying(false);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) pauseSafely();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let hasUserScrolled = window.scrollY > 60;
+    const onScrollOnce = () => {
+      if (window.scrollY > 60) {
+        hasUserScrolled = true;
+      }
+    };
+    window.addEventListener("scroll", onScrollOnce, { passive: true });
 
     const io = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            if (vid.preload === "none") vid.preload = "metadata";
+          if (entry.isIntersecting && hasUserScrolled && !prefersReducedMotion()) {
+            if (!vid.getAttribute("src")) {
+              vid.src = "/video/video-intro.mp4";
+              vid.preload = "metadata";
+              setVideoSrcAttached(true);
+            }
             vid.play().then(() => setVideoPlaying(true)).catch(() => undefined);
-          } else {
-            vid.pause();
-            setVideoPlaying(false);
+          } else if (!entry.isIntersecting) {
+            pauseSafely();
           }
         }
       },
-      { threshold: 0.15, rootMargin: "240px 0px" },
+      { threshold: 0.2, rootMargin: "80px 0px" },
     );
 
     io.observe(vid);
-    return () => io.disconnect();
+    return () => {
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("scroll", onScrollOnce);
+    };
   }, []);
 
   useGSAP(
@@ -201,7 +224,8 @@ export function BrandFilmSection() {
             <div className="relative aspect-video w-full overflow-hidden bg-[#111E33] lg:col-span-8">
               <video
                 ref={showcaseVideoRef}
-                src="/video/video-intro.mp4"
+                data-video-src="/video/video-intro.mp4"
+                data-src-attached={videoSrcAttached ? "true" : "false"}
                 poster="/images/video-posters/video-intro-poster.webp"
                 muted
                 loop
@@ -219,6 +243,11 @@ export function BrandFilmSection() {
                   onClick={() => {
                     const v = showcaseVideoRef.current;
                     if (!v) return;
+                    if (!v.getAttribute("src")) {
+                      v.src = "/video/video-intro.mp4";
+                      v.preload = "metadata";
+                      setVideoSrcAttached(true);
+                    }
                     if (v.paused) {
                       v.play().then(() => setVideoPlaying(true)).catch(() => undefined);
                     } else {

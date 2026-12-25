@@ -35,7 +35,8 @@ export type AdminModuleId =
   | "warehouses"
   | "purchasing"
   | "discounts"
-  | "audit";
+  | "audit"
+  | "notifications";
 
 export type RoleActionPermission =
   | "view"
@@ -103,8 +104,17 @@ export interface StaffAccount {
   password?: string;
   securityPin?: string;
   totpSecret?: string;
+  totpAuthenticatorEnrolled?: boolean;
   totpConfirmed?: boolean;
+  pendingTotpSecret?: string;
+  pendingTotpExpiresAt?: string | null;
+  pendingTotpChallengeId?: string | null;
+  totpEncryptionKeyId?: string | null;
+  totpDecryptionIncidentAt?: string | null;
+  totpEnrollmentOrigin?: "AUTHENTICATED_SAMBA_ADMIN";
   recoveryCodeHashes?: string[];
+  recoveryReenrollRequired?: boolean;
+  lastReauthenticatedAt?: string | null;
   lastUsedTotpStep?: number;
   sessionVersion?: number;
   credentialVersion?: number;
@@ -218,6 +228,9 @@ export type PaymentLifecycleStatus =
   | "APPROVED"
   | "DECLINED"
   | "EXPIRED"
+  | "VOIDED"
+  | "CHARGEBACK"
+  | "DUPLICATE_SURPLUS_HOLD"
   | "REFUNDED"
   | "PARTIALLY_REFUNDED";
 
@@ -805,12 +818,52 @@ export interface OrderTransferReconciliationInfo {
   reviewReason: string | null;
 }
 
+export interface CheckoutDraftLineSnapshot {
+  variantId: string;
+  sku: string;
+  productTitle: string;
+  variantTitle: string;
+  quantity: number;
+  unitsPerPack: number;
+  weightGrams: number;
+  physicalComponents: Array<{
+    variantId: string;
+    sku: string;
+    quantityRequired: number;
+  }>;
+  unitPriceCop: number;
+  lineSubtotalCop: number;
+  discountCop: number;
+}
+
+export interface CheckoutDraftSnapshot {
+  storeId: "samba_pet";
+  checkoutIdempotencyKey: string;
+  checkoutPayloadHash: string;
+  lines: CheckoutDraftLineSnapshot[];
+  subtotalCop: number;
+  discountCode: string | null;
+  discountTotalCop: number;
+  taxTotalCop: number;
+  shippingCostCop: number;
+  totalCop: number;
+  amountDueNowCop: number;
+  remainingBalanceOnDeliveryCop: number;
+  paymentProvider: "WOMPI" | "MERCADO_PAGO" | "MANUAL_TRANSFER" | "CASH_ON_DELIVERY";
+  codPaymentMode: CodPaymentMode;
+  preferredWarehouseId: string;
+  createdAt: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
   trackingToken: string;
   checkoutIdempotencyKey?: string | null;
+  checkoutPayloadHash?: string | null;
+  checkoutDraftSnapshot?: CheckoutDraftSnapshot | null;
   reservationExpiresAt?: string | null;
+  paidWithoutStock?: boolean;
   transferChannel?: TransferChannelCode | null;
   transferReconciliation?: OrderTransferReconciliationInfo | null;
   source: "ONLINE" | "MANUAL" | "DRAFT" | "WHOLESALE" | "QUOTATION";
@@ -1025,6 +1078,7 @@ export type PaymentSettlementStatus =
   | "PENDING_APPROVAL"
   | "AWAITING_WOMPI_PAYOUT"
   | "SETTLED_TO_MERCHANT_BANK"
+  | "DUPLICATE_SURPLUS_HOLD"
   | "NOT_APPLICABLE";
 
 export interface WompiRuntimeAuthorizationState {
@@ -1035,6 +1089,7 @@ export interface WompiRuntimeAuthorizationState {
 
 export interface PaymentTransaction {
   id: string;
+  storeId?: string;
   orderId: string;
   orderNumber: string;
   reference: string;
@@ -1044,6 +1099,8 @@ export interface PaymentTransaction {
   paymentMethodType: string;
   amountCop: number;
   amountInCents: number;
+  surplusHoldCop?: number;
+  incidentId?: string | null;
   currencyCode: "COP";
   integritySignature: string;
   status: PaymentLifecycleStatus;
@@ -1152,3 +1209,173 @@ export interface AbandonedCartConfig {
   finalReminderHours: number;
   maxRetries: number;
 }
+
+export type PaymentIncidentType =
+  | "DUPLICATE_APPROVED_CHARGE"
+  | "UNMATCHED_EXTERNAL_PAYMENT"
+  | "ENVIRONMENT_OR_MERCHANT_MISMATCH"
+  | "LATE_PAYMENT_OUT_OF_STOCK"
+  | "CHARGEBACK_REPORTED";
+
+export interface PaymentIncident {
+  id: string;
+  storeId: "samba_pet";
+  type: PaymentIncidentType;
+  provider: "WOMPI" | "MERCADO_PAGO";
+  environment: WompiEnvironmentMode;
+  externalTransactionId: string | null;
+  reference: string | null;
+  orderId: string | null;
+  orderNumber: string | null;
+  amountCop: number;
+  currencyCode: string;
+  surplusHoldCop?: number;
+  blockDispatch: boolean;
+  resolved: boolean;
+  maskedSummary: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GatewayProviderSyncTelemetry {
+  provider: "WOMPI" | "MERCADO_PAGO";
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastCursorIso: string | null;
+  pendingCount: number;
+  incidentsCount: number;
+  lastError: string | null;
+  supportsReferenceSearch: boolean;
+}
+
+export interface AdminPushAlertPreferences {
+  confirmedSales: boolean;
+  codShippingAdvances: boolean;
+  paymentIncidents: boolean;
+  hideAmounts: boolean;
+}
+
+export interface AdminPushSubscription {
+  id: string;
+  storeId: "samba_pet";
+  environment: string;
+  staffId: string;
+  staffEmail: string;
+  staffRole: UserRole;
+  installationId?: string;
+  assignedWarehouseId?: string | null;
+  endpointDigest?: string;
+  deviceLabel: string;
+  deviceFingerprint: string;
+  userAgentSummary: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  active: boolean;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  preferences: AdminPushAlertPreferences;
+  createdAt: string;
+  updatedAt: string;
+  lastTestedAt: string | null;
+}
+
+export type AdminPushDeliveryStatus =
+  | "PENDING"
+  | "PENDING_RETRY"
+  | "ACCEPTED_BY_PUSH_SERVICE"
+  | "FAILED"
+  | "OPENED"
+  | "REVOKED_SKIPPED";
+
+export type AdminPushEventType =
+  | "CONFIRMED_SALE"
+  | "COD_SHIPPING_ADVANCE"
+  | "PAYMENT_INCIDENT"
+  | "TEST_ALERT";
+
+export interface AdminPushPayloadSnapshot {
+  title: string;
+  body: string;
+  tag: string;
+  targetUrl: string;
+  icon: string;
+  badge: string;
+  orderId: string | null;
+  orderNumber: string | null;
+}
+
+export interface AdminPushDelivery {
+  id: string;
+  dedupeKey: string;
+  batchId?: string | null;
+  storeId: "samba_pet";
+  environment: string;
+  subscriptionId: string;
+  staffId: string;
+  deviceLabel: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  eventType: AdminPushEventType;
+  provider: "WOMPI" | "MERCADO_PAGO" | "SYSTEM";
+  status: AdminPushDeliveryStatus;
+  attempts: number;
+  nextRetryAt: string | null;
+  claimedBy?: string | null;
+  claimedUntil?: string | null;
+  transportUncertain?: boolean;
+  httpStatus: number | null;
+  maskedEndpointHost: string;
+  titlePreview: string;
+  hideAmountsApplied: boolean;
+  payloadSnapshot?: AdminPushPayloadSnapshot;
+  lastErrorMasked: string | null;
+  createdAt: string;
+  sentAt: string | null;
+  openedAt: string | null;
+}
+
+export interface AdminPushBatchTestItemResult {
+  subscriptionId: string;
+  deliveryId: string | null;
+  dedupeKey: string | null;
+  deviceLabel: string;
+  staffEmail: string;
+  outcome:
+    | "QUEUED"
+    | "ACCEPTED_BY_PROVIDER"
+    | "PENDING_RETRY"
+    | "OMITTED"
+    | "FAILED"
+    | "UNCERTAIN_TIMEOUT";
+  outcomeLabel: string;
+  httpStatus: number | null;
+  reason: string | null;
+}
+
+export interface AdminPushBatchTestReport {
+  ok: boolean;
+  batchId: string;
+  testRequestId: string;
+  testedAtIso: string;
+  testedAtBogota: string;
+  scope: "ALL_AUTHORIZED" | "OWN_DEVICES";
+  buttonLabel: string;
+  selectedCount: number;
+  acceptedCount: number;
+  pendingRetryCount: number;
+  failedCount: number;
+  omittedCount: number;
+  omittedSummary: string[];
+  results: AdminPushBatchTestItemResult[];
+  emptyGuidance: string | null;
+}
+
+export interface AdminVapidEncryptedBackup {
+  publicKey: string;
+  encryptedPrivateKey: string;
+  subject: string;
+  keyVersion: string;
+  createdAt: string;
+}
+

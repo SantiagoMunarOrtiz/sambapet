@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { evaluateAndProcessAbandonedCarts } from "./abandoned-carts";
 import { commerceDb } from "./db";
 import {
@@ -7,8 +8,15 @@ import {
   expireStaleReservations,
   receivePurchaseOrderStock,
   registerShipmentTrackingEvent,
+  syncPendingMercadoPagoOrdersFromApi,
+  syncPendingWompiOrdersFromApi,
 } from "./engine";
+import {
+  tryAcquirePostgresDistributedLease,
+  updatePostgresDistributedLeaseCursor,
+} from "./postgres";
 import type { ShipmentStatus } from "./types";
+import { dispatchPendingAdminPushAlerts } from "./web-push";
 
 export interface AutomationRuleDefinition {
   id:
@@ -88,6 +96,165 @@ export const DEFAULT_AUTOMATION_RULES: AutomationRuleDefinition[] = [
     enabled: true,
   },
 ];
+
+let inMemoryReconciliationFlight: Promise<SafeReconciliationReport> | null = null;
+
+export interface SafeReconciliationReport {
+  ok: boolean;
+  coalesced: boolean;
+  leaseAcquired: boolean;
+  executedAt: string;
+  expiredReservationsReleased: number;
+  wompi: {
+    syncedCount: number;
+    examinedCount: number;
+    error: string | null;
+  };
+  mercadoPago: {
+    syncedCount: number;
+    error: string | null;
+  };
+  pushAlertsDispatched: number;
+  abandonedCartEmailsSent: number;
+}
+
+/**
+ * Entrega 3.4 Canal 3: Safe Production Reconciliation & Background Worker.
+ * - Runs safely with `/admin` closed (cron, manual sync, or background tick).
+ * - Coalesces simultaneous requests in-process and acquires distributed lease (`tryAcquirePostgresDistributedLease`) with TTL.
+ * - Isolates Wompi vs Mercado Pago failures so an outage/429 on one gateway never blocks the other.
+ * - Never fabricates carrier tracking guides or synthetic orders.
+ */
+export async function runSafeProductionReconciliationWorkflows(options?: {
+  holderId?: string;
+  ttlMs?: number;
+  forceMercadoPago?: boolean;
+}): Promise<SafeReconciliationReport> {
+  if (inMemoryReconciliationFlight) {
+    const shared = await inMemoryReconciliationFlight;
+    return { ...shared, coalesced: true };
+  }
+
+  const runPromise = (async (): Promise<SafeReconciliationReport> => {
+    const executedAt = new Date().toISOString();
+    const holderId = options?.holderId ?? `worker-${crypto.randomUUID().slice(0, 8)}`;
+    const ttlMs = Math.max(2_000, options?.ttlMs ?? 25_000);
+    const leaseKey = "samba_pet:payment_reconciliation_v1";
+
+    // Distributed lease across PostgreSQL instances + local state lease for multi-worker tests
+    const pgLease = await tryAcquirePostgresDistributedLease({
+      leaseKey,
+      holderId,
+      ttlMs,
+    });
+    const localLeaseAcquired = await commerceDb.withTransaction((db) => {
+      if (!db.distributedLeases) db.distributedLeases = {};
+      const nowMs = Date.now();
+      const current = db.distributedLeases[leaseKey];
+      if (current && current.expiresAtMs > nowMs && current.holderId !== holderId) {
+        return false;
+      }
+      db.distributedLeases[leaseKey] = {
+        holderId,
+        expiresAtMs: nowMs + ttlMs,
+      };
+      return true;
+    });
+
+    if (!pgLease.acquired || !localLeaseAcquired) {
+      return {
+        ok: true,
+        coalesced: true,
+        leaseAcquired: false,
+        executedAt,
+        expiredReservationsReleased: 0,
+        wompi: { syncedCount: 0, examinedCount: 0, error: null },
+        mercadoPago: { syncedCount: 0, error: null },
+        pushAlertsDispatched: 0,
+        abandonedCartEmailsSent: 0,
+      };
+    }
+
+    let expiredReservationsReleased = 0;
+    try {
+      expiredReservationsReleased = await expireStaleReservations();
+    } catch {
+      // Non-fatal
+    }
+
+    // 1. Wompi reconciliation (isolated try/catch)
+    let wompiSummary = { syncedCount: 0, examinedCount: 0, error: null as string | null };
+    try {
+      const wompiRes = await syncPendingWompiOrdersFromApi({
+        cursorIso: pgLease.cursorIso,
+      });
+      wompiSummary = {
+        syncedCount: wompiRes.syncedCount,
+        examinedCount: wompiRes.examinedCount,
+        error: wompiRes.error,
+      };
+      if (!wompiRes.batchFailed && wompiRes.nextCursorIso) {
+        await updatePostgresDistributedLeaseCursor({
+          leaseKey,
+          holderId,
+          cursorIso: wompiRes.nextCursorIso,
+        });
+      }
+    } catch (err) {
+      wompiSummary.error = err instanceof Error ? err.message : "Error conciliando Wompi.";
+    }
+
+    // 2. Mercado Pago reconciliation (isolated try/catch — runs even if Wompi failed!)
+    const mpSummary = { syncedCount: 0, error: null as string | null };
+    try {
+      const mpCount = await syncPendingMercadoPagoOrdersFromApi({
+        force: options?.forceMercadoPago ?? true,
+      });
+      mpSummary.syncedCount = mpCount;
+    } catch (err) {
+      mpSummary.error = err instanceof Error ? err.message : "Error conciliando Mercado Pago.";
+    }
+
+    // 3. Dispatch any pending / retryable Web Push notifications
+    let pushAlertsDispatched = 0;
+    try {
+      const pushRes = await dispatchPendingAdminPushAlerts();
+      pushAlertsDispatched = pushRes.accepted;
+    } catch {
+      // Non-fatal
+    }
+
+    // 4. Abandoned cart recovery sequence
+    let abandonedCartEmailsSent = 0;
+    try {
+      const cartRes = await evaluateAndProcessAbandonedCarts({
+        enforceColombiaLegalWindow: true,
+      });
+      abandonedCartEmailsSent = cartRes.emailsSentCount;
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      ok: true,
+      coalesced: false,
+      leaseAcquired: true,
+      executedAt,
+      expiredReservationsReleased,
+      wompi: wompiSummary,
+      mercadoPago: mpSummary,
+      pushAlertsDispatched,
+      abandonedCartEmailsSent,
+    };
+  })();
+
+  inMemoryReconciliationFlight = runPromise;
+  try {
+    return await runPromise;
+  } finally {
+    inMemoryReconciliationFlight = null;
+  }
+}
 
 /**
  * Evaluates and executes all active Enterprise Automation Rules against the current state.

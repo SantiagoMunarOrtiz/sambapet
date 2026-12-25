@@ -45,4 +45,6 @@ next-env.d.ts
 
 # local transactional commerce database
 /.data
+/artifacts
+
 

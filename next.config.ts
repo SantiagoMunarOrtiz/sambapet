@@ -1,15 +1,8 @@
-import crypto from "node:crypto";
 import type { NextConfig } from "next";
-
-const MOTION_BOOTSTRAP_SCRIPT =
-  "try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.classList.add('motion-ok')}catch(e){}";
-const MOTION_SCRIPT_SHA256 = crypto
-  .createHash("sha256")
-  .update(MOTION_BOOTSTRAP_SCRIPT, "utf8")
-  .digest("base64");
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  allowedDevOrigins: ["localhost", "127.0.0.1", "192.168.1.9"],
   turbopack: {
     ...(process.env.VERCEL ? {} : { root: process.cwd() }),
     rules: {
@@ -24,9 +17,7 @@ const nextConfig: NextConfig = {
     formats: ["image/avif", "image/webp"],
     qualities: [60, 75, 85],
     deviceSizes: [640, 828, 1080, 1280, 1600, 1920, 2560],
-    localPatterns: [
-      { pathname: "/**" },
-    ],
+    localPatterns: [{ pathname: "/**" }],
     remotePatterns: [
       { protocol: "https", hostname: "cdn.shopify.com", pathname: "/**" },
     ],
@@ -34,41 +25,9 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        source: "/product/filtro-de-agua",
-        destination: "/products/quavite-chrome-pro",
+        source: "/product/:handle",
+        destination: "/products/:handle",
         permanent: true,
-      },
-      {
-        source: "/products/filtro-de-agua",
-        destination: "/products/quavite-chrome-pro",
-        permanent: true,
-      },
-      {
-        source: "/products/producto-prueba-pasarela-1500",
-        destination: "/products/kit-individual-ecologico-videcol",
-        permanent: false,
-      },
-    ];
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/video/geyser-euro.mp4",
-        destination:
-          "/video/All-Filters.Cl%20__%20Sistema%20de%20agua%20filtrada%20Geyser%20Euro.mp4",
-      },
-      {
-        source: "/video/video2.mp4",
-        destination:
-          "/video/All-Filters.Cl%20__%20Sistema%20de%20agua%20filtrada%20Geyser%20Euro.mp4",
-      },
-      {
-        source: "/video/man-filtering-tap-water.mp4",
-        destination: "/video/Man_filtering_tap_water_1080p_20261027212155.mp4",
-      },
-      {
-        source: "/video/brand-film-1080.mp4",
-        destination: "/video/Man_filtering_tap_water_1080p_20261027212155.mp4",
       },
     ];
   },
@@ -90,17 +49,18 @@ const nextConfig: NextConfig = {
         value: "camera=(), microphone=(), geolocation=(), browsing-topics=(), payment=(self)",
       },
       {
+        // Active CSP without SHA-256 script hashes so Next.js Suspense streaming and ImageSequence hydration are never blocked.
         key: "Content-Security-Policy",
-        value: `${isProd ? "frame-ancestors 'none'; " : ""}base-uri 'self'; object-src 'none'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
+        value: `${isProd ? "frame-ancestors 'none'; " : ""}base-uri 'self'; object-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; report-uri /api/v1/csp-report;`,
       },
       {
+        // Report-Only CSP strictly omits frame-ancestors (invalid in Report-Only), permits dev HMR/eval in non-prod, and reports anomalies to /api/v1/csp-report.
         key: "Content-Security-Policy-Report-Only",
-        value: `frame-ancestors 'none'; default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'sha256-${MOTION_SCRIPT_SHA256}' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src 'self' https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com;`,
+        value: `default-src 'self'; base-uri 'self'; object-src 'none'; worker-src 'self'; manifest-src 'self'; script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' data: blob:; connect-src 'self'${isProd ? "" : " ws: wss: http: https:"} https://*.wompi.co https://*.mercadopago.com https://*.mercadopago.com.co https://api.web3forms.com https://formspree.io https://formsubmit.co; form-action 'self' https://checkout.wompi.co https://*.mercadopago.com.co https://*.mercadopago.com; report-uri /api/v1/csp-report;`,
       },
     ];
 
     const privateNoStoreHeaders = [
-      ...securityHeaders,
       { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
       { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
     ];
@@ -155,7 +115,7 @@ const nextConfig: NextConfig = {
         headers: privateNoStoreHeaders,
       },
       {
-        // Image-sequence frames and the brand film are content-addressed by filename.
+        // Image-sequence frames and industrial plant videos are content-addressed by filename.
         source: "/:dir(sequence|video)/:path*",
         headers: [
           ...securityHeaders,

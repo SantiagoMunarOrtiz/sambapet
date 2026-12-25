@@ -333,3 +333,25 @@ h6 {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Static zero-CPU shipping summary & interaction-only edge controls (zero infinite animations) */
+.animate-samba-marquee {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.animate-samba-edge-pulse {
+  opacity: 0.84;
+  transition:
+    opacity 0.18s ease,
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.animate-samba-edge-pulse:hover,
+.animate-samba-edge-pulse:focus-visible,
+.animate-samba-edge-pulse:active {
+  opacity: 1;
+}
+

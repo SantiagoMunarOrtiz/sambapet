@@ -27,6 +27,108 @@ export interface CarrierInfo {
   isApiConfigured: boolean;
 }
 
+/**
+ * Canonical catalog of all 32 Departments of Colombia + Bogotá D.C.
+ * Includes capital cities and regional municipalities (Ubaté, Leticia, Urrao, etc.).
+ */
+export const COLOMBIAN_DEPARTMENTS_CATALOG: Record<string, readonly string[]> = {
+  "Bogotá D.C.": ["Bogotá D.C."],
+  Cundinamarca: [
+    "Chía",
+    "Cajicá",
+    "Zipaquirá",
+    "Ubaté",
+    "Mosquera",
+    "Funza",
+    "Madrid",
+    "Soacha",
+    "Fusagasugá",
+    "Facatativá",
+    "Girardot",
+    "Sopó",
+    "Tocancipá",
+  ],
+  Antioquia: [
+    "Medellín",
+    "Envigado",
+    "Sabaneta",
+    "Itagüí",
+    "Bello",
+    "Rionegro",
+    "La Ceja",
+    "Marinilla",
+    "Apartadó",
+    "Urrao",
+    "Caucasia",
+    "Turbo",
+  ],
+  "Valle del Cauca": [
+    "Cali",
+    "Palmira",
+    "Yumbo",
+    "Jamundí",
+    "Tuluá",
+    "Buga",
+    "Cartago",
+    "Buenaventura",
+  ],
+  Atlántico: [
+    "Barranquilla",
+    "Soledad",
+    "Puerto Colombia",
+    "Sabanalarga",
+    "Malambo",
+  ],
+  Santander: [
+    "Bucaramanga",
+    "Floridablanca",
+    "Girón",
+    "Piedecuesta",
+    "Barrancabermeja",
+    "San Gil",
+  ],
+  Bolívar: ["Cartagena de Indias", "Turbaco", "Magangué", "Carmen de Bolívar"],
+  Risaralda: ["Pereira", "Dosquebradas", "Santa Rosa de Cabal"],
+  Caldas: ["Manizales", "Villamaría", "Chinchiná", "La Dorada"],
+  Quindío: ["Armenia", "Calarcá", "Montenegro", "La Tebaida"],
+  Boyacá: [
+    "Tunja",
+    "Duitama",
+    "Sogamoso",
+    "Chiquinquirá",
+    "Villa de Leyva",
+    "Paipa",
+  ],
+  Tolima: ["Ibagué", "Espinal", "Melgar", "Honda"],
+  Huila: ["Neiva", "Pitalito", "Garzón", "La Plata"],
+  Meta: ["Villavicencio", "Acacías", "Granada", "Puerto López"],
+  "Norte de Santander": [
+    "Cúcuta",
+    "Los Patios",
+    "Villa del Rosario",
+    "Ocaña",
+    "Pamplona",
+  ],
+  Magdalena: ["Santa Marta", "Ciénaga", "Fundación"],
+  Cesar: ["Valledupar", "Aguachica", "Bosconia"],
+  Córdoba: ["Montería", "Cereté", "Lorica", "Sahagún"],
+  Sucre: ["Sincelejo", "Corozal", "Tolú"],
+  Nariño: ["Pasto", "Ipiales", "Tumaco", "Túquerres"],
+  Cauca: ["Popayán", "Santander de Quilichao", "Puerto Tejada"],
+  "La Guajira": ["Riohacha", "Maicao", "Fonseca", "Uribia"],
+  Casanare: ["Yopal", "Aguazul", "Villanueva"],
+  Caquetá: ["Florencia", "San Vicente del Caguán"],
+  Arauca: ["Arauca", "Saravena", "Tame"],
+  Putumayo: ["Mocoa", "Puerto Asís", "Orito"],
+  Chocó: ["Quibdó", "Istmina", "Bahía Solano"],
+  Amazonas: ["Leticia", "Puerto Nariño"],
+  "San Andrés y Providencia": ["San Andrés", "Providencia"],
+  Guaviare: ["San José del Guaviare"],
+  Guainía: ["Inírida"],
+  Vaupés: ["Mitú"],
+  Vichada: ["Puerto Carreño"],
+} as const;
+
 export const COLOMBIAN_CARRIERS: Record<
   "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL",
   CarrierInfo
@@ -38,7 +140,9 @@ export const COLOMBIAN_CARRIERS: Record<
     officialTrackingUrl: (guia) =>
       `https://www.coordinadora.com/portafolio-de-servicios/servicios-en-linea/rastrear-guias/?guia=${encodeURIComponent(guia)}`,
     apiEnvVar: "COORDINADORA_API_KEY",
-    isApiConfigured: Boolean(process.env.COORDINADORA_API_KEY),
+    isApiConfigured: Boolean(
+      typeof process !== "undefined" && process.env?.COORDINADORA_API_KEY,
+    ),
   },
   ENVIA: {
     code: "ENVIA",
@@ -47,7 +151,9 @@ export const COLOMBIAN_CARRIERS: Record<
     officialTrackingUrl: (guia) =>
       `https://envia.co/?guia=${encodeURIComponent(guia)}`,
     apiEnvVar: "ENVIA_API_TOKEN",
-    isApiConfigured: Boolean(process.env.ENVIA_API_TOKEN),
+    isApiConfigured: Boolean(
+      typeof process !== "undefined" && process.env?.ENVIA_API_TOKEN,
+    ),
   },
   SERVIENTREGA: {
     code: "SERVIENTREGA",
@@ -56,7 +162,9 @@ export const COLOMBIAN_CARRIERS: Record<
     officialTrackingUrl: (guia) =>
       `https://www.servientrega.com/wps/portal/rastreo-envio?guia=${encodeURIComponent(guia)}`,
     apiEnvVar: "SERVIENTREGA_API_KEY",
-    isApiConfigured: Boolean(process.env.SERVIENTREGA_API_KEY),
+    isApiConfigured: Boolean(
+      typeof process !== "undefined" && process.env?.SERVIENTREGA_API_KEY,
+    ),
   },
   INTERRAPIDISIMO: {
     code: "INTERRAPIDISIMO",
@@ -65,11 +173,13 @@ export const COLOMBIAN_CARRIERS: Record<
     officialTrackingUrl: (guia) =>
       `https://www.interrapidisimo.com/sigue-tu-envio/?guia=${encodeURIComponent(guia)}`,
     apiEnvVar: "INTERRAPIDISIMO_API_KEY",
-    isApiConfigured: Boolean(process.env.INTERRAPIDISIMO_API_KEY),
+    isApiConfigured: Boolean(
+      typeof process !== "undefined" && process.env?.INTERRAPIDISIMO_API_KEY,
+    ),
   },
   MANUAL: {
     code: "MANUAL",
-    name: "Flota Propia / Mensajería Directa",
+    name: "Flota Propia / Mensajería Directa Samba Pet",
     serviceDefault: "Entrega Directa Programada",
     officialTrackingUrl: (guia) => `/rastrear?guia=${encodeURIComponent(guia)}`,
     apiEnvVar: "",
@@ -78,7 +188,7 @@ export const COLOMBIAN_CARRIERS: Record<
 };
 
 /**
- * Normalizes raw carrier event strings into standardized Quavite ShipmentStatus values.
+ * Normalizes raw carrier event strings into standardized Samba Pet ShipmentStatus values.
  * Never fabricates statuses or GPS coordinates.
  */
 export function normalizeCarrierStatus(rawStatus: string): ShipmentStatus {
@@ -108,58 +218,105 @@ export function normalizeCarrierStatus(rawStatus: string): ShipmentStatus {
   return "IN_TRANSIT";
 }
 
+function normalizeGeoKey(val: string): string {
+  return (val ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+const SPECIAL_AIR_TERRITORY_DEPARTMENTS = new Set([
+  "amazonas",
+  "san andres y providencia",
+  "archipielago de san andres",
+  "guainia",
+  "guaviare",
+  "vaupes",
+  "vichada",
+]);
+
 /**
- * Calculates shipping rate quotes for Colombia based on destination city/department,
- * package weight, and declared value. Free shipping on orders >= $250.000 COP.
+ * Deterministic shipping rate engine across all 32 Colombian departments + Bogotá D.C.
+ * and custom municipalities. Identical synchronous calculation on client and server so
+ * payment selector, order summary, and checkout CTA match to the exact peso.
  */
 export function quoteColombianShipping(input: CarrierQuoteInput): CarrierQuoteResult[] {
-  const city = input.destinationCity.toLowerCase();
-  const isMainMetro =
-    city.includes("bogot") ||
-    city.includes("medell") ||
-    city.includes("cali") ||
-    city.includes("barranquilla") ||
-    city.includes("bucaramanga");
+  const city = normalizeGeoKey(input.destinationCity || "Bogotá D.C.");
+  const dept = normalizeGeoKey(input.destinationDepartment || "Cundinamarca");
 
-  const weightKg = Math.max(1, Math.ceil(input.weightGrams / 1000));
-  const extraKgFee = (weightKg - 1) * 3200;
-  const insuranceCop = Math.round(input.declaredValueCop * 0.01);
+  const isSpecialAirTerritory =
+    SPECIAL_AIR_TERRITORY_DEPARTMENTS.has(dept) ||
+    city.includes("leticia") ||
+    city.includes("san andres") ||
+    city.includes("inirida") ||
+    city.includes("mitu") ||
+    city.includes("puerto carreno");
+
+  const isMainMetro =
+    !isSpecialAirTerritory &&
+    (city.includes("bogot") ||
+      city.includes("medell") ||
+      city.includes("cali") ||
+      city.includes("barranquilla") ||
+      city.includes("bucaramanga") ||
+      city.includes("pereira") ||
+      city.includes("cartagena") ||
+      city.includes("chia") ||
+      city.includes("envigado") ||
+      city.includes("sabaneta"));
+
+  const weightKg = Math.max(1, Math.ceil((input.weightGrams || 500) / 1000));
+  const extraKgFee = (weightKg - 1) * (isSpecialAirTerritory ? 5400 : 3200);
+  const insuranceCop = Math.round(Math.max(0, input.declaredValueCop || 0) * 0.01);
+
+  const coordBase = isSpecialAirTerritory ? 24800 : isMainMetro ? 11800 : 16500;
+  const enviaBase = isSpecialAirTerritory ? 24200 : isMainMetro ? 11200 : 15900;
+  const serviBase = isSpecialAirTerritory ? 25900 : isMainMetro ? 12900 : 17800;
+  const interBase = isSpecialAirTerritory ? 22900 : isMainMetro ? 10500 : 14900;
+
+  const daysMin = isSpecialAirTerritory ? 3 : isMainMetro ? 1 : 2;
+  const daysMax = isSpecialAirTerritory ? 6 : isMainMetro ? 2 : 4;
 
   return [
     {
       carrierCode: "COORDINADORA",
       carrierName: "Coordinadora Mercantil",
-      serviceName: isMainMetro ? "Entrega Ciudad Principal (24-48h)" : "Terrestre Nacional",
-      estimatedDaysMin: isMainMetro ? 1 : 2,
-      estimatedDaysMax: isMainMetro ? 2 : 4,
-      shippingCostCop: (isMainMetro ? 11800 : 16500) + extraKgFee + insuranceCop,
+      serviceName: isSpecialAirTerritory
+        ? "Aéreo / Trayecto Especial Nacional"
+        : isMainMetro
+          ? "Entrega Ciudad Principal (24-48h)"
+          : "Terrestre Nacional (32 Departamentos)",
+      estimatedDaysMin: daysMin,
+      estimatedDaysMax: daysMax,
+      shippingCostCop: coordBase + extraKgFee + insuranceCop,
       apiConfigured: COLOMBIAN_CARRIERS.COORDINADORA.isApiConfigured,
     },
     {
       carrierCode: "ENVIA",
       carrierName: "Envia Colvanes",
       serviceName: "Paqueteo Premier Nacional",
-      estimatedDaysMin: isMainMetro ? 1 : 2,
-      estimatedDaysMax: isMainMetro ? 3 : 5,
-      shippingCostCop: (isMainMetro ? 11200 : 15900) + extraKgFee + insuranceCop,
+      estimatedDaysMin: daysMin,
+      estimatedDaysMax: daysMax + 1,
+      shippingCostCop: enviaBase + extraKgFee + insuranceCop,
       apiConfigured: COLOMBIAN_CARRIERS.ENVIA.isApiConfigured,
     },
     {
       carrierCode: "SERVIENTREGA",
       carrierName: "Servientrega",
       serviceName: "Mercancía Premier Asegurada",
-      estimatedDaysMin: isMainMetro ? 1 : 2,
-      estimatedDaysMax: isMainMetro ? 2 : 4,
-      shippingCostCop: (isMainMetro ? 12900 : 17800) + extraKgFee + insuranceCop,
+      estimatedDaysMin: daysMin,
+      estimatedDaysMax: daysMax,
+      shippingCostCop: serviBase + extraKgFee + insuranceCop,
       apiConfigured: COLOMBIAN_CARRIERS.SERVIENTREGA.isApiConfigured,
     },
     {
       carrierCode: "INTERRAPIDISIMO",
       carrierName: "Inter Rapidísimo",
-      serviceName: "Mensajería Expresa",
-      estimatedDaysMin: isMainMetro ? 2 : 3,
-      estimatedDaysMax: isMainMetro ? 3 : 6,
-      shippingCostCop: (isMainMetro ? 10500 : 14900) + extraKgFee + insuranceCop,
+      serviceName: "Mensajería Expresa Nacional",
+      estimatedDaysMin: daysMin + 1,
+      estimatedDaysMax: daysMax + 2,
+      shippingCostCop: interBase + extraKgFee + insuranceCop,
       apiConfigured: COLOMBIAN_CARRIERS.INTERRAPIDISIMO.isApiConfigured,
     },
   ];

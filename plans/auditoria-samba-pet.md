@@ -87,7 +87,7 @@ Para pasar del entorno Sandbox/Vista Previa actual a recaudación bancaria real 
 1. **Datos Jurídicos y Tributarios Definitivos (RUT DIAN):**
    - Confirmar el NIT definitivo y dirección fiscal exacta de **SAMBA PET S.A.S.** (configurable mediante `NEXT_PUBLIC_COMPANY_LEGAL_NAME` y `NEXT_PUBLIC_COMPANY_NIT` en `.env.local`, actualmente preconfigurado como `SAMBA PET S.A.S. · NIT 901.782.450-3`).
 2. **Credenciales de Producción Propias en Pasarelas de Pago:**
-   - Llaves propias de Wompi Bancolombia a nombre de Samba Pet (`NEXT_PUBLIC_WOMPI_PUBLIC_KEY=pub_prod_...`, `WOMPI_PRIVATE_KEY=prv_prod_...`, `WOMPI_INTEGRITY_SECRET=prod_integrity_...`, `WOMPI_EVENTS_SECRET=prod_events_...`) y/o `MERCADOPAGO_ACCESS_TOKEN` propio.
+   - Llave pública oficial de Wompi Bancolombia de Samba Pet ya configurada (`NEXT_PUBLIC_WOMPI_PUBLIC_KEY=pub_prod_dTPRUzaX50ZXQF4CJnzHpZO01Kqm3TjH`), dejando listos los 3 espacios restantes de las 4 llaves oficiales de Wompi: `WOMPI_PRIVATE_KEY=prv_prod_...`, `WOMPI_INTEGRITY_SECRET=prod_integrity_...` y `WOMPI_EVENTS_SECRET=prod_events_...`. URL de eventos webhook: `/api/v1/webhooks/payments`.
 3. **Línea Oficial de WhatsApp y Dominio DNS:**
    - Número definitivo de WhatsApp Business de atención a tutores y distribuidores de Samba Pet (`NEXT_PUBLIC_WHATSAPP_PHONE`) y dominio público definitivo (`NEXT_PUBLIC_SITE_URL`, ej. `https://www.sambapet.co`).
 4. **Fotografías Oficiales Adicionales (Si se amplía el catálogo):**

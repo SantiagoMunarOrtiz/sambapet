@@ -41,6 +41,7 @@ async function OrderTraceabilityContent({
       <AdminLoginGate
         hostAllowed={portalState.hostAllowed}
         hostBlockedReason={portalState.hostBlockedReason}
+        returnToPath={`/admin/orders/${encodeURIComponent(decodeURIComponent(id))}`}
       />
     );
   }
@@ -319,7 +320,10 @@ async function OrderTraceabilityContent({
                     </h3>
                   </div>
                   <span className="font-mono text-[11px] text-[#273447]">
-                    {new Date(entry.timestamp).toLocaleString("es-CO")} · Actor:{" "}
+                    {new Date(entry.timestamp).toLocaleString("es-CO", {
+                      timeZone: "UTC",
+                    })}{" "}
+                    · Actor:{" "}
                     <strong className="text-[#192B46]">{entry.actor}</strong>
                   </span>
                 </div>

@@ -33,11 +33,17 @@ ADMIN_MASTER_EMAIL=admin@quavite.co
 ADMIN_MASTER_PASSWORD=<strong-production-password>
 ADMIN_SECURITY_PIN=<6-digit-pin>
 
-# Wompi Colombia Live Credentials
-NEXT_PUBLIC_WOMPI_PUBLIC_KEY=pub_prod_xxxxxxxxxxxxxxxxxxxxxxxx
+# Wompi Colombia Live Credentials — SAMBA PET S.A.S.
+WOMPI_ENVIRONMENT=production
+WOMPI_LIVE_PAYMENTS_AUTHORIZED=true
+NEXT_PUBLIC_WOMPI_PUBLIC_KEY=pub_prod_dTPRUzaX50ZXQF4CJnzHpZO01Kqm3TjH
 WOMPI_PRIVATE_KEY=prv_prod_xxxxxxxxxxxxxxxxxxxxxxxx
 WOMPI_INTEGRITY_SECRET=prod_integrity_xxxxxxxxxxxxxxxxxxxxxxxx
 WOMPI_EVENTS_SECRET=prod_events_xxxxxxxxxxxxxxxxxxxxxxxx
+
+# Mercado Libre / Mercado Pago Live Credentials — SAMBA PET S.A.S.
+MERCADOPAGO_ACCESS_TOKEN=APP_USR-xxxxxxxxxxxxxxxxxxxxxxxx
+MERCADOPAGO_WEBHOOK_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # Transactional Email Provider (Resend or SendGrid)
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxx

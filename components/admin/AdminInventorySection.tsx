@@ -10,7 +10,11 @@ import {
   type MovementCategory,
   type Warehouse,
 } from "@/lib/commerce/types";
-import { getWaterFilterFirstPriorityScore } from "@/lib/utils";
+import {
+  computeInventoryRowAccounting,
+  getWaterFilterFirstPriorityScore,
+} from "@/lib/utils";
+export { computeInventoryRowAccounting };
 
 export type GuidedStockActionType =
   | "ENTRY"
@@ -50,6 +54,11 @@ function cop(amount: number): string {
   return `$${Math.round(amount).toLocaleString("es-CO")} COP`;
 }
 
+/**
+ * Entrega 3.5: Authoritative inventory accounting breakdown per SKU and warehouse:
+ *   noDisponibles = damaged + qualityControl + safetyStock (never double-counts reserved!)
+ *   existencias   = disponibles + reservadas + comprometidas + noDisponibles (=== onHand)
+ */
 export function getInventoryStatusInfo(available: number, reorderPoint: number): {
   code: "AVAILABLE" | "LOW_STOCK" | "OUT_OF_STOCK";
   label: "Disponible" | "Stock bajo" | "Agotado";
@@ -244,12 +253,12 @@ export function AdminInventorySection({
       const variant = product?.variants.find((v) => v.id === lvl.variantId);
       const warehouse = warehouses.find((w) => w.id === lvl.warehouseId);
       const businessLine: BusinessLine = product?.businessLine ?? "WATER_FILTERS";
-      const reservedTotal = lvl.committed + lvl.reserved;
-      const statusInfo = getInventoryStatusInfo(lvl.available, lvl.reorderPoint);
+      const accounting = computeInventoryRowAccounting(lvl);
+      const statusInfo = getInventoryStatusInfo(accounting.disponibles, lvl.reorderPoint);
       const imageUrl =
         variant?.imageUrl ||
         product?.images[0]?.url ||
-        "/images/products/quavite-chrome-1.webp";
+        "/images/products/IMG_7046.webp";
 
       return {
         level: lvl,
@@ -262,10 +271,11 @@ export function AdminInventorySection({
         reference: product?.reference ?? lvl.sku,
         category: product?.category ?? "General",
         imageUrl,
-        existencias: lvl.onHand,
-        reservadas: reservedTotal,
-        disponibles: lvl.available,
-        noDisponibles: lvl.unavailable,
+        existencias: accounting.existencias,
+        reservadas: accounting.reservadas,
+        comprometidas: accounting.comprometidas,
+        disponibles: accounting.disponibles,
+        noDisponibles: accounting.noDisponibles,
         stockMinimo: lvl.reorderPoint,
         statusInfo,
       };
@@ -496,7 +506,7 @@ export function AdminInventorySection({
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#047857]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF8F0] px-3 py-1 text-xs font-bold text-[#192B46]">
               📦 Control de Inventario en Tiempo Real
             </span>
             <h3 className="mt-2 text-lg font-bold text-slate-900 sm:text-xl">
@@ -523,7 +533,7 @@ export function AdminInventorySection({
                   <button
                     type="button"
                     onClick={() => openGuidedModal("ENTRY")}
-                    className="rounded-xl bg-[#047857] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#065F46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+                    className="rounded-xl bg-[#192B46] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#111E33] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#192B46]"
                   >
                     + Registrar entrada
                   </button>
@@ -556,11 +566,11 @@ export function AdminInventorySection({
 
         {/* Resumen Rápido de Unidades */}
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5]/70 p-3.5">
-            <span className="text-xs font-semibold text-[#047857]">
+          <div className="rounded-xl border border-emerald-200 bg-[#FFF8F0]/70 p-3.5">
+            <span className="text-xs font-semibold text-[#192B46]">
               Disponibles para vender
             </span>
-            <p className="mt-1 font-mono text-2xl font-bold text-[#047857]">
+            <p className="mt-1 font-mono text-2xl font-bold text-[#192B46]">
               {summaryStats.totalDisponibles} uds
             </p>
             <p className="mt-0.5 text-[11px] text-emerald-900">
@@ -654,7 +664,7 @@ export function AdminInventorySection({
             <button
               type="button"
               onClick={() => setShowGlossary((v) => !v)}
-              className="text-xs font-semibold text-[#047857] hover:underline"
+              className="text-xs font-semibold text-[#192B46] hover:underline"
             >
               {showGlossary ? "Ocultar explicación" : "Ver explicación"}
             </button>
@@ -671,10 +681,10 @@ export function AdminInventorySection({
               </div>
               <div className="rounded-lg border border-slate-200/80 bg-white p-3">
                 <strong className="text-blue-900">2. Reservadas:</strong> Unidades apartadas cuando un cliente hace un pedido. Si el pedido se despacha, se descuentan de Existencias; si se cancela o expira, vuelven a{" "}
-                <span className="font-semibold text-[#047857]">Disponibles para vender</span>.
+                <span className="font-semibold text-[#192B46]">Disponibles para vender</span>.
               </div>
               <div className="rounded-lg border border-slate-200/80 bg-white p-3">
-                <strong className="text-[#047857]">3. Disponibles para vender:</strong> Son las unidades libres que tu tienda pública ofrece a los compradores. El checkout impide compras por encima de este número.
+                <strong className="text-[#192B46]">3. Disponibles para vender:</strong> Son las unidades libres que tu tienda pública ofrece a los compradores. El checkout impide compras por encima de este número.
               </div>
               <div className="rounded-lg border border-slate-200/80 bg-white p-3">
                 <strong className="text-amber-900">4. Devoluciones y Stock mínimo:</strong> Un reembolso de dinero no suma stock automáticamente. Solo cuando registras una devolución física sellada vuelve a estar disponible; si llega abierta o dañada, pasa a cuarentena/no disponible.
@@ -721,7 +731,7 @@ export function AdminInventorySection({
                 setCategoryFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
             >
               <option value="ALL">Todas las categorías</option>
               {categories.map((cat) => (
@@ -747,7 +757,7 @@ export function AdminInventorySection({
                 setLocalStatusFilter(e.target.value as InventoryStatusFilter);
                 setCurrentPage(1);
               }}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
             >
               <option value="ALL">Todos los estados</option>
               <option value="AVAILABLE">Disponible</option>
@@ -770,7 +780,7 @@ export function AdminInventorySection({
                 setWarehouseFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
             >
               <option value="ALL">Todas las bodegas</option>
               {warehouses.map((w) => (
@@ -792,9 +802,9 @@ export function AdminInventorySection({
               id="inv-sort-by"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as InventorySortField)}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
             >
-              <option value="PRIORITY">💧 Prioridad: Filtro de agua primero</option>
+              <option value="PRIORITY">🐾 Prioridad: Alimento canino primero</option>
               <option value="AVAILABLE_ASC">Menor disponibilidad primero</option>
               <option value="AVAILABLE_DESC">Mayor disponibilidad primero</option>
               <option value="NAME_ASC">Nombre de producto (A - Z)</option>
@@ -808,8 +818,8 @@ export function AdminInventorySection({
             {(
               [
                 { id: "ALL", label: "Todas las líneas" },
-                { id: "WATER_FILTERS", label: "💧 Filtros de agua" },
-                { id: "ECOLOGICAL_PRODUCTS", label: "🌱 Desechables ecológicos" },
+                { id: "WATER_FILTERS", label: "🐾 Alimento Seco y Nutrición" },
+                { id: "ECOLOGICAL_PRODUCTS", label: "🐾 Snacks y Galletas" },
               ] as const
             ).map((lineTab) => (
               <button
@@ -821,7 +831,7 @@ export function AdminInventorySection({
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   businessLineFilter === lineTab.id
-                    ? "bg-[#047857] text-white"
+                    ? "bg-[#192B46] text-white"
                     : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                 }`}
               >
@@ -882,7 +892,7 @@ export function AdminInventorySection({
                 onClearExternalFilter?.();
                 setCurrentPage(1);
               }}
-              className="mt-4 rounded-xl bg-[#047857] px-4 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+              className="mt-4 rounded-xl bg-[#192B46] px-4 py-2 text-xs font-bold text-white hover:bg-[#111E33]"
             >
               Ver todo el inventario
             </button>
@@ -905,15 +915,24 @@ export function AdminInventorySection({
                     </th>
                     <th
                       className="pb-3 text-right font-bold"
-                      title="Unidades apartadas en pedidos activos"
+                      title="Checkout confirmado con pago aún pendiente (30 min)"
                     >
                       Reservadas
                       <span className="block text-[10px] font-normal text-slate-400">
-                        En pedidos activos
+                        Pago pendiente
                       </span>
                     </th>
                     <th
-                      className="pb-3 text-right font-bold text-[#047857]"
+                      className="pb-3 text-right font-bold"
+                      title="Pago confirmado pendientes de despacho físico"
+                    >
+                      Comprometidas
+                      <span className="block text-[10px] font-normal text-slate-400">
+                        Pagadas por despachar
+                      </span>
+                    </th>
+                    <th
+                      className="pb-3 text-right font-bold text-[#192B46]"
                       title="Unidades libres para vender en la tienda"
                     >
                       Disponibles para vender
@@ -952,7 +971,7 @@ export function AdminInventorySection({
                             <button
                               type="button"
                               onClick={() => setDetailLevelId(row.level.id)}
-                              className="text-left font-bold text-slate-900 hover:text-[#047857] hover:underline"
+                              className="text-left font-bold text-slate-900 hover:text-[#192B46] hover:underline"
                             >
                               {row.productName}
                             </button>
@@ -989,12 +1008,16 @@ export function AdminInventorySection({
                         )}
                       </td>
 
-                      <td className="py-3.5 text-right font-mono text-sm font-semibold text-blue-800">
+                      <td className="py-3.5 text-right font-mono text-sm font-semibold text-amber-800">
                         {row.reservadas}
                       </td>
 
+                      <td className="py-3.5 text-right font-mono text-sm font-semibold text-blue-800">
+                        {row.comprometidas}
+                      </td>
+
                       <td className="py-3.5 text-right">
-                        <span className="inline-block rounded-lg bg-[#ECFDF5] px-2.5 py-1 font-mono text-sm font-bold text-[#047857]">
+                        <span className="inline-block rounded-lg bg-[#FFF8F0] px-2.5 py-1 font-mono text-sm font-bold text-[#192B46]">
                           {row.disponibles} uds
                         </span>
                       </td>
@@ -1021,7 +1044,7 @@ export function AdminInventorySection({
                                 });
                                 setEditingMinStockLevelId(null);
                               }}
-                              className="rounded bg-[#047857] px-2 py-1 text-[10px] font-bold text-white"
+                              className="rounded bg-[#192B46] px-2 py-1 text-[10px] font-bold text-white"
                             >
                               Guardar
                             </button>
@@ -1068,7 +1091,7 @@ export function AdminInventorySection({
                                     row.level.warehouseId,
                                   )
                                 }
-                                className="rounded-lg bg-[#047857] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#065F46]"
+                                className="rounded-lg bg-[#192B46] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#111E33]"
                               >
                                 + Registrar entrada
                               </button>
@@ -1170,7 +1193,7 @@ export function AdminInventorySection({
                         <button
                           type="button"
                           onClick={() => setDetailLevelId(row.level.id)}
-                          className="text-left text-xs font-bold text-slate-900 hover:text-[#047857]"
+                          className="text-left text-xs font-bold text-slate-900 hover:text-[#192B46]"
                         >
                           {row.productName}
                         </button>
@@ -1201,11 +1224,11 @@ export function AdminInventorySection({
                         {row.reservadas}
                       </strong>
                     </div>
-                    <div className="rounded-lg bg-[#ECFDF5] py-0.5">
-                      <span className="block text-[10px] font-semibold text-[#047857]">
+                    <div className="rounded-lg bg-[#FFF8F0] py-0.5">
+                      <span className="block text-[10px] font-semibold text-[#192B46]">
                         Disponibles
                       </span>
-                      <strong className="font-mono text-sm font-bold text-[#047857]">
+                      <strong className="font-mono text-sm font-bold text-[#192B46]">
                         {row.disponibles}
                       </strong>
                     </div>
@@ -1229,7 +1252,7 @@ export function AdminInventorySection({
                               row.level.warehouseId,
                             )
                           }
-                          className="flex-1 rounded-xl bg-[#047857] px-3 py-2 text-center text-xs font-bold text-white"
+                          className="flex-1 rounded-xl bg-[#192B46] px-3 py-2 text-center text-xs font-bold text-white"
                         >
                           + Registrar entrada
                         </button>
@@ -1382,13 +1405,13 @@ export function AdminInventorySection({
                   return (
                     <tr key={m.id}>
                       <td className="py-2.5 font-mono text-[11px] text-slate-500">
-                        {new Date(m.timestamp).toLocaleString("es-CO")}
+                        {new Date(m.timestamp).toLocaleString("es-CO", { timeZone: "UTC" })}
                       </td>
                       <td className="py-2.5">
                         <strong className="text-slate-900">
                           {m.productTitle ?? prod?.title ?? m.sku}
                         </strong>
-                        <span className="block font-mono text-[11px] text-[#047857]">
+                        <span className="block font-mono text-[11px] text-[#192B46]">
                           SKU: {m.sku} · Bodega: {m.warehouseId}
                         </span>
                       </td>
@@ -1417,7 +1440,7 @@ export function AdminInventorySection({
                       <td className="py-2.5 text-slate-700">
                         {m.reason}
                         {m.relatedDocumentRef && (
-                          <span className="ml-1.5 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#047857]">
+                          <span className="ml-1.5 rounded bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#192B46]">
                             Ref: {m.relatedDocumentRef}
                           </span>
                         )}
@@ -1447,7 +1470,7 @@ export function AdminInventorySection({
           <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
-                <span className="rounded-full bg-[#ECFDF5] px-3 py-1 text-[11px] font-bold text-[#047857]">
+                <span className="rounded-full bg-[#FFF8F0] px-3 py-1 text-[11px] font-bold text-[#192B46]">
                   {effectiveModal.actionType === "ENTRY"
                     ? "1 · Registrar entrada de mercancía"
                     : effectiveModal.actionType === "MANUAL_EXIT"
@@ -1591,7 +1614,7 @@ export function AdminInventorySection({
                         }}
                         className={`rounded-xl border p-2.5 text-left text-xs transition-colors ${
                           adjustmentSubMode === opt.id
-                            ? "border-[#047857] bg-[#ECFDF5] text-slate-900"
+                            ? "border-[#192B46] bg-[#FFF8F0] text-slate-900"
                             : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
                         }`}
                       >
@@ -1614,11 +1637,11 @@ export function AdminInventorySection({
                       onClick={() => setReturnSubMode("RETURN_RESTOCK")}
                       className={`rounded-xl border p-3 text-left text-xs ${
                         returnSubMode === "RETURN_RESTOCK"
-                          ? "border-[#047857] bg-[#ECFDF5] text-slate-900"
+                          ? "border-[#192B46] bg-[#FFF8F0] text-slate-900"
                           : "border-slate-200 bg-slate-50 text-slate-600"
                       }`}
                     >
-                      <strong className="block text-[#047857]">
+                      <strong className="block text-[#192B46]">
                         ✓ En buen estado / Sellado
                       </strong>
                       <span className="mt-0.5 block text-[11px]">
@@ -1666,7 +1689,7 @@ export function AdminInventorySection({
                     min={0}
                     value={modalQty}
                     onChange={(e) => setModalQty(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-bold text-slate-900 focus:border-[#047857] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-bold text-slate-900 focus:border-[#192B46] focus:outline-none"
                   />
                 </div>
 
@@ -1683,7 +1706,7 @@ export function AdminInventorySection({
                     value={modalReference}
                     onChange={(e) => setModalReference(e.target.value)}
                     placeholder="Ej. FAC-1042, ORD-2026-000001, PO-2026..."
-                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1702,13 +1725,13 @@ export function AdminInventorySection({
                   value={modalReason}
                   onChange={(e) => setModalReason(e.target.value)}
                   placeholder="Explica brevemente por qué realizas este movimiento..."
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#047857] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-[#192B46] focus:outline-none"
                 />
               </div>
 
               {/* VISTA PREVIA OBLIGATORIA: CANTIDAD ANTERIOR → CANTIDAD RESULTANTE */}
-              <div className="rounded-2xl border border-emerald-700/30 bg-[#ECFDF5]/60 p-4">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#047857]">
+              <div className="rounded-2xl border border-emerald-700/30 bg-[#FFF8F0]/60 p-4">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#192B46]">
                   Vista previa antes de guardar (Anterior → Resultante)
                 </p>
                 <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
@@ -1720,7 +1743,7 @@ export function AdminInventorySection({
                       <span className="text-xs text-slate-400 line-through">
                         {modalPreview.prevAvailable} uds
                       </span>
-                      <span className="text-base font-bold text-[#047857]">
+                      <span className="text-base font-bold text-[#192B46]">
                         → {modalPreview.nextAvailable} uds
                       </span>
                     </div>
@@ -1796,7 +1819,7 @@ export function AdminInventorySection({
                       closeGuidedModal();
                     }
                   }}
-                  className="rounded-xl bg-[#047857] px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#065F46] disabled:opacity-50"
+                  className="rounded-xl bg-[#192B46] px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#111E33] disabled:opacity-50"
                 >
                   {isPending ? "Guardando movimiento..." : "✓ Confirmar y guardar en inventario"}
                 </button>
@@ -1859,11 +1882,11 @@ export function AdminInventorySection({
 
             {/* Desglose de Cantidades del Producto */}
             <div className="mt-4 grid gap-3 sm:grid-cols-5">
-              <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5] p-3">
-                <span className="text-[11px] font-semibold text-[#047857]">
+              <div className="rounded-xl border border-emerald-200 bg-[#FFF8F0] p-3">
+                <span className="text-[11px] font-semibold text-[#192B46]">
                   Disponibles para vender
                 </span>
-                <p className="mt-1 font-mono text-xl font-bold text-[#047857]">
+                <p className="mt-1 font-mono text-xl font-bold text-[#192B46]">
                   {detailRow.disponibles} uds
                 </p>
               </div>
@@ -1914,7 +1937,7 @@ export function AdminInventorySection({
                     setDetailLevelId(null);
                     openGuidedModal("ENTRY", vId, wId);
                   }}
-                  className="rounded-xl bg-[#047857] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#065F46]"
+                  className="rounded-xl bg-[#192B46] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#111E33]"
                 >
                   + Registrar entrada
                 </button>
@@ -1975,7 +1998,7 @@ export function AdminInventorySection({
                     >
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#047857]">
+                          <span className="rounded bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#192B46]">
                             {m.reference}
                           </span>
                           <strong className="text-slate-900">
@@ -1990,7 +2013,7 @@ export function AdminInventorySection({
                         <p className="mt-1 text-slate-700">{m.reason}</p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           Por: <strong>{m.userResponsible}</strong> ·{" "}
-                          {new Date(m.timestamp).toLocaleString("es-CO")} · Bodega:{" "}
+                          {new Date(m.timestamp).toLocaleString("es-CO", { timeZone: "UTC" })} · Bodega:{" "}
                           {m.warehouseId}
                         </p>
                       </div>

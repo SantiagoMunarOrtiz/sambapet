@@ -1,6 +1,8 @@
 "use server";
 
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import {
@@ -10,6 +12,8 @@ import {
   upsertPersistentCartSession,
 } from "@/lib/commerce/abandoned-carts";
 import {
+  ADMIN_MFA_CHALLENGE_COOKIE_NAME,
+  ADMIN_SESSION_COOKIE_NAME,
   assertEffectiveModuleAction,
   assertExecutiveAdminPermission,
   assertOwnerPermission,
@@ -28,17 +32,21 @@ import {
   recordLoginAttempt,
   resolveEffectiveRolePermissions,
   revokeSessionToken,
+  signMfaChallengeToken,
   signSessionToken,
   validateActiveStaffSession,
   verifyAdminLoginCredentials,
+  verifyMfaChallengeToken,
   verifyPasswordScrypt,
   verifySessionToken,
+  verifyTotpCodeWithReplayProtection,
   type AdminSession,
 } from "@/lib/commerce/auth";
 import {
   DEFAULT_AUTOMATION_RULES,
   runAutomationWorkflows,
   runFullEndToEndAutomationPipeline,
+  runSafeProductionReconciliationWorkflows,
 } from "@/lib/commerce/automation";
 import { quoteColombianShipping } from "@/lib/commerce/carriers";
 import {
@@ -78,6 +86,7 @@ import {
   getOrderCompleteTraceability,
   getPublishedReviewsAndSummary,
   importAuthenticCustomerReviews,
+  isRetiredOrBlockedPresentation,
   lookupPublicOrderTracking,
   markPaymentDisbursedToBank,
   moderateCustomerReview,
@@ -103,12 +112,22 @@ import {
   updateCustomerTierRecord,
   updateInventoryLowStockThreshold,
   updateOrderFulfillmentLifecycle,
+  updateShipmentTrackingGuide,
   upsertCustomRoleDefinition,
   upsertStaffAccount,
   verifyAndSyncTransactionFromMercadoPagoApi,
   verifyAndSyncTransactionFromWompiApi,
   verifyCustomerPurchaseEligibility,
 } from "@/lib/commerce/engine";
+import { generateLocalQrSvgDataUri } from "@/lib/commerce/qr-svg";
+import {
+  dispatchPendingAdminPushAlerts,
+  getPublicVapidKeyOnly,
+  inspectAdminPushTestTargets,
+  sendBatchTestAdminPushAlerts,
+  sendTestAdminPushAlert,
+  upsertAdminPushSubscription,
+} from "@/lib/commerce/web-push";
 import {
   buildAbandonedCartRecoveryEmailTemplate,
   sendTransactionalEmail,
@@ -123,6 +142,7 @@ import {
 import type {
   AbandonedCartConfig,
   AdminModuleId,
+  AdminPushAlertPreferences,
   BusinessLine,
   CodCarrierSettlementStatus,
   CodConfirmationStatus,
@@ -143,7 +163,7 @@ import type {
 import { site } from "@/lib/utils/site";
 import { clearCartAction } from "./cart";
 
-const ADMIN_SESSION_COOKIE = "quavite_admin_session";
+const ADMIN_SESSION_COOKIE = ADMIN_SESSION_COOKIE_NAME;
 
 function safeRevalidatePaths(...paths: string[]) {
   for (const p of paths) {
@@ -281,10 +301,7 @@ export async function loginAdminAction(input: {
   const matched = staffAccounts.find(
     (s) =>
       s.email.trim().toLowerCase() === normalizedEmail ||
-      (s.id === CANONICAL_OWNER_ID &&
-        (normalizedEmail === "munarsantiago1@gmail.com" ||
-          normalizedEmail === "admin@quavite.co" ||
-          normalizedEmail === "admin@videcol.co")),
+      (s.id === CANONICAL_OWNER_ID && normalizedEmail === "admin@sambapet.co"),
   );
 
   // VULN-06: Check durable PostgreSQL account lockout
@@ -295,16 +312,7 @@ export async function loginAdminAction(input: {
     );
     return {
       ok: false,
-      error: `Cuenta bloqueada temporalmente en PostgreSQL por múltiples intentos fallidos. Intenta en ${remMin} minutos.`,
-    };
-  }
-
-  // VULN-03: Block direct loginAdminAction invocation if account has not yet confirmed TOTP
-  if (matched && !matched.totpConfirmed && !matched.totpSecret) {
-    return {
-      ok: false,
-      error:
-        "Debes completar primero la vinculación en 2 pasos con Microsoft Authenticator antes de iniciar sesión.",
+      error: `Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intenta en ${remMin} minutos.`,
     };
   }
 
@@ -317,10 +325,7 @@ export async function loginAdminAction(input: {
       const target = (db.staffAccounts ?? []).find(
         (s) =>
           s.email.trim().toLowerCase() === normalizedEmail ||
-          (s.id === CANONICAL_OWNER_ID &&
-            (normalizedEmail === "munarsantiago1@gmail.com" ||
-              normalizedEmail === "admin@quavite.co" ||
-              normalizedEmail === "admin@videcol.co")),
+          (s.id === CANONICAL_OWNER_ID && normalizedEmail === "admin@sambapet.co"),
       );
       if (target) {
         target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
@@ -406,9 +411,9 @@ export async function loginAdminAction(input: {
 }
 
 /**
- * Step 1 of 2-Factor Admin Login:
- * Verifies Email + Password ONLY using constant-time scrypt verification (VULN-02),
- * enforces durable PostgreSQL account lockout (VULN-06), and NEVER returns currentCodePreview over the network.
+ * Step 1 of 2-Factor Zero-Trust Admin Login:
+ * Verifies Email + Password ONLY using constant-time scrypt verification,
+ * enforces durable account lockout after 5 failures, and NEVER exposes a public QR or TOTP secret.
  */
 export async function verifyAdminPasswordStep1Action(input: {
   email: string;
@@ -416,23 +421,15 @@ export async function verifyAdminPasswordStep1Action(input: {
 }): Promise<
   | {
       ok: true;
-      step: "ENROLL_TOTP";
-      email: string;
-      name: string;
-      role: UserRole;
-      secret: string;
-      otpauthUri: string;
-    }
-  | {
-      ok: true;
       step: "VERIFY_TOTP";
       email: string;
       name: string;
       role: UserRole;
+      totpEnrolled: boolean;
     }
   | { ok: false; error: string }
 > {
-  const { ip, host } = await getClientIpAndHost();
+  const { ip, host, isHttps, userAgent } = await getClientIpAndHost();
   const hostCheck = isAdminHostAllowed(host);
   if (!hostCheck.allowed) {
     return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
@@ -453,10 +450,7 @@ export async function verifyAdminPasswordStep1Action(input: {
   const matchedStaff = staffAccounts.find(
     (s) =>
       s.email.trim().toLowerCase() === cleanEmail ||
-      (s.id === CANONICAL_OWNER_ID &&
-        (cleanEmail === "munarsantiago1@gmail.com" ||
-          cleanEmail === "admin@quavite.co" ||
-          cleanEmail === "admin@videcol.co")),
+      (s.id === CANONICAL_OWNER_ID && cleanEmail === "admin@sambapet.co"),
   );
 
   if (!matchedStaff || !matchedStaff.active) {
@@ -467,7 +461,6 @@ export async function verifyAdminPasswordStep1Action(input: {
     };
   }
 
-  // VULN-06: Check durable PostgreSQL account lockout
   if (
     matchedStaff.lockedUntil &&
     new Date(matchedStaff.lockedUntil).getTime() > Date.now()
@@ -485,9 +478,8 @@ export async function verifyAdminPasswordStep1Action(input: {
   const expectedPass =
     matchedStaff.password?.trim() ||
     process.env.ADMIN_MASTER_PASSWORD?.trim() ||
-    "QuaviteAdmin2026!";
+    "SambaPetAdmin2026!";
 
-  // VULN-02 & VULN-07B: Constant-time scrypt password verification
   const passOk = verifyPasswordScrypt(cleanPass, expectedPass);
 
   if (!passOk) {
@@ -515,48 +507,275 @@ export async function verifyAdminPasswordStep1Action(input: {
     };
   }
 
-  // If the account already confirmed its TOTP authenticator, proceed to Step 2 (enter 6-digit TOTP code)
-  if (matchedStaff.totpConfirmed && matchedStaff.totpSecret) {
+  const totpEnrolled = Boolean(
+    (matchedStaff.totpAuthenticatorEnrolled ?? matchedStaff.totpConfirmed) &&
+      matchedStaff.totpSecret,
+  );
+  if (matchedStaff.totpDecryptionIncidentAt && totpEnrolled) {
     return {
-      ok: true,
-      step: "VERIFY_TOTP",
-      email: matchedStaff.email,
-      name: matchedStaff.name,
-      role: matchedStaff.role,
+      ok: false,
+      error:
+        "Incidencia de cifrado MFA detectada: no fue posible descifrar la semilla activa con las llaves del entorno. La semilla se conservó intacta; verifica TOTP_ENCRYPTION_KEY / ADMIN_SESSION_SECRET.",
     };
   }
 
-  // First login: prepare TOTP secret & QR URI for Microsoft Authenticator / Google Authenticator
-  const prep = await prepareOrConfirmStaffTotpEnrollment({
-    staffId: matchedStaff.id,
-    email: matchedStaff.email,
-    mode: "PREPARE",
-    actorUserId: matchedStaff.id,
-    actorEmail: matchedStaff.email,
-    actorRole: matchedStaff.role,
-  });
-
-  if (prep.mode !== "PREPARE") {
-    return { ok: false, error: "No fue posible preparar el enrolamiento TOTP." };
-  }
-
-  // VULN-02: Never return currentCodePreview over the network
-  return {
-    ok: true,
-    step: "ENROLL_TOTP",
+  // Entrega 1.2: Issue ONLY a short-lived (5-minute) pre-MFA restricted challenge cookie
+  const challengeToken = signMfaChallengeToken({
+    scope: "MFA_CHALLENGE_ONLY",
+    userId: matchedStaff.id,
     email: matchedStaff.email,
     name: matchedStaff.name,
     role: matchedStaff.role,
-    secret: prep.secret,
-    otpauthUri: prep.otpauthUri,
+    totpEnrolled,
+    credentialVersion: matchedStaff.credentialVersion ?? 1,
+    uaHash: computeUserAgentHash(userAgent),
+    challengeId: `chal-${crypto.randomUUID()}`,
+    ttlMs: 5 * 60 * 1000,
+  });
+  const store = await cookies();
+  store.set(ADMIN_MFA_CHALLENGE_COOKIE_NAME, challengeToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isHttps,
+    path: "/admin",
+    maxAge: 300,
+  });
+
+  return {
+    ok: true,
+    step: "VERIFY_TOTP",
+    email: matchedStaff.email,
+    name: matchedStaff.name,
+    role: matchedStaff.role,
+    totpEnrolled,
   };
 }
 
 /**
- * Step 2 of 2-Factor Admin Login:
- * Verifies the 6-digit TOTP code from Microsoft Authenticator / Google Authenticator
- * (or single-use recovery code), enforces Anti-Replay (VULN-04) and atomic recovery code
- * consumption (VULN-05), binds the session to the User-Agent (VULN-08), and issues the signed cookie.
+ * Entrega 1.2: Controlled initial Microsoft Authenticator QR linking using onboarding PIN
+ * ONLY for accounts whose identity was verified in Step 1 (`MFA_CHALLENGE_ONLY`) and that
+ * do NOT yet have an active enrolled Authenticator factor (`!totpEnrolled`).
+ * Never grants panel access and never overwrites an already-active TOTP factor!
+ */
+export async function prepareAdminTotpQrWithPinAction(input: {
+  email: string;
+  password: string;
+  securityPin: string;
+}): Promise<
+  | {
+      ok: true;
+      qrSvgDataUri: string;
+      otpauthUri: string;
+      manualSecret: string;
+      expiresInSeconds: number;
+    }
+  | { ok: false; error: string }
+> {
+  const { ip, host, userAgent } = await getClientIpAndHost();
+  const hostCheck = isAdminHostAllowed(host);
+  if (!hostCheck.allowed) {
+    return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
+  }
+
+  const cleanEmail = (input.email ?? "").trim().toLowerCase();
+  const rateCheck = checkLoginRateLimit(ip, cleanEmail);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false,
+      error: `Demasiados intentos fallidos. Espera ${Math.ceil(rateCheck.remainingSeconds / 60)} minutos.`,
+    };
+  }
+
+  const store = await cookies();
+  const challenge = verifyMfaChallengeToken(
+    store.get(ADMIN_MFA_CHALLENGE_COOKIE_NAME)?.value,
+    userAgent,
+  );
+  if (!challenge || challenge.scope !== "MFA_CHALLENGE_ONLY" || challenge.email.toLowerCase() !== cleanEmail) {
+    return {
+      ok: false,
+      error: "Desafío MFA expirado o inválido. Vuelve al Paso 1 e ingresa tu correo y contraseña.",
+    };
+  }
+
+  await commerceDb.ensureHydrated(true);
+  const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
+  const matched = staffAccounts.find((s) => s.id === challenge.userId);
+  if (!matched || !matched.active) {
+    return { ok: false, error: "Cuenta administrativa no encontrada o inactiva." };
+  }
+
+  const alreadyEnrolled = Boolean(
+    (matched.totpAuthenticatorEnrolled ?? matched.totpConfirmed) && matched.totpSecret,
+  );
+  if (alreadyEnrolled) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return {
+      ok: false,
+      error:
+        "Esta cuenta ya tiene Microsoft Authenticator activo. Un PIN compartido nunca permite sustituir un factor activo; usa tu código TOTP o un código personal SPET-.",
+    };
+  }
+
+  const verifiedBootstrap = verifyAdminLoginCredentials({
+    email: cleanEmail,
+    password: input.password,
+    securityPin: input.securityPin,
+    staffAccounts,
+  });
+  if (!verifiedBootstrap || !verifiedBootstrap.pinBootstrapOnly) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return { ok: false, error: "PIN de vinculación inicial inválido." };
+  }
+
+  const prep = await prepareOrConfirmStaffTotpEnrollment({
+    staffId: matched.id,
+    email: matched.email,
+    mode: "PREPARE",
+    allowRotationByAuthenticatedSession: true,
+    actorUserId: matched.id,
+    actorEmail: matched.email,
+    actorRole: matched.role,
+  });
+  if (prep.mode !== "PREPARE") {
+    return { ok: false, error: "No se pudo preparar el código QR de Microsoft Authenticator." };
+  }
+
+  return {
+    ok: true,
+    qrSvgDataUri: generateLocalQrSvgDataUri(prep.otpauthUri),
+    otpauthUri: prep.otpauthUri,
+    manualSecret: prep.secret,
+    expiresInSeconds: 600,
+  };
+}
+
+/**
+ * Confirms a newly scanned Microsoft Authenticator 6-digit TOTP code from either:
+ *  - Initial controlled onboarding (`MFA_CHALLENGE_ONLY` after `prepareAdminTotpQrWithPinAction`), or
+ *  - Restricted recovery re-enrollment (`MFA_REENROLL_REQUIRED` after consuming a `SPET-` recovery code).
+ * Atomically activates the new TOTP factor, generates 8 fresh `SPET-` recovery codes (shown once),
+ * rotates session JTI, and grants full `/admin` access.
+ */
+export async function confirmAdminMfaReenrollmentAction(input: {
+  email: string;
+  password: string;
+  totpCode: string;
+}): Promise<
+  | {
+      ok: true;
+      session: AdminSession;
+      snapshot: ReturnType<typeof buildAdminDashboardSnapshotForSession>;
+      recoveryCodesPlainOneTime: string[];
+    }
+  | { ok: false; error: string }
+> {
+  const { ip, host, isHttps, userAgent } = await getClientIpAndHost();
+  const hostCheck = isAdminHostAllowed(host);
+  if (!hostCheck.allowed) {
+    return { ok: false, error: hostCheck.reason ?? "Host no autorizado." };
+  }
+
+  const cleanEmail = (input.email ?? "").trim().toLowerCase();
+  const cleanCode = (input.totpCode ?? "").trim();
+  const store = await cookies();
+  const challenge = verifyMfaChallengeToken(
+    store.get(ADMIN_MFA_CHALLENGE_COOKIE_NAME)?.value,
+    userAgent,
+  );
+  if (!challenge || challenge.email.toLowerCase() !== cleanEmail) {
+    return {
+      ok: false,
+      error: "El desafío temporal de vinculación expiró. Inicia nuevamente desde el Paso 1.",
+    };
+  }
+
+  await commerceDb.ensureHydrated(true);
+  const staff = commerceDb.read((db) =>
+    (db.staffAccounts ?? []).find((s) => s.id === challenge.userId),
+  );
+  if (!staff || !staff.active) {
+    return { ok: false, error: "Cuenta administrativa inactiva o no encontrada." };
+  }
+
+  const expectedPass =
+    staff.password?.trim() ||
+    process.env.ADMIN_MASTER_PASSWORD?.trim() ||
+    "SambaPetAdmin2026!";
+  if (!verifyPasswordScrypt(input.password, expectedPass)) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return { ok: false, error: "Contraseña inválida." };
+  }
+
+  try {
+    const conf = await prepareOrConfirmStaffTotpEnrollment({
+      staffId: staff.id,
+      email: staff.email,
+      mode: "CONFIRM",
+      providedTotpCode: cleanCode,
+      allowRotationByAuthenticatedSession: true,
+      actorUserId: staff.id,
+      actorEmail: staff.email,
+      actorRole: staff.role,
+    });
+    if (conf.mode !== "CONFIRM") {
+      return { ok: false, error: "No fue posible confirmar el nuevo factor TOTP." };
+    }
+
+    const updatedStaff = commerceDb.read((db) =>
+      (db.staffAccounts ?? []).find((s) => s.id === staff.id),
+    )!;
+    const now = Date.now();
+    const newSession: AdminSession = {
+      userId: updatedStaff.id,
+      email: updatedStaff.email,
+      name: updatedStaff.name,
+      role: updatedStaff.role,
+      baseRole: updatedStaff.role,
+      customRoleId: updatedStaff.customRoleId ?? null,
+      assignedWarehouseId: updatedStaff.assignedWarehouseId ?? null,
+      sessionVersion: updatedStaff.sessionVersion ?? 1,
+      credentialVersion: updatedStaff.credentialVersion ?? 1,
+      totpConfirmed: true,
+      uaHash: computeUserAgentHash(userAgent),
+      jti: crypto.randomUUID(),
+      iat: now,
+      exp: now + 8 * 60 * 60 * 1000,
+    };
+
+    recordLoginAttempt(ip, true, cleanEmail);
+    store.delete(ADMIN_MFA_CHALLENGE_COOKIE_NAME);
+    store.set(ADMIN_SESSION_COOKIE, signSessionToken(newSession), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isHttps,
+      path: "/",
+      maxAge: 60 * 60 * 8,
+    });
+
+    const snapshot = buildAdminDashboardSnapshotForSession(newSession);
+    safeRevalidatePaths("/admin");
+    return {
+      ok: true,
+      session: newSession,
+      snapshot,
+      recoveryCodesPlainOneTime: conf.recoveryCodesPlainOneTime,
+    };
+  } catch (err) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Código TOTP de 6 dígitos inválido.",
+    };
+  }
+}
+
+/**
+ * Step 2 of 2-Factor Zero-Trust Admin Login:
+ * Rejects unauthenticated enrollment attempts (`isFirstEnrollment` / `proposedSecret`),
+ * validates ANY of the 3 authorized second-factor credentials via `verifyAdminLoginCredentials`
+ * (Master/Account PIN, single-use SAMBA-XXXX-XXXX recovery code, or 30s anti-replay TOTP),
+ * binds the signed httpOnly cookie to `uaHash`, and atomically updates anti-replay/recovery state.
  */
 export async function completeAdminStep2TotpLoginAction(input: {
   email: string;
@@ -567,9 +786,18 @@ export async function completeAdminStep2TotpLoginAction(input: {
 }): Promise<
   | {
       ok: true;
+      requiresTotpReenrollment?: false;
       session: AdminSession;
       snapshot: ReturnType<typeof buildAdminDashboardSnapshotForSession>;
       recoveryCodesPlainOneTime?: string[];
+    }
+  | {
+      ok: true;
+      requiresTotpReenrollment: true;
+      qrSvgDataUri: string;
+      otpauthUri: string;
+      manualSecret: string;
+      message: string;
     }
   | { ok: false; error: string }
 > {
@@ -589,15 +817,21 @@ export async function completeAdminStep2TotpLoginAction(input: {
     };
   }
 
+  if (input.isFirstEnrollment || input.proposedSecret) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return {
+      ok: false,
+      error:
+        "Operación bloqueada por política Zero-Trust: El enrolamiento o cambio de QR solo está permitido mediante desafío autenticado.",
+    };
+  }
+
   await commerceDb.ensureHydrated(true);
   const staffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
   const matched = staffAccounts.find(
     (s) =>
       s.email.trim().toLowerCase() === cleanEmail ||
-      (s.id === CANONICAL_OWNER_ID &&
-        (cleanEmail === "munarsantiago1@gmail.com" ||
-          cleanEmail === "admin@quavite.co" ||
-          cleanEmail === "admin@videcol.co")),
+      (s.id === CANONICAL_OWNER_ID && cleanEmail === "admin@sambapet.co"),
   );
 
   if (!matched || !matched.active) {
@@ -618,98 +852,105 @@ export async function completeAdminStep2TotpLoginAction(input: {
   const expectedPass =
     matched.password?.trim() ||
     process.env.ADMIN_MASTER_PASSWORD?.trim() ||
-    "QuaviteAdmin2026!";
+    "SambaPetAdmin2026!";
 
   if (!verifyPasswordScrypt(input.password, expectedPass)) {
     recordLoginAttempt(ip, false, cleanEmail);
     return { ok: false, error: "Contraseña inválida." };
   }
 
-  let recoveryCodesPlainOneTime: string[] | undefined;
-  let session: AdminSession | null = null;
+  const verified = verifyAdminLoginCredentials({
+    email: cleanEmail,
+    password: input.password,
+    securityPin: cleanCode,
+    staffAccounts,
+  });
 
-  // VULN-10: Never trust client-supplied isFirstEnrollment if the account already confirmed TOTP in PostgreSQL
-  if (input.isFirstEnrollment && matched.totpConfirmed && matched.totpSecret) {
-    recordLoginAttempt(ip, false, cleanEmail);
+  // Entrega 1.2: A shared PIN NEVER grants panel access in Step 2!
+  if (verified?.pinBootstrapOnly) {
     return {
       ok: false,
       error:
-        "Operación bloqueada (VULN-10): Esta cuenta ya tiene vinculado Microsoft Authenticator (TOTP). Ingresa el código de 6 dígitos de tu autenticador actual.",
+        "Un PIN compartido no concede acceso directo al panel. Haz clic en 'Vincular Microsoft Authenticator con PIN inicial' para configurar tu factor TOTP individual.",
     };
   }
 
-  const isServerFirstEnrollment = !matched.totpConfirmed;
-
-  if (isServerFirstEnrollment) {
-    try {
-      const conf = await prepareOrConfirmStaffTotpEnrollment({
-        staffId: matched.id,
-        email: matched.email,
-        mode: "CONFIRM",
-        proposedSecret: input.proposedSecret,
-        providedTotpCode: cleanCode,
-        allowRotationByAuthenticatedSession: false,
-        actorUserId: matched.id,
+  // Entrega 1.3 #4: Single-use SPET- recovery code leads strictly to restricted re-enrollment (no full session yet!)
+  if (verified?.recoveryReenrollOnly && verified.consumedRecoveryHash) {
+    await commerceDb.withTransaction((db, outbox) => {
+      const target = (db.staffAccounts ?? []).find((s) => s.id === matched.id);
+      if (!target) return;
+      target.failedLoginAttempts = 0;
+      target.lockedUntil = null;
+      target.recoveryReenrollRequired = true;
+      target.lastReauthenticatedAt = new Date().toISOString();
+      target.sessionVersion = (target.sessionVersion ?? 1) + 1;
+      if (Array.isArray(target.recoveryCodeHashes)) {
+        target.recoveryCodeHashes = target.recoveryCodeHashes.filter(
+          (h) => h !== verified.consumedRecoveryHash,
+        );
+      }
+      outbox.audit({
         actorEmail: matched.email,
         actorRole: matched.role,
+        action: "ADMIN_RECOVERY_CODE_CONSUMED_REENROLL_STARTED",
+        entityType: "StaffAccount",
+        entityId: target.id,
+        summary: `Código personal de recuperación consumido para ${matched.email}. Acceso restringido a revinculación obligatoria de Microsoft Authenticator.`,
       });
-      if (conf.mode === "CONFIRM") {
-        recoveryCodesPlainOneTime = conf.recoveryCodesPlainOneTime;
-      }
-      const refreshed = commerceDb.read((db) =>
-        (db.staffAccounts ?? []).find((s) => s.id === matched.id),
-      )!;
-      const now = Date.now();
-      session = {
-        userId: refreshed.id,
-        email: refreshed.email,
-        name: refreshed.name,
-        role: refreshed.role,
-        baseRole: refreshed.role,
-        customRoleId: refreshed.customRoleId ?? null,
-        assignedWarehouseId: refreshed.assignedWarehouseId ?? null,
-        sessionVersion: refreshed.sessionVersion ?? 1,
-        totpConfirmed: true,
-        uaHash: computeUserAgentHash(userAgent),
-        jti: crypto.randomUUID(),
-        iat: now,
-        exp: now + 8 * 60 * 60 * 1000,
-      };
-    } catch (e) {
-      recordLoginAttempt(ip, false, cleanEmail);
-      await commerceDb.withTransaction((db) => {
-        const target = (db.staffAccounts ?? []).find((s) => s.id === matched.id);
-        if (target) {
-          target.failedLoginAttempts = (target.failedLoginAttempts ?? 0) + 1;
-          if (target.failedLoginAttempts >= 5) {
-            target.lockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-          }
-        }
-      });
-      return {
-        ok: false,
-        error:
-          e instanceof Error
-            ? e.message
-            : "Código de 6 dígitos de Microsoft Authenticator inválido.",
-      };
-    }
-  } else {
-    const updatedStaffAccounts = commerceDb.read((db) => db.staffAccounts ?? []);
-    const verified = verifyAdminLoginCredentials({
-      email: cleanEmail,
-      password: input.password,
-      securityPin: cleanCode,
-      staffAccounts: updatedStaffAccounts,
     });
-    if (verified) {
-      session = {
-        ...verified,
-        totpConfirmed: true,
-        uaHash: computeUserAgentHash(userAgent),
-      };
+
+    const prep = await prepareOrConfirmStaffTotpEnrollment({
+      staffId: matched.id,
+      email: matched.email,
+      mode: "PREPARE",
+      allowRotationByAuthenticatedSession: true,
+      actorUserId: matched.id,
+      actorEmail: matched.email,
+      actorRole: matched.role,
+    });
+    if (prep.mode !== "PREPARE") {
+      return { ok: false, error: "Error iniciando revinculación de Authenticator." };
     }
+
+    const store = await cookies();
+    const reenrollChallenge = signMfaChallengeToken({
+      scope: "MFA_REENROLL_REQUIRED",
+      userId: matched.id,
+      email: matched.email,
+      name: matched.name,
+      role: matched.role,
+      totpEnrolled: false,
+      credentialVersion: matched.credentialVersion ?? 1,
+      uaHash: computeUserAgentHash(userAgent),
+      challengeId: `reenroll-${crypto.randomUUID()}`,
+      ttlMs: 10 * 60 * 1000,
+    });
+    store.set(ADMIN_MFA_CHALLENGE_COOKIE_NAME, reenrollChallenge, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isHttps,
+      path: "/admin",
+      maxAge: 600,
+    });
+
+    return {
+      ok: true,
+      requiresTotpReenrollment: true,
+      qrSvgDataUri: generateLocalQrSvgDataUri(prep.otpauthUri),
+      otpauthUri: prep.otpauthUri,
+      manualSecret: prep.secret,
+      message:
+        "Código de recuperación verificado. Escanea este nuevo QR en Microsoft Authenticator e ingresa el código de 6 dígitos para recuperar el acceso completo.",
+    };
   }
+
+  const session: AdminSession | null = verified
+    ? {
+        ...verified,
+        uaHash: computeUserAgentHash(userAgent),
+      }
+    : null;
 
   if (!session) {
     recordLoginAttempt(ip, false, cleanEmail);
@@ -727,19 +968,57 @@ export async function completeAdminStep2TotpLoginAction(input: {
         action: "ADMIN_LOGIN_FAILED",
         entityType: "SecuritySession",
         entityId: ip,
-        summary: `Código TOTP / 2FA inválido o reutilizado en Paso 2 desde IP ${ip} (${host}).`,
+        summary: `Segundo factor TOTP inválido o reutilizado en Paso 2 desde IP ${ip} (${host}).`,
       });
     });
     return {
       ok: false,
       error:
-        "Código de Microsoft Authenticator inválido o ya utilizado en estos 30 segundos. Espera el siguiente código en tu celular.",
+        "Código TOTP inválido o ya utilizado en estos 30 segundos. Ingresa el siguiente código de 6 dígitos de Microsoft Authenticator o un código personal SPET-.",
+    };
+  }
+
+  // Atomic anti-replay check under transaction lock so concurrent identical TOTP requests cannot both succeed!
+  const replayLockedOk = await commerceDb.withTransaction((db, outbox) => {
+    db.activeAdminSessionToken = null;
+    const target = (db.staffAccounts ?? []).find((s) => s.id === session.userId);
+    if (!target) return false;
+    if (
+      session.matchedTotpStep !== undefined &&
+      target.lastUsedTotpStep !== undefined &&
+      session.matchedTotpStep <= target.lastUsedTotpStep
+    ) {
+      return false;
+    }
+    target.failedLoginAttempts = 0;
+    target.lockedUntil = null;
+    target.lastReauthenticatedAt = new Date().toISOString();
+    if (session.matchedTotpStep !== undefined) {
+      target.lastUsedTotpStep = session.matchedTotpStep;
+    }
+    outbox.audit({
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "ADMIN_LOGIN_SUCCESS",
+      entityType: "SecuritySession",
+      entityId: session.userId,
+      summary: `Inicio de sesión Zero-Trust 2FA autenticado con éxito desde IP ${ip} (${host}).`,
+    });
+    return true;
+  });
+
+  if (!replayLockedOk) {
+    recordLoginAttempt(ip, false, cleanEmail);
+    return {
+      ok: false,
+      error: "Código TOTP ya consumido en una solicitud simultánea. Espera el siguiente código de 30 segundos.",
     };
   }
 
   recordLoginAttempt(ip, true, cleanEmail);
   const signedToken = signSessionToken(session);
   const store = await cookies();
+  store.delete(ADMIN_MFA_CHALLENGE_COOKIE_NAME);
   store.set(ADMIN_SESSION_COOKIE, signedToken, {
     httpOnly: true,
     sameSite: "lax",
@@ -748,50 +1027,13 @@ export async function completeAdminStep2TotpLoginAction(input: {
     maxAge: 60 * 60 * 8,
   });
 
-  const activeSession = session;
-  await commerceDb.withTransaction((db, outbox) => {
-    db.activeAdminSessionToken = null;
-    const target = (db.staffAccounts ?? []).find((s) => s.id === activeSession.userId);
-    if (target) {
-      target.failedLoginAttempts = 0;
-      target.lockedUntil = null;
-      if (activeSession.matchedTotpStep !== undefined) {
-        target.lastUsedTotpStep = activeSession.matchedTotpStep;
-      }
-      if (
-        activeSession.consumedRecoveryHash &&
-        Array.isArray(target.recoveryCodeHashes)
-      ) {
-        target.recoveryCodeHashes = target.recoveryCodeHashes.filter(
-          (h) => h !== activeSession.consumedRecoveryHash,
-        );
-        outbox.audit({
-          actorEmail: activeSession.email,
-          actorRole: activeSession.role,
-          action: "ADMIN_RECOVERY_CODE_CONSUMED",
-          entityType: "StaffAccount",
-          entityId: target.id,
-          summary: `Código de recuperación de un solo uso consumido e invalidado para ${activeSession.email}. Restantes: ${target.recoveryCodeHashes.length}.`,
-        });
-      }
-    }
-    outbox.audit({
-      actorEmail: activeSession.email,
-      actorRole: activeSession.role,
-      action: "ADMIN_LOGIN_SUCCESS",
-      entityType: "SecuritySession",
-      entityId: activeSession.userId,
-      summary: `Inicio de sesión en 2 pasos (TOTP RFC 6238) autenticado con éxito desde IP ${ip} (${host}).`,
-    });
-  });
-
-  const snapshot = buildAdminDashboardSnapshotForSession(activeSession);
+  const snapshot = buildAdminDashboardSnapshotForSession(session);
   safeRevalidatePaths("/admin");
   return {
     ok: true,
-    session: activeSession,
+    requiresTotpReenrollment: false,
+    session,
     snapshot,
-    recoveryCodesPlainOneTime,
   };
 }
 
@@ -840,10 +1082,10 @@ export async function switchAdminRoleAction(role: UserRole): Promise<AdminSessio
   }
 
   const roleNames: Record<UserRole, { name: string; email: string }> = {
-    OWNER: { name: currentSession.name || "Propietario · OWNER Samba Pet", email: currentSession.email || "munarsantiago1@gmail.com" },
-    SUPER_ADMIN: { name: currentSession.name || "Propietario · OWNER Samba Pet", email: currentSession.email || "munarsantiago1@gmail.com" },
-    ADMIN_PRO: { name: "Cristian (Simulación Admin Pro)", email: "cristian@gmail.com" },
-    ADMIN: { name: "Laura Gómez (Simulación Administradora Operativa)", email: "gerencia@sambapet.co" },
+    OWNER: { name: currentSession.name || "Dirección General · OWNER Samba Pet", email: currentSession.email || "admin@sambapet.co" },
+    SUPER_ADMIN: { name: currentSession.name || "Dirección General · OWNER Samba Pet", email: currentSession.email || "admin@sambapet.co" },
+    ADMIN_PRO: { name: "Dirección Financiera (Simulación Admin Pro)", email: "finanzas@sambapet.co" },
+    ADMIN: { name: "Coordinación Operativa (Simulación Administradora)", email: "coordinacion@sambapet.co" },
     SALES_MANAGER: { name: "Andrés Pineda (Simulación Gerente Comercial)", email: "ventas@sambapet.co" },
     INVENTORY_MANAGER: { name: "Carlos Ruiz (Simulación Jefe de Inventario)", email: "inventario@sambapet.co" },
     WAREHOUSE_OPERATOR: { name: "Julián Mora (Simulación Operador Bodega BOG-01)", email: "bodega@sambapet.co" },
@@ -1152,7 +1394,7 @@ export async function submitCheckoutOrderAction(input: {
     // Roll back draft order and release reserved stock if gateway session creation fails
     await deleteOrderRecord({
       orderId: order.id,
-      actorEmail: "system@videcol.co",
+      actorEmail: "sistema@sambapet.co",
       actorRole: "SUPER_ADMIN",
     }).catch(() => undefined);
     throw err;
@@ -1184,7 +1426,7 @@ export async function submitCheckoutOrderAction(input: {
   };
 }
 
-const CART_SESSION_COOKIE = "quavite_cart_session_id";
+const CART_SESSION_COOKIE = "sambapet_cart_session_id";
 
 async function getOrCreateCartSessionCookieId(isHttps: boolean): Promise<string> {
   const store = await cookies();
@@ -1261,7 +1503,7 @@ export async function sendCartReminderEmailNowAction(input: {
   const savedCart = await upsertPersistentCartSession({
     sessionId,
     customerEmail: emailClean,
-    customerName: input.customerName?.trim() || "Cliente Quavite",
+    customerName: input.customerName?.trim() || "Cliente Samba Pet",
     marketingConsent: true,
     items: input.items,
   });
@@ -1277,7 +1519,7 @@ export async function sendCartReminderEmailNowAction(input: {
     baseUrl && !baseUrl.includes("example.com") ? baseUrl : site.url;
 
   const tpl = buildAbandonedCartRecoveryEmailTemplate({
-    customerName: savedCart.customerName || "Cliente Quavite",
+    customerName: savedCart.customerName || "Cliente Samba Pet",
     customerEmail: savedCart.customerEmail,
     stage: 1,
     items: savedCart.items,
@@ -1349,7 +1591,7 @@ export async function restoreAbandonedCartAction(recoveryToken: string) {
     m: item.variantId,
     q: item.quantity,
   }));
-  store.set("quavite_dev_cart", JSON.stringify(devLines), {
+  store.set("sambapet_dev_cart_v1", JSON.stringify(devLines), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -1361,6 +1603,7 @@ export async function restoreAbandonedCartAction(recoveryToken: string) {
   safeRevalidatePaths("/checkout");
   return {
     ok: true as const,
+    adjustments: res.adjustments,
     cart: {
       id: res.cart.id,
       status: res.cart.status,
@@ -1473,9 +1716,11 @@ export async function executeSandboxWompiTransactionAction(input: {
 }
 
 /**
- * Public Order Tracking Action (/rastrear)
- * If Wompi redirected back with `?id=<wompiTransactionId>`, authoritatively verifies
- * the transaction against Wompi's REST API (`/v1/transactions/{id}`) before returning tracking.
+ * Entrega 3.4 Canal 2: Public Order Tracking & Single-Payment Return Verification (/rastrear)
+ * - Accepts `?id=<wompiTransactionId>` and `?payment_id=<mpPaymentId>` even when `orden` is absent.
+ * - Validates format, queries ONLY the requested single payment (NEVER global syncs from public route!),
+ *   and rejects contradictory identifiers.
+ * - Requires independent valid token or verified guide+contact before disclosing private order details.
  */
 export async function searchPublicOrderTrackingAction(input: {
   orderNumberOrGuide: string;
@@ -1493,20 +1738,97 @@ export async function searchPublicOrderTrackingAction(input: {
     };
   }
 
+  const cleanOrd = (input.orderNumberOrGuide ?? "").trim();
+  const cleanWompiId = (input.wompiTransactionId ?? "").trim();
+  const cleanMpId = (input.mpPaymentId ?? "").trim();
+
+  if (cleanWompiId && !/^[A-Za-z0-9_-]{4,64}$/.test(cleanWompiId)) {
+    return {
+      ok: false as const,
+      error: "Formato de identificador de transacción Wompi inválido.",
+    };
+  }
+  if (cleanMpId && !/^[A-Za-z0-9_-]{4,64}$/.test(cleanMpId)) {
+    return {
+      ok: false as const,
+      error: "Formato de identificador de pago Mercado Pago inválido.",
+    };
+  }
+  if (cleanWompiId && cleanMpId) {
+    return {
+      ok: false as const,
+      error: "Identificadores de pasarela contradictorios en la misma consulta.",
+    };
+  }
+
   await commerceDb.ensureHydrated();
-  await syncPendingMercadoPagoOrdersFromApi().catch(() => undefined);
-  if (input.wompiTransactionId && input.wompiTransactionId.trim()) {
-    await verifyAndSyncTransactionFromWompiApi({
-      wompiTransactionId: input.wompiTransactionId.trim(),
+
+  let syncedOrderNumber: string | null = null;
+  let syncedPaymentStatus: string | null = null;
+
+  if (cleanWompiId) {
+    const wRes = await verifyAndSyncTransactionFromWompiApi({
+      wompiTransactionId: cleanWompiId,
       actor: "Retorno Web Checkout Wompi (/rastrear)",
-    }).catch(() => undefined);
+    }).catch(() => ({ ok: false as const, error: "PENDING_CHECK" }));
+    if (wRes.ok) {
+      syncedOrderNumber = wRes.order.orderNumber;
+      syncedPaymentStatus = wRes.order.paymentStatus;
+      if (cleanOrd && cleanOrd.toUpperCase().startsWith("ORD-") && cleanOrd.toUpperCase() !== syncedOrderNumber.toUpperCase()) {
+        return {
+          ok: false as const,
+          error: "El identificador de transacción no coincide con el número de pedido indicado.",
+        };
+      }
+    }
+  } else if (cleanMpId) {
+    const mRes = await verifyAndSyncTransactionFromMercadoPagoApi({
+      mpPaymentId: cleanMpId,
+      orderNumber: cleanOrd.toUpperCase().startsWith("ORD-") ? cleanOrd : undefined,
+    }).catch(() => ({ ok: false as const, error: "PENDING_CHECK" }));
+    if (mRes.ok) {
+      syncedOrderNumber = mRes.order.orderNumber;
+      syncedPaymentStatus = mRes.order.paymentStatus;
+      if (cleanOrd && cleanOrd.toUpperCase().startsWith("ORD-") && cleanOrd.toUpperCase() !== syncedOrderNumber.toUpperCase()) {
+        return {
+          ok: false as const,
+          error: "El identificador de pago no coincide con el número de pedido indicado.",
+        };
+      }
+    }
   }
-  if (input.mpPaymentId && input.mpPaymentId.trim()) {
-    await verifyAndSyncTransactionFromMercadoPagoApi({
-      mpPaymentId: input.mpPaymentId.trim(),
-      orderNumber: input.orderNumberOrGuide.trim(),
-    }).catch(() => undefined);
+
+  // If buyer returned with ?id= or ?payment_id= WITHOUT `orden`:
+  // - If a valid order tracking token is provided, resolve full authorized tracking via syncedOrderNumber or transaction ID.
+  // - Otherwise, NEVER disclose private PII; return public-safe payment status (or pending/uncertain guidance banner).
+  if (!cleanOrd && (cleanWompiId || cleanMpId)) {
+    const cleanToken = (input.token ?? "").trim();
+    if (cleanToken) {
+      return lookupPublicOrderTracking({
+        orderNumberOrGuide: syncedOrderNumber ?? (cleanWompiId || cleanMpId),
+        verification: input.verification,
+        token: cleanToken,
+      });
+    }
+    const isConfirmed =
+      syncedPaymentStatus === "paid" || syncedPaymentStatus === "partially_paid";
+    const isFailed =
+      syncedPaymentStatus === "failed" || syncedPaymentStatus === "expired";
+    return {
+      ok: true as const,
+      publicPaymentStatusOnly: true as const,
+      paymentConfirmed: isConfirmed,
+      paymentFailed: isFailed,
+      uncertain: !isConfirmed && !isFailed,
+      message: isConfirmed
+        ? "Tu pago fue verificado con éxito. Revisa tu correo electrónico para abrir tu enlace seguro de rastreo."
+        : isFailed
+          ? "La transacción fue rechazada o expiró en la pasarela. No se realizó ningún cargo."
+          : "Estamos verificando tu pago. Evita pagar de nuevo mientras lo confirmamos.",
+      tracking: null,
+    };
   }
+
   return lookupPublicOrderTracking(input);
 }
 
@@ -1549,7 +1871,9 @@ export async function getCustomerPreviousOrdersForReorderAction(input?: {
           "/images/products/liver-biscuits-1.webp",
         currentUnitPriceCop,
         weightGrams,
-        availableForSale: Boolean(variant?.availableForSale ?? true),
+        availableForSale: Boolean(
+          prod && variant && !isRetiredOrBlockedPresentation(prod, variant),
+        ),
       };
     };
 
@@ -2878,10 +3202,11 @@ export async function adminMarkPaymentSettledInBankAction(input: {
  */
 export async function adminSaveWompiCredentialsAction(input: {
   publicKey: string;
-  privateKey: string;
+  privateKey?: string;
   integritySecret: string;
   eventsSecret: string;
   mercadoPagoAccessToken?: string;
+  mercadoPagoWebhookSecret?: string;
   environment: "production" | "sandbox";
 }) {
   const session = assertExecutiveAdminPermission(
@@ -2898,23 +3223,84 @@ export async function adminSaveWompiCredentialsAction(input: {
     );
   }
 
-  const pub = input.publicKey.trim();
-  const prv = input.privateKey.trim();
-  const integ = input.integritySecret.trim();
-  const evts = input.eventsSecret.trim();
-  const mpToken = (input.mercadoPagoAccessToken ?? "").trim();
+  const sanitizeEnvVal = (val: string) => val.replace(/[\r\n]+/g, "").trim();
+  const pub = sanitizeEnvVal(input.publicKey);
+  const prv = sanitizeEnvVal(input.privateKey ?? "");
+  const integ = sanitizeEnvVal(input.integritySecret);
+  const evts = sanitizeEnvVal(input.eventsSecret);
+  const mpToken = sanitizeEnvVal(input.mercadoPagoAccessToken ?? "");
+  const mpWebhookSecret = sanitizeEnvVal(input.mercadoPagoWebhookSecret ?? "");
   const envMode = input.environment;
 
-  // In non-production local environments only, update active runtime process.env for sandbox testing
+  const cfgCheck = inspectWompiConfiguration({
+    envOverride: envMode,
+    publicKeyOverride: pub || process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY || process.env.WOMPI_PUBLIC_KEY || "",
+    privateKeyOverride: prv || process.env.WOMPI_PRIVATE_KEY || "",
+    integritySecretOverride: integ || process.env.WOMPI_INTEGRITY_SECRET || "",
+    eventsSecretOverride: evts || process.env.WOMPI_EVENTS_SECRET || "",
+    runtimeLiveAuthorized: envMode === "production",
+  });
+  if (!cfgCheck.isolationValid) {
+    throw new Error(cfgCheck.isolationError ?? "Formato o aislamiento de llaves Wompi inválido.");
+  }
+
+  // In non-production local environments only, update active runtime process.env and persist to .env.local
   process.env.WOMPI_ENVIRONMENT = envMode;
+  if (envMode === "production") {
+    process.env.WOMPI_LIVE_PAYMENTS_AUTHORIZED = "true";
+  }
   if (pub) {
     process.env.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = pub;
-    process.env.WOMPI_PUBLIC_KEY = pub;
+    delete process.env.WOMPI_PUBLIC_KEY;
   }
   if (prv) process.env.WOMPI_PRIVATE_KEY = prv;
   if (integ) process.env.WOMPI_INTEGRITY_SECRET = integ;
   if (evts) process.env.WOMPI_EVENTS_SECRET = evts;
   if (mpToken) process.env.MERCADOPAGO_ACCESS_TOKEN = mpToken;
+  if (mpWebhookSecret) process.env.MERCADOPAGO_WEBHOOK_SECRET = mpWebhookSecret;
+
+  try {
+    const envLocalPath = path.join(process.cwd(), ".env.local");
+    const existingContent = fs.existsSync(/*turbopackIgnore: true*/ envLocalPath)
+      ? fs.readFileSync(/*turbopackIgnore: true*/ envLocalPath, "utf8")
+      : "";
+    const updates: Record<string, string> = {
+      WOMPI_ENVIRONMENT: envMode,
+      WOMPI_LIVE_PAYMENTS_AUTHORIZED: envMode === "production" ? "true" : "false",
+    };
+    if (pub) {
+      updates.NEXT_PUBLIC_WOMPI_PUBLIC_KEY = pub;
+    }
+    if (prv) updates.WOMPI_PRIVATE_KEY = prv;
+    if (integ) updates.WOMPI_INTEGRITY_SECRET = integ;
+    if (evts) updates.WOMPI_EVENTS_SECRET = evts;
+    if (mpToken) updates.MERCADOPAGO_ACCESS_TOKEN = mpToken;
+    if (mpWebhookSecret) updates.MERCADOPAGO_WEBHOOK_SECRET = mpWebhookSecret;
+
+    const seenKeys = new Set<string>();
+    const lines = existingContent ? existingContent.split(/\r?\n/) : [];
+    const updatedLines = lines.map((line) => {
+      const match = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+      if (match && match[1] && Object.prototype.hasOwnProperty.call(updates, match[1])) {
+        const key = match[1];
+        seenKeys.add(key);
+        return `${key}=${updates[key]}`;
+      }
+      return line;
+    });
+    for (const [key, val] of Object.entries(updates)) {
+      if (!seenKeys.has(key)) {
+        updatedLines.push(`${key}=${val}`);
+      }
+    }
+    fs.writeFileSync(
+      /*turbopackIgnore: true*/ envLocalPath,
+      `${updatedLines.join("\n").replace(/\n+$/, "")}\n`,
+      "utf8",
+    );
+  } catch {
+    // Ignore filesystem errors on read-only environments
+  }
 
   await setMerchantLivePaymentsAuthorization({
     authorized: envMode === "production",
@@ -3324,15 +3710,19 @@ export async function adminDeleteStaffAccountAction(staffId: string) {
 }
 
 /**
- * Admin Action: Prepare or Confirm Mandatory TOTP 2FA Enrollment & Generate 8 Single-Use Recovery Codes.
+ * Admin Action (Authenticated Session Required):
+ * Prepare, Confirm, or Reset Authenticator TOTP 2FA Enrollment & Generate 8 Single-Use SAMBA-XXXX-XXXX Recovery Codes.
  */
 export async function adminPrepareOrConfirmTotpEnrollmentAction(input: {
   staffId?: string;
   email?: string;
-  mode: "PREPARE" | "CONFIRM";
+  mode: "PREPARE" | "CONFIRM" | "RESET";
   providedTotpCode?: string;
   proposedSecret?: string;
+  currentPassword?: string;
+  currentTotpCode?: string;
 }) {
+  const { isHttps, userAgent } = await getClientIpAndHost();
   const session = await getAdminSessionAction();
   if (!session) {
     throw new Error("No autorizado: Debes iniciar sesión para configurar tu autenticador TOTP.");
@@ -3344,18 +3734,100 @@ export async function adminPrepareOrConfirmTotpEnrollmentAction(input: {
   ) {
     throw new Error("Solo puedes configurar tu propio autenticador TOTP.");
   }
+
+  // Entrega 1.3 #5: Changing/rotating an already-active TOTP factor requires recent re-authentication!
+  const targetAccount = commerceDb.read((db) =>
+    (db.staffAccounts ?? []).find(
+      (s) =>
+        (input.staffId && s.id === input.staffId) ||
+        s.email.toLowerCase() === targetEmail.toLowerCase(),
+    ),
+  );
+  const hasActiveFactor = Boolean(
+    targetAccount &&
+      (targetAccount.totpAuthenticatorEnrolled ?? targetAccount.totpConfirmed) &&
+      targetAccount.totpSecret,
+  );
+  if (hasActiveFactor && (input.mode === "PREPARE" || input.mode === "RESET")) {
+    const recentReauthAgeMs = targetAccount?.lastReauthenticatedAt
+      ? Date.now() - Date.parse(targetAccount.lastReauthenticatedAt)
+      : Number.POSITIVE_INFINITY;
+    const isRecentlyReauthed = recentReauthAgeMs >= 0 && recentReauthAgeMs <= 10 * 60 * 1000;
+
+    if (!isRecentlyReauthed) {
+      const expectedPass =
+        targetAccount?.password?.trim() ||
+        process.env.ADMIN_MASTER_PASSWORD?.trim() ||
+        "SambaPetAdmin2026!";
+      const passOk = input.currentPassword
+        ? verifyPasswordScrypt(input.currentPassword, expectedPass)
+        : false;
+      const totpOk =
+        input.currentTotpCode && targetAccount?.totpSecret
+          ? verifyTotpCodeWithReplayProtection(
+              targetAccount.totpSecret,
+              input.currentTotpCode,
+              targetAccount.lastUsedTotpStep,
+            ).valid
+          : false;
+      if (!passOk || !totpOk) {
+        throw new Error(
+          "Reautenticación requerida: Para cambiar o reiniciar un factor activo de Microsoft Authenticator debes confirmar tu contraseña actual y tu código TOTP vigente.",
+        );
+      }
+      await commerceDb.withTransaction((db) => {
+        const t = (db.staffAccounts ?? []).find((s) => s.id === targetAccount!.id);
+        if (t) t.lastReauthenticatedAt = new Date().toISOString();
+      });
+    }
+  }
+
   const res = await prepareOrConfirmStaffTotpEnrollment({
     staffId: input.staffId,
     email: targetEmail,
     mode: input.mode,
     providedTotpCode: input.providedTotpCode,
     proposedSecret: input.proposedSecret,
-    allowRotationByAuthenticatedSession: Boolean(session.totpConfirmed),
+    allowRotationByAuthenticatedSession: true,
     actorUserId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,
   });
+
+  // Refresh the current caller's session cookie when rotating their own factor so they stay logged in while other devices are revoked
+  if ((res.mode === "CONFIRM" || res.mode === "RESET") && res.staffId === session.userId) {
+    const updatedStaff = commerceDb.read((db) =>
+      (db.staffAccounts ?? []).find((s) => s.id === session.userId),
+    );
+    if (updatedStaff) {
+      const refreshed: AdminSession = {
+        ...session,
+        sessionVersion: updatedStaff.sessionVersion ?? 1,
+        credentialVersion: updatedStaff.credentialVersion ?? 1,
+        totpConfirmed: res.totpConfirmed,
+        uaHash: computeUserAgentHash(userAgent),
+        jti: crypto.randomUUID(),
+        iat: Date.now(),
+        exp: Date.now() + 8 * 60 * 60 * 1000,
+      };
+      const store = await cookies();
+      store.set(ADMIN_SESSION_COOKIE, signSessionToken(refreshed), {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isHttps,
+        path: "/",
+        maxAge: 60 * 60 * 8,
+      });
+    }
+  }
+
   safeRevalidatePaths("/admin");
+  if (res.mode === "PREPARE") {
+    return {
+      ...res,
+      qrSvgDataUri: generateLocalQrSvgDataUri(res.otpauthUri),
+    };
+  }
   return res;
 }
 
@@ -3444,6 +3916,212 @@ export async function trackStorefrontTelemetryAction(input: {
   await recordStorefrontTelemetryEvent(input);
   return { ok: true };
 }
+
+/**
+ * Entrega 3.4 Canal 3: Manual "Sincronizar Wompi / MP" action from /admin.
+ */
+export async function adminRunSafeReconciliationAction() {
+  assertPermission(await getAdminSessionAction(), "orders:read");
+  const report = await runSafeProductionReconciliationWorkflows({ forceMercadoPago: true });
+  safeRevalidatePaths("/admin");
+  return report;
+}
+
+/**
+ * Entrega 3.5: Edit shipment carrier tracking guide without deducting inventory again.
+ */
+export async function adminUpdateShipmentGuideAction(input: {
+  shipmentId: string;
+  trackingNumber: string;
+  carrierCode?: "COORDINADORA" | "ENVIA" | "SERVIENTREGA" | "INTERRAPIDISIMO" | "MANUAL";
+}) {
+  const session = assertPermission(await getAdminSessionAction(), "shipping:write");
+  const updated = await updateShipmentTrackingGuide({
+    ...input,
+    actorEmail: session.email,
+  });
+  safeRevalidatePaths("/admin");
+  safeRevalidatePaths("/rastrear");
+  return updated;
+}
+
+/**
+ * Entrega 5.3: Web Push Notification Actions for Samba Pet Admin PWA (iPhone & Android).
+ * Only exposes the public VAPID key to the browser; private VAPID key never leaves the server.
+ */
+export async function adminGetPushConfigurationAction() {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Inicia sesión en Samba Pet Admin.");
+  }
+  const vapidPublicKey = await getPublicVapidKeyOnly();
+  const isExec = isExecutiveAdminRole(session.role);
+  const { subscriptions, deliveries, testTargets } = commerceDb.read((db) => {
+    const inspection = inspectAdminPushTestTargets(db, {
+      staffId: session.userId,
+      staffRole: session.role,
+      customRoleId: session.customRoleId ?? null,
+      assignedWarehouseId: session.assignedWarehouseId ?? null,
+    });
+    const eligibleIds = new Set(inspection.eligible.map((s) => s.id));
+    return {
+      subscriptions: (db.adminPushSubscriptions ?? [])
+        .filter((s) => isExec || s.staffId === session.userId)
+        .map(({ endpoint: _ep, p256dh: _p, auth: _a, ...safeSub }) => ({
+          ...safeSub,
+          eligibleForSaleAlerts: eligibleIds.has(safeSub.id),
+        })),
+      deliveries: (db.adminPushDeliveries ?? [])
+        .filter((d) => isExec || d.staffId === session.userId)
+        .slice(0, 80)
+        .map(({ payloadSnapshot: _ps, ...safeDel }) => safeDel),
+      testTargets: {
+        scope: inspection.scope,
+        buttonLabel: inspection.buttonLabel,
+        eligibleCount: inspection.eligible.length,
+        omittedCount: inspection.omittedCount,
+        omittedSummary: inspection.omittedSummary,
+      },
+    };
+  });
+
+  return {
+    vapidPublicKey,
+    subscriptions,
+    deliveries,
+    testTargets,
+  };
+}
+
+export async function adminUpsertPushSubscriptionAction(input: {
+  installationId?: string;
+  deviceLabel: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  preferences?: Partial<AdminPushAlertPreferences>;
+}) {
+  const { userAgent } = await getClientIpAndHost();
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Inicia sesión en Samba Pet Admin.");
+  }
+  const sub = await upsertAdminPushSubscription({
+    staffId: session.userId,
+    staffEmail: session.email,
+    staffRole: session.role,
+    installationId: input.installationId,
+    assignedWarehouseId: session.assignedWarehouseId ?? null,
+    deviceLabel: input.deviceLabel,
+    userAgent: userAgent ?? "SambaPetAdminPWA",
+    endpoint: input.endpoint,
+    p256dh: input.p256dh,
+    auth: input.auth,
+    preferences: input.preferences,
+  });
+  safeRevalidatePaths("/admin");
+  const { endpoint: _e, p256dh: _p, auth: _a, ...safeSub } = sub;
+  return safeSub;
+}
+
+export async function adminUpdatePushPreferencesAction(input: {
+  subscriptionId: string;
+  preferences: Partial<AdminPushAlertPreferences>;
+}) {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado.");
+  }
+  const isExec = isExecutiveAdminRole(session.role);
+  const updated = await commerceDb.withTransaction((db) => {
+    const sub = (db.adminPushSubscriptions ?? []).find((s) => s.id === input.subscriptionId);
+    if (!sub) throw new Error("Suscripción no encontrada.");
+    if (!isExec && sub.staffId !== session.userId) {
+      throw new Error("No autorizado para modificar otro dispositivo.");
+    }
+    sub.preferences = {
+      ...sub.preferences,
+      ...input.preferences,
+    };
+    sub.updatedAt = new Date().toISOString();
+    const { endpoint: _e, p256dh: _p, auth: _a, ...safeSub } = sub;
+    return safeSub;
+  });
+  safeRevalidatePaths("/admin");
+  return updated;
+}
+
+export async function adminRevokePushSubscriptionAction(subscriptionId: string) {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado.");
+  }
+  const isExec = isExecutiveAdminRole(session.role);
+  await commerceDb.withTransaction((db, outbox) => {
+    const sub = (db.adminPushSubscriptions ?? []).find((s) => s.id === subscriptionId);
+    if (!sub) throw new Error("Suscripción no encontrada.");
+    if (!isExec && sub.staffId !== session.userId) {
+      throw new Error("No autorizado para desvincular dispositivos de otro usuario.");
+    }
+    const nowIso = new Date().toISOString();
+    sub.active = false;
+    sub.revokedAt = nowIso;
+    sub.revokedReason = `Revocada por ${session.email}.`;
+    sub.updatedAt = nowIso;
+    outbox.audit({
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: "ADMIN_PUSH_SUBSCRIPTION_REVOKED",
+      entityType: "AdminPushSubscription",
+      entityId: sub.id,
+      summary: `Dispositivo Web Push '${sub.deviceLabel}' revocado por ${session.email}.`,
+    });
+  });
+  safeRevalidatePaths("/admin");
+  return { ok: true };
+}
+
+export async function adminSendTestPushNotificationAction(
+  subscriptionId: string,
+  testRequestId?: string,
+) {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado.");
+  }
+  const res = await sendTestAdminPushAlert({
+    subscriptionId,
+    actorStaffId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+    isExecutive: isExecutiveAdminRole(session.role),
+    testRequestId,
+  });
+  safeRevalidatePaths("/admin");
+  return res;
+}
+
+export async function adminSendBatchTestPushNotificationsAction(input?: {
+  testRequestId?: string;
+  filterWarehouseId?: string | null;
+}) {
+  const session = await getAdminSessionAction();
+  if (!session) {
+    throw new Error("No autorizado: Inicia sesión en Samba Pet Admin.");
+  }
+  const report = await sendBatchTestAdminPushAlerts({
+    actorStaffId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+    actorCustomRoleId: session.customRoleId ?? null,
+    actorWarehouseId: session.assignedWarehouseId ?? null,
+    testRequestId: input?.testRequestId,
+    filterWarehouseId: input?.filterWarehouseId ?? null,
+  });
+  safeRevalidatePaths("/admin");
+  return report;
+}
+
 
 
 
